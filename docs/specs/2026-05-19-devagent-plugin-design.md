@@ -565,8 +565,8 @@ Per-issue context (#98, #240): the keys `branch`, `baseline_sha`,
 to the active issue, not the project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:147`). Park, resume,
 pull and cleanup save, restore and reset them together, and `tests/issue-key-coverage.bats` fails
 when a script writes a per-issue key they do not handle (#1363). An issue parked by a version that
-did not save the verified head or the pin resumes with them empty, so mergemr stops at rule 10
-until a preship passes. Two #885 keys are written by
+did not save the verified head or the pin resumes with them empty, so with `merge_mr = true` mergemr
+stops at rule 10 until a preship passes. Two #885 keys are written by
 `scripts/preship-verified-head.sh`: `preship_pin_head` (the
 head preship's `pin` handed the verifier) and `verified_head` (that head, recorded by
 `record` after every verification passed; `mergemr.sh` merges only at it). `record` checks

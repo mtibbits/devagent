@@ -14,6 +14,8 @@ setup() {
   for l in paths io config state; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
   PLANT="$BATS_TEST_TMPDIR/plant"
   mkdir -p "$PLANT/lib"
+  # Git Bash gives Windows python3 the C:/ form, and the reader prints the path it was given.
+  if command -v cygpath >/dev/null 2>&1; then PLANT="$(cygpath -m -- "$PLANT")"; fi
 }
 
 teardown() { teardown_tmp_devagent_home; }
@@ -155,7 +157,8 @@ SH
 
 @test "#1363 the check does not see a write its header says it does not see" {
   # The stated limits, measured, so that the text stays true: a write that bypasses the
-  # two functions, then an array that another file changes.
+  # two functions, an array that another file changes, then a loop variable that a function
+  # called in the loop changes.
   local line n=0
   while IFS= read -r line; do
     n=$((n + 1))
@@ -175,6 +178,16 @@ SH
   run _writes "$PLANT/caller.sh" "$PLANT/other.sh"
   [ "$status" -eq 0 ]
   _eq "$output" "$(printf 'key\tbranch\t%s:3\ncalls\t1' "$PLANT/caller.sh")"
+  cat > "$PLANT/loop.sh" <<'SH'
+_swap() { k=zz_new; }
+for k in branch; do
+  _swap
+  state_ctx_set_many "$p" "$i" str "$k" ""
+done
+SH
+  run _writes "$PLANT/loop.sh"
+  [ "$status" -eq 0 ]
+  _eq "$output" "$(printf 'key\tbranch\t%s:4\ncalls\t1' "$PLANT/loop.sh")"
 }
 
 @test "#1363 the check refuses a call it cannot read" {
@@ -283,6 +296,19 @@ state_ctx_set_many "$p" "$i" $args
 SH
   _refuses 'the value $x can be more than one word' word-unquoted-value.sh <<'SH'
 state_ctx_set_many "$p" "$i" str branch $x
+SH
+  _refuses 'the leading argument $rest can be more than one word' word-unquoted-issue.sh <<'SH'
+rest="Issue-1 str zz_new v"
+state_ctx_set_many "$p" $rest str branch x
+SH
+  _refuses 'the leading argument "${target[@]}" can be more than one word' word-array-issue.sh <<'SH'
+target=("$p" "$i")
+upd=(str zz_new "$x")
+state_ctx_set_many "${target[@]}" "${upd[@]}" str last_step 1
+SH
+  _refuses 'the leading argument $rest can be more than one word' word-unquoted-forwarded.sh <<'SH'
+_f() { shift; state_ctx_set_many "$p" "$i" "$@"; }
+_f $rest str branch x
 SH
   _refuses 'can be more than one word' word-array-value.sh <<'SH'
 state_ctx_set_many "$p" "$i" str branch "${x[@]}"

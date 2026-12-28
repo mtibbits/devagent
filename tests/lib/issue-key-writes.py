@@ -24,6 +24,7 @@ Limits. It does not see:
   - a state write that bypasses the two functions: state_set, state_set_many,
     state_set_int, or _toml.py run directly;
   - a change to an array, or a call of a forwarding function, made in another file;
+  - a change to a loop's key variable made by a function that the loop calls;
   - tests/, and prose: the caller chooses the files.
 """
 import re
@@ -148,6 +149,12 @@ def words(text, i, in_list):
     return out
 
 
+def one_word(what, word):
+    """Refuse a word that can expand to several, or to none: the words after it would move."""
+    if word.splits or re.search(r"\[[@*]\]|\$[@*]|\$\{[@*]", word):
+        raise Unreadable(f"the {what} {word} can be more than one word")
+
+
 class File:
     def __init__(self, path, world):
         self.path, self.world = path, world
@@ -233,8 +240,7 @@ class File:
             if len(args) < i + 3:
                 raise Unreadable("the last triplet is short")
             key, value = args[i + 1], args[i + 2]
-            if value.splits or re.search(r"\[[@*]\]|\$[@*]|\$\{[@*]", value):
-                raise Unreadable(f"the value {value} can be more than one word")
+            one_word("value", value)
             if KEY.fullmatch(key):
                 yield key
             else:
@@ -289,7 +295,10 @@ class File:
             called = True
             if isinstance(args, Unreadable):
                 raise Unreadable(f"{args} at {self.where(at)}")
-            yield from self.keys(args[int(first[1] or 1):], at)
+            shifted = int(first[1] or 1)
+            for word in args[:shifted]:
+                one_word("leading argument", word)
+            yield from self.keys(args[shifted:], at)
         if not called:
             raise Unreadable(f"{name} is never called in this file")
 
@@ -309,6 +318,8 @@ def main(paths):
                     if args != ['"$@"']:
                         if len(args) < 3:
                             raise Unreadable("no triplet after <project> <issue>")
+                        for word in args[:2]:
+                            one_word("leading argument", word)
                         args = args[2:]
                     for key in f.keys(args, pos):
                         print(f"key\t{key}\t{f.where(pos)}")
