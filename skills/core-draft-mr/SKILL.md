@@ -29,6 +29,8 @@ re-typed.
   - `<issue-dir>/issue.md` (for the problem statement and original
     motivation).
   - `<issue-dir>/imPlan.md` (for what was promised).
+  - `<issue-dir>/intent.md`, when it exists, for its `## Answers` (a merge
+    condition the operator set, item 4a).
   - `<issue-dir>/actualWork.md` (for what was delivered + deviations).
   - `<issue-dir>/analysis/*.txt` (for static-analyzer / sanitizer
     summary). Its `analyzer: <tool> <version>` lines (#657, #676) are tool
@@ -94,6 +96,39 @@ untrue.
      counts as `(N new)`, never `— N tests`, which reads as the file's
      total. Keep current totals out of code spans: a quoted total is not
      checked.
+4a. **Write the Merge gates section** (#911), `## Merge gates`, between
+   `## Testing` and `## Evidence`: one line for each check or decision that only
+   the operator can make and that is owed before the merge. mergemr waits while
+   a line is open. The format is in `commands/mergemr.md`, "Merge gates": one
+   gate per line, at column 0, never wrapped. Write `open:` lines only.
+   An agent never flips a Merge gate to met or waived; only the operator does.
+   In this order:
+   1. **Carry forward.** Before `mr.md` is overwritten, in a revision and on
+      `rewrite` alike, list the gate lines of the body being replaced:
+
+      ```bash
+      bash "${CLAUDE_PLUGIN_ROOT}/scripts/merge-gates.sh" "<issue-dir>/mr.md"
+      ```
+
+      Exit 0: each output line starts with a line number of `mr.md`. Copy the
+      raw lines at those numbers, in any state, unchanged and in order. Copy an
+      `unreadable` line as it stands too, and name it in this step's final
+      message. Exit 4, no such file: nothing to carry. Any other exit is the
+      script-exit Stop; its repair is to close the comment or fence left open in
+      `mr.md`, because a gate below it would be lost.
+   2. **Checks not run.** Add `- open: <what must be done or decided>` for each
+      check that the Testing section or `actualWork.md` says has not been run
+      and that the workflow cannot run itself.
+   3. **Plan-level gates.** Add one for each condition that `imPlan.md` or an
+      answer in `intent.md` puts before the merge: "merge only after …", "the
+      operator confirms … before mergemr", a task scheduled between ship and
+      merge. One line per condition. A later answer replaces an earlier one.
+      "The head will move" is not a hold: write the line even when the plan
+      expects a later commit to stop mergemr.
+   4. **No line** for a check that already has one, in any state; for a check
+      that can only run after the merge (it belongs to impact); or for what
+      mergemr checks itself (green CI at the verified head, a recorded
+      dependency). With nothing owed, write no section.
 5. **Fill Checklist section** (DCO, surgical-diff confirmation, etc.)
    from the template. Pre-check items that are verifiable from
    artifacts; leave others unchecked.
@@ -219,7 +254,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" draftmr "mr.m
 ```
 
 After `keep` nothing was drafted: the text is
-`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
+`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`. When item 4a
+added lines to the kept body, log a second line, `merge gates added: <n>`.
 
 ## Templates referenced
 

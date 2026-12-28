@@ -104,7 +104,7 @@ there is no artifact and nothing to ask.
     ## Options
 
     - `rewrite` (recommended) Save it beside as mr-replaced.md, then write a new body.
-    - `keep` Use the body that is there and renew only its Evidence block, after a fresh run of the suite. A stale count in it stops the step.
+    - `keep` Use the body that is there and renew its Evidence block, after a fresh run of the suite; missing Merge gate lines are added. A stale count in it stops the step.
     - `stop` Mark draftmr stuck and leave the body as it is.
 
     ## Evidence
@@ -124,8 +124,9 @@ write a new body, with no question.
   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --save-replaced --file mr.md`,
   which prints the copy's path. Any other exit than 0 is a Stop (`## Halt and
   ask if`), never an unsaved overwrite. Log the acted-on entry, then do the
-  skill's items 1 to 7.
-- `keep`: items 1 to 5 are skipped, and the body is not written again. The
+  skill's items 1 to 7, item 4a's copy of the gate lines first.
+- `keep`: items 1 to 5 are skipped, except that item 4a's missing `open:` lines
+  are added, and the body is not written again. The
   answer stands only under the same `Note:` line, as draft's `keep` does, and
   only while `claims-check.sh` exits 0: when a `keep` was already acted on and
   the check exits 3, ask again, with the stale lines in the Impediment. The
@@ -141,14 +142,17 @@ write a new body, with no question.
      way the step asks again. Exit 1 or 2: the script-exit Stop.
   3. Of item 6, run the suite call. In the Evidence block that is there,
      replace the `born-red:` line and the `analyzer:` lines with the ones item
-     6 derives now (the old ones are removed, never added to); then the stamp
+     6 derives now (the old ones are removed, never added to). Add the
+     `open:` lines that item 4a finds missing, under a new `## Merge gates`
+     heading between Testing and Evidence when the body has none; then the stamp
      call, and item 7. A body with no Evidence block stays as it is, with the
-     stamper's warning. With `list-in-mr`, the findings list is the one other
-     addition.
+     stamper's warning. With `list-in-mr`, the findings list is added
+     too. Nothing else in the body changes.
   4. Run `claims-check.sh` again, with the same exits: only now can it compare
      a suite total with the run.
   5. The step's own log line says what happened:
-     `mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
+     `mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`. When
+     step 3 added gate lines, log a second line, `merge gates added: <n>`.
 - `stop`: as the reference says.
 
 ## Halt and ask if

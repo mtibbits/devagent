@@ -1,10 +1,12 @@
 #!/usr/bin/env bats
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+R="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+load 'lib/rounds-docs'
 
 setup() {
   HARNESS="$BATS_TEST_DIRNAME/lib/skill-fixture-check.sh"
-  SKILL="$BATS_TEST_DIRNAME/../skills/core-draft-mr"
+  SKILL="$R/skills/core-draft-mr"
   FIXT="$BATS_TEST_DIRNAME/fixtures/issue-draftmr"
 }
 
@@ -38,4 +40,47 @@ setup() {
            'claims-check.sh' 'out of code spans'; do
     grep -qF -- "$p" "$f" || { echo "missing: $p"; return 1; }
   done
+}
+
+# ---- #911: the Merge gates section ----------------------------------------------------
+
+@test "#911 draftmr: the gate item states each source, the carry-forward and the exclusions" {
+  _has "$SKILL/SKILL.md" \
+    '4a. **Write the Merge gates section**' \
+    'between `## Testing` and `## Evidence`' \
+    'never wrapped. Write `open:` lines only.' \
+    'Before `mr.md` is overwritten, in a revision and on `rewrite` alike' \
+    'Copy the raw lines at those numbers, in any state, unchanged and in order' \
+    'name it in this step'\''s final message' \
+    'Exit 4, no such file: nothing to carry' \
+    'Any other exit is the script-exit Stop; its repair is to close the comment or fence' \
+    'the Testing section or `actualWork.md` says has not been run and that the workflow cannot run itself' \
+    'each condition that `imPlan.md` or an answer in `intent.md` puts before the merge' \
+    'a task scheduled between ship and merge' \
+    'A later answer replaces an earlier one' \
+    '"The head will move" is not a hold: write the line even when the plan expects a later commit to stop mergemr' \
+    'for a check that already has one, in any state' \
+    'can only run after the merge (it belongs to impact)' \
+    'green CI at the verified head, a recorded dependency' \
+    'With nothing owed, write no section' \
+    '`<issue-dir>/intent.md`, when it exists, for its `## Answers`'
+}
+
+@test "#911 draftmr: keep adds only missing open lines" {
+  _has "$R/commands/draftmr.md" \
+    'items 1 to 5 are skipped, except that item 4a'\''s missing `open:` lines are added, and the body is not written again' \
+    'Add the `open:` lines that item 4a finds missing, under a new `## Merge gates` heading between Testing and Evidence when the body has none; then the stamp call' \
+    'log a second line, `merge gates added: <n>`' \
+    'items 1 to 7, item 4a'\''s copy of the gate lines first'
+}
+
+@test "#911 draftmr: the published merge-gates.sh call runs with a space in the issue directory" {
+  local d="$BATS_TEST_TMPDIR/an issue" cmd
+  mkdir "$d"
+  printf '## Merge gates\n- open: a\n- met: b — c\n' > "$d/mr.md"
+  [ "$(grep -c 'scripts/merge-gates.sh"' "$SKILL/SKILL.md")" -eq 1 ]
+  cmd="$(grep -F 'scripts/merge-gates.sh"' "$SKILL/SKILL.md")"
+  CLAUDE_PLUGIN_ROOT="$R" run bash -c "${cmd//<issue-dir>/$d}"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'2\topen\ta\n3\tmet\tb — c' ]
 }

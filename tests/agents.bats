@@ -188,12 +188,13 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   grep -qF 'never dispatch it as `general-purpose`' <<<"$flat" || { echo "override wording missing" >&2; false; }
 }
 
-@test "preship-verifier names all five verifications (#458)" {
+@test "preship-verifier names all six verifications (#458, #911)" {
   grep -qi 'acceptance criteria' "$PRESHIP"
   grep -qi 'findings applied' "$PRESHIP"
   grep -qi 'push preview' "$PRESHIP"
   grep -qi 'evidence cross-check' "$PRESHIP"
   grep -qi 'spec-touch' "$PRESHIP"
+  grep -qi 'owed checks gated' "$PRESHIP"
 }
 
 @test "redteam-reviewer carries the severity taxonomy and template precedence (#458)" {
@@ -447,9 +448,9 @@ _n_of() { local n; n="$(grep -nE -m1 -- "$1" "$PRESHIP" | cut -d: -f1)"; [ -n "$
   [[ "$t" == *'Exit 0: PASS'* ]]
   [[ "$t" == *'Exit 1: FAIL'* ]]
   [[ "$t" == *'Any other exit'*'FAIL'* ]]
-  # still five verifications: 1a is a rule of the first, not a sixth
-  run grep -cE '^[0-9]+[.] [*][*]' <(awk '/^## The five verifications$/{f=1} /^## Return contract$/{f=0} f' "$PRESHIP")
-  [ "$output" -eq 5 ]
+  # still six verifications: 1a is a rule of the first, not one of its own
+  run grep -cE '^[0-9]+[.] [*][*]' <(awk '/^## The six verifications$/{f=1} /^## Return contract$/{f=0} f' "$PRESHIP")
+  [ "$output" -eq 6 ]
 }
 
 @test "#1097 every preship-deferred.sh call in the agent prompt runs with its placeholders filled" {
@@ -638,7 +639,7 @@ _runs_as_written() {
     [ "$n" -eq 1 ] || { echo "stated on $n lines, not one: $lit" >&2; return 1; }
   done
   # The mode header is the artifact format's: line 3 of a delta run, and of no other.
-  t="$(_flat_of '/^## Artifact format$/{f=1} /^## The five verifications$/{f=0} f')"
+  t="$(_flat_of '/^## Artifact format$/{f=1} /^## The six verifications$/{f=0} f')"
   [[ "$t" == *'Line 3 is `mode: delta from <the from SHA, 40 hex>` in a delta run and absent otherwise.'* ]]
   # The rest is the section a delta dispatch reads, placed before the return contract.
   t="$(_delta_mode | _flat)"
@@ -757,7 +758,7 @@ _runs_as_written() {
 @test "#1241 agent: the full-run example still parses pass and has no mode line, and list prints its AC1 and F1" {
   local ex="$BATS_TEST_TMPDIR/example.md" repo="$BATS_TEST_TMPDIR/repo" w="$BATS_TEST_TMPDIR" sha t
   # The tests-only form is stated once, as the artifact format's, for every run.
-  t="$(_flat_of '/^## Artifact format$/{f=1} /^## The five verifications$/{f=0} f')"
+  t="$(_flat_of '/^## Artifact format$/{f=1} /^## The six verifications$/{f=0} f')"
   [[ "$t" == *'Write a tests-only criterion as its `### ` line, at most one line `PASS.`, and its `tests:` line, nothing else.'* ]] || { echo "the artifact format does not state the tests-only form" >&2; return 1; }
   [[ "$t" == *'Its command and output go in a fenced run block at the start of section 1, before the first `### ` entry, so rule 3 and verification 1 hold unamended.'* ]]
   [ "$(_flat "$PRESHIP" | grep -oF 'at most one line `PASS.`' | wc -l)" -eq 1 ]
@@ -847,4 +848,44 @@ _mixed() {
 
 @test "#1241 agent: a delta report with a run block after its batched block is accepted" {
   _mixed batched run_block
+}
+
+# ---- #911: verification 6, owed checks gated ---------------------------------------
+
+_v6() { awk '/^6[.] [*][*]Owed checks gated/{f=1} /^## Delta mode$/{f=0} f' "$PRESHIP"; }
+
+@test "#911 agent: verification 6 states what is owed, the message and that open passes" {
+  local t
+  t="$(_v6 | _flat)"
+  [ -n "$t" ] || { echo "no verification 6 before ## Delta mode" >&2; return 1; }
+  _in 'verification 6' "$t" \
+    'Any non-zero exit is a FAIL, and so is any `unreadable` record' \
+    'a criterion only the operator can run (verification 1 records it N/A and names its gate)' \
+    '`mr.md` or the latest review or redmr report says has not been run and that the workflow cannot run' \
+    'Not owed: a criterion that needs a merge, or one rule 1a defers to CI' \
+    'An owed check with no `open`, `met` or `waived` line is a FAIL' \
+    '`owed check has no merge gate: add "- open: <what must be done>" under "## Merge gates" in mr.md`' \
+    'An open gate passes'
+  [ "$(_v6 | wc -c)" -le 2500 ]
+  # both example reports carry the section
+  [ "$(grep -cxF '## 6. Owed checks gated: PASS' "$PRESHIP")" -eq 2 ]
+}
+
+@test "#911 docs: the operator-only sentence is in all three homes" {
+  local f
+  for f in agents/preship-verifier.md skills/core-draft-mr/SKILL.md commands/mergemr.md; do
+    grep -qF 'An agent never flips a Merge gate to met or waived; only the operator does.' "$REPO/$f" \
+      || { echo "$f lacks the sentence" >&2; return 1; }
+  done
+}
+
+@test "#911 agent: the published merge-gates.sh call runs with its placeholder filled" {
+  local d="$BATS_TEST_TMPDIR/an issue" cmd
+  mkdir "$d"
+  printf '## Merge gates\n- open: a\n' > "$d/mr.md"
+  [ "$(grep -c 'scripts/merge-gates.sh"' "$PRESHIP")" -eq 1 ]
+  cmd="$(_v6 | grep -F 'scripts/merge-gates.sh"')"
+  CLAUDE_PLUGIN_ROOT="$REPO" run bash -c "${cmd//<issue-dir>/$d}"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'2\topen\ta' ]
 }

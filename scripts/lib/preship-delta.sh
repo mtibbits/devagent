@@ -271,7 +271,8 @@ _preship_delta_ancestor() {
 
 # _preship_delta_self_path <path> — returns 0 iff <path> is one of the files that
 # decide, run or instruct a delta re-verification (#1323's condition 9, which
-# fixes these twelve). A change list that holds one is a full run: with the
+# fixes these twelve; #911 adds merge-gates.sh, which the merge-gate condition
+# reads). A change list that holds one is a full run: with the
 # plugin run from the working clone, the changed file would judge its own edit
 # (#839). The general libraries they source (state.sh, active.sh, _toml.py) are
 # not listed. Matched by whole repo-relative path, on every project.
@@ -280,6 +281,7 @@ _preship_delta_self_path() {
     scripts/preship-preflight.sh|scripts/preship-verified-head.sh) return 0 ;;
     scripts/lib/preship-delta.sh|scripts/lib/preship-delta-check.py) return 0 ;;
     scripts/lib/preship-report.sh|scripts/lib/merge-forward.sh) return 0 ;;
+    scripts/lib/merge-gates.sh) return 0 ;;
     agents/preship-verifier.md|commands/preship.md) return 0 ;;
     skills/core-preship/SKILL.md|scripts/step-model.sh) return 0 ;;
     scripts/lib/config.sh|scripts/dispatch-lint.sh) return 0 ;;
@@ -539,7 +541,7 @@ _preship_delta_decide() {
     base="$MF_MTREE" basewhat="merge of ${b40:0:7}"
   fi
 
-  # 7. mr.md names no merge gate (#911's one home).
+  # 7. mr.md names no merge gate (merge_forward_gate, #1125, #911).
   rc=0
   merge_forward_gate "$dir" 2>/dev/null || rc=$?
   case "$rc" in

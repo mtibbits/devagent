@@ -10,6 +10,7 @@
 #                                rule 17 for a head recorded by forward
 #   tests/mergemr-checks.bats    required checks, CI NOT CHECKED (rule 20)
 #   tests/mergemr-selfcert.bats  the self-certification scan and stop (rule 21)
+#   tests/mergemr-gates.bats     the merge gates of mr.md (rule gate, #911); it came later
 #
 # Stub code backend (DEVAGENT_CODE_BACKEND_DIR): mr-view serves $MV_OUT ($MV_OUT_AFTER
 # once a merge-mr call succeeded); merge-mr writes its argv to $MERGE_LOG (one

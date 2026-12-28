@@ -389,7 +389,9 @@ tracker.
 - FR-33: The draftmr step writes the MR body from the MR template, and a
   script stamps its evidence block (suite, files, platform) from a fresh
   test-suite record; it refuses to stamp evidence that does not describe
-  HEAD. {refines: SR-18}
+  HEAD. It writes an open merge-gate line for each check owed before the
+  merge that only the operator can make, a merge condition set in the plan
+  or in the operator's recorded answers included. {refines: SR-18}
 - FR-34: The review step runs a code review of the branch diff in a fresh
   context and saves the report under a header naming its context and model.
   A blocking finding is fixed on the branch and re-checked in rounds before
@@ -420,8 +422,9 @@ tracker.
   {refines: SR-15}
 - FR-38: The preship step pins the branch head and checks in a fresh
   context that the committed branch meets every acceptance criterion,
-  contains every blocking finding's fix, and carries a spec change for each
-  spec-relevant surface it touches. A pass records the verified head; a
+  contains every blocking finding's fix, carries a spec change for each
+  spec-relevant surface it touches, and has a merge-gate line for each
+  operator check still owed. A pass records the verified head; a
   failure marks the step stuck. A project may opt in to re-recording the
   head without a fresh check after a merge-forward that only re-applies
   git's own merge of the base, plus keeping both sides of a conflict in a
@@ -469,8 +472,8 @@ tracker.
   nothing and exits with a code of its own. Its optional push of that branch
   has a time limit, and an expired push counts as a failed one: a warning.
   It does not close the PR. {refines: SR-1}
-- FR-44: The mergemr step merges the PR only when the project's merge gate
-  is exactly `true` and only at the head preship verified, or at a head
+- FR-44: The mergemr step merges the PR only when the project's merge
+  permission is exactly `true` and only at the head preship verified, or at a head
   re-recorded after such a merge-forward, the latter only on green CI. When
   the PR conflicts with its base, it names the conflicted paths and the
   cheaper remedy when that remedy applies. It does not merge a head it
@@ -479,7 +482,8 @@ tracker.
   already handed to the forge's auto-merge or merge queue is left to the
   forge. Otherwise it marks its row waiting until the PR is merged elsewhere,
   decides at once, never polls, and waits while a recorded dependency is
-  unmerged.
+  unmerged. It also waits while a merge gate in the MR body is open or cannot
+  be read, and then turns off an auto-merge already armed on the forge.
   {refines: SR-1}
 - FR-45: A squash merge carries the PR's closing references and its
   commits' sign-off and co-author lines. {refines: SR-1}

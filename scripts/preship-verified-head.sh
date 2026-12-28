@@ -16,7 +16,7 @@
 #           found (an earlier run's) or `none`; one it cannot hash refuses.
 #   verdict / verdict --unknown / verdict-show (#1240): the preship verdict record
 #           (the eight preship_verdict* keys) and its reader; see each verb below.
-#   record  (after all five verifications PASS) reads the pin back and compares
+#   record  (after all six verifications PASS) reads the pin back and compares
 #           it with HEAD: no pin refuses; a moved HEAD refuses and records
 #           nothing (the verifier read a different commit than HEAD is now).
 #           Then it checks preship.md's verdict and age (#1062): a missing or
