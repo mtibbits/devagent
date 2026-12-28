@@ -509,8 +509,7 @@ STUB
 
 @test "a mktemp failure leaves a marked, named artifact (#692)" {
     printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
-    printf '#!/usr/bin/env bash\nexit 1\n' > "$DEVAGENT_STUB_BIN/mktemp"
-    chmod +x "$DEVAGENT_STUB_BIN/mktemp"
+    devagent_stub mktemp "" 1
     run_shellcheck_analyzer
     [ "$status" -ne 0 ]
     [[ "$output" == *"ABORTED at 'mktemp'"* ]]

@@ -62,10 +62,8 @@ mode="$(config_analyze_family "$project")" \
 rc=0
 case "$mode" in
 cmake)
-    "$DEVAGENT_ANALYZE_STATIC" "$project" "$issue_arg" || rc=$?
-    if [ "$rc" -eq 0 ]; then
-        "$DEVAGENT_ANALYZE_SANITIZERS" "$project" "$issue_arg" || rc=$?
-    fi
+    { "$DEVAGENT_ANALYZE_STATIC" "$project" "$issue_arg" \
+        && "$DEVAGENT_ANALYZE_SANITIZERS" "$project" "$issue_arg"; } || rc=$?
     log_line="static + sanitizers complete"
     ;;
 shellcheck)
@@ -99,7 +97,7 @@ if [ "$rc" -ne 0 ]; then
     fi
     ( log_append "$issue_dir" analyze "failed: the $mode family exited $rc; this step $outcome${NOTE:+ — $NOTE}" ) \
         || warn "the failed run could not be logged in $issue_dir/checklist.md (#692)"
-    echo "analyze.sh: step $self_num (analyze) $outcome: the $mode family exited $rc" >&2
+    info "step $self_num (analyze) $outcome: the $mode family exited $rc"
     exit "$rc"
 fi
 

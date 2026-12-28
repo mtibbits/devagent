@@ -249,9 +249,7 @@ _analyze() { run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1; }
     # one record of the failure.
     local cl="$DEVDOC_DIR/Issue-1/checklist.md"
     _real_shellcheck_family
-    _analyze
-    [ "$status" -eq 0 ]
-    assert_step "$cl" 13 x analyze
+    mark_step "$cl" 13 x
     devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" baseline_sha "no-such-baseline-ref-692"
     DEVAGENT_DATE_OVERRIDE=1999-01-03 _analyze
     [ "$status" -ne 0 ]

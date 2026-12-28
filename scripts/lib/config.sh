@@ -126,9 +126,8 @@ config_get_project_field() {
 # analyze.sh and preship-evidence.sh, so the two cannot answer it differently. Prints
 # the `analyze` value as it stands (an unknown one too: the caller judges it), or
 # `cmake` when the key is absent or empty (#55). rc 1 with no output when the key is
-# there and cannot be read (a table), or the config cannot: never a guess. The second
-# lookup, which tells absent (list-keys rc 1) from unreadable, runs only when the read
-# failed.
+# there and cannot be read (a table), or the config cannot: never a guess. list-keys
+# rc 1 is what says absent.
 config_analyze_family() {
   local val rc=0
   if val="$(config_get_project_field "$1" analyze 2>/dev/null)"; then

@@ -152,19 +152,21 @@ files+=("${untracked[@]}")
 # stage names what was running; it is empty when nothing is owed: a finished scan, or a
 # failure the arms below have already recorded. Marker first, the rest is best effort.
 # sc_err is set before the trap is, because the empty-scope exit runs it under set -u.
-scan_stage="" sc_err=""
+scan_stage="header" sc_err=""
 _scan_exit() {
     local rc=$?
     set +e
     if [ -n "$scan_stage" ]; then
         [ "$rc" -ne 0 ] || rc=1
         printf '%s\n' "shellcheck: aborted ($scan_stage)" >> "$out"
-        echo "analyze-shellcheck.sh: shellcheck scan ABORTED at '$scan_stage' (exit=$rc) → $out (no findings counted; step 13 left unmarked — fix the error printed above and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")" >&2
+        info "shellcheck scan ABORTED at '$scan_stage' (exit=$rc) → $out (no findings counted; step 13 left unmarked — fix the error printed above and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")"
     fi
     [ -z "$sc_err" ] || rm -f "$sc_err"
     exit "$rc"
 }
-scan_stage="header"
+# _scan_recorded - nothing more is owed. The artifact is the record, so a failed copy of
+# it to stdout is not a failure (#692).
+_scan_recorded() { scan_stage=""; cat "$out" || true; }
 trap _scan_exit EXIT
 
 {
@@ -189,8 +191,7 @@ trap _scan_exit EXIT
 
 if [ "${#files[@]}" -eq 0 ]; then
     echo "NEW findings: 0 (empty scope)" >> "$out"
-    scan_stage=""
-    cat "$out" || true   # #692: the artifact is the record, not this copy of it
+    _scan_recorded
     exit 0
 fi
 
@@ -220,8 +221,7 @@ case "$sc_rc" in
             echo "shellcheck: not run (cd into the measured tree failed)"
             cat "$sc_err"
         } >> "$out"
-        scan_stage=""
-        cat "$out" || true
+        _scan_recorded
         die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
         ;;
     *)
@@ -232,8 +232,7 @@ case "$sc_rc" in
             fi
             cat "$sc_err"
         } >> "$out"
-        scan_stage=""
-        cat "$out" || true
+        _scan_recorded
         die "shellcheck scan FAILED (exit=$sc_rc) → $out (no findings counted; step 13 left unmarked — fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")"
         ;;
 esac
@@ -296,5 +295,4 @@ counts="$(
     fi
 )"
 printf '%s\n' "$counts" >> "$out"
-scan_stage=""
-cat "$out" || true
+_scan_recorded

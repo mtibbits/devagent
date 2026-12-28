@@ -404,7 +404,7 @@ _s13_stamps() {
 # scan was completed, else what was found instead. rc 1 when the file cannot be read.
 s13_sc_why=""
 _s13_scan_state() {
-  local f="$1" l status="" scoped=false counted=false marker=""
+  local f="$1" l status="" countable=false counted=false marker=""
   s13_sc_why=""
   [ -r "$f" ] || return 1
   while IFS= read -r l || [ -n "$l" ]; do
@@ -412,10 +412,10 @@ _s13_scan_state() {
     case "$l" in
       shellcheck:*)
         # Only the first is the status, and counts above it are not that scan's.
-        if [ -z "$status" ]; then status="$l"; counted=false
+        if [ -z "$status" ]; then status="$l"; countable=true; counted=false
         elif [[ "$l" == 'shellcheck: aborted ('* ]]; then marker="$l"; fi ;;
-      scope:*) scoped=true ;;
-      'NEW findings:'*) if [ -n "$status" ] || $scoped; then counted=true; fi ;;
+      scope:*) countable=true ;;
+      'NEW findings:'*) if $countable; then counted=true; fi ;;
     esac
   done < "$f"
   case "$status" in
@@ -427,24 +427,26 @@ _s13_scan_state() {
 # _s13_complete_arm - judge the newest shellcheck artifact, on both exits, before any arm
 # that reads its stamps. The family is read only for an incomplete one (a python3 start).
 # An unreadable artifact is left to _s13_branch_arm and #677's read, which refuse it.
+# _s13_refused holds the names #677 must not count: a refused artifact backs no line, and
+# none of its lines is owed.
+declare -A _s13_refused=()
 _s13_complete_arm() {
   local f="${_s13_file[shellcheck]-}" b fam why=""
   [ -n "$f" ] || return 0
   _s13_scan_state "$f" || return 0
   [ -n "$s13_sc_why" ] || return 0
   b="${f##*/}"
-  if fam="$(config_analyze_family "$project")"; then
-    case "$fam" in
-      none|cmake)
-        warn "preship-evidence: step-13 artifact $b is not a completed scan: $s13_sc_why. It is set aside, because this project's analyzer family is '$fam', not shellcheck (#692; a warning, the exit status is unchanged)"
-        unset '_s13_file[shellcheck]'
-        return 0 ;;
-      shellcheck) ;;
-      *) why=" (analyze is '$fam', which is not a known family)" ;;
-    esac
-  else
-    why=" (the analyze key cannot be read)"
-  fi
+  fam="$(config_analyze_family "$project")" || fam=""
+  case "$fam" in
+    none|cmake)
+      warn "preship-evidence: step-13 artifact $b is not a completed scan: $s13_sc_why. It is set aside, because this project's analyzer family is '$fam', not shellcheck (#692; a warning, the exit status is unchanged)"
+      unset '_s13_file[shellcheck]'
+      return 0 ;;
+    shellcheck) ;;
+    '') why=" (the analyze key cannot be read)" ;;
+    *) why=" (analyze is '$fam', which is not a known family)" ;;
+  esac
+  _s13_refused[shellcheck]=1
   fails+=("step-13 artifact $b is not a completed scan: $s13_sc_why (#692)$why. An older artifact does not stand in for it. Re-run step 13: /devagent:analyze $project $issue_label. Or, to stop analyzing this project, set analyze = \"none\" in [project.$project] of $(config_path), which turns this refusal into a warning once the Evidence block no longer carries that artifact's analyzer: line")
 }
 # _s13_branch_arm [no-block] - append to fails[]. no-block (the #149 exit) also reports an
@@ -794,8 +796,7 @@ _s13_counted() {
   return 0
 }
 for _s13_n in shellcheck static asan ubsan tsan; do
-  # #692: a refused shellcheck artifact backs no line, and none of its lines is owed.
-  if [ "$_s13_n" = shellcheck ] && [ -n "$s13_sc_why" ]; then continue; fi
+  [ -z "${_s13_refused[$_s13_n]-}" ] || continue
   if [ -n "${_s13_file[$_s13_n]-}" ]; then _s13_counted "${_s13_file[$_s13_n]}" "$_s13_n"; fi
 done
 # Each distinct Evidence line is reported once per arm, in Evidence order.

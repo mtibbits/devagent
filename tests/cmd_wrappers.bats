@@ -495,24 +495,22 @@ S
 }
 
 @test "core-draft-mr halts on a failed-scan shellcheck artifact only under the shellcheck family (#692)" {
-  local sk="$BATS_TEST_DIRNAME/../skills/core-draft-mr/SKILL.md" f halt body all p
+  . "$BATS_TEST_DIRNAME/lib/rounds-docs.bash"
+  local sk="$BATS_TEST_DIRNAME/../skills/core-draft-mr/SKILL.md" f halt body
+  local -a rule=('the newest shellcheck artifact is not a completed scan'
+    'never take counts from an earlier-dated artifact')
   # The body that has to state the rule beside the halt entry: the Workflow section of the
   # command, the Testing step of the skill.
   for f in "$CMD_DIR/draftmr.md" "$sk"; do
-    halt="$(awk '$0 == "## Halt and ask if" {f=1; next} /^## /{f=0} f' "$f" | tr -s '[:space:]' ' ')"
+    halt="$(_section "$f" '## Halt and ask if' | _flat)"
     if [ "$f" = "$sk" ]; then
-      body="$(awk '/^4[.] [*][*]Fill Testing section/{f=1} /^5[.] /{f=0} f' "$f" | tr -s '[:space:]' ' ')"
+      body="$(awk '/^4[.] [*][*]Fill Testing section/{f=1} /^5[.] /{f=0} f' "$f" | _flat)"
     else
-      body="$(awk '$0 == "## Workflow" {f=1; next} /^## /{f=0} f' "$f" | tr -s '[:space:]' ' ')"
+      body="$(_section "$f" '## Workflow' | _flat)"
     fi
-    all="$(tr -s '[:space:]' ' ' < "$f")"
-    for p in 'the newest shellcheck artifact is not a completed scan' \
-             'never take counts from an earlier-dated artifact'; do
-      [[ "$halt" == *"$p"* ]] || { echo "$f: the halt entries do not say: $p" >&2; return 1; }
-      [[ "$body" == *"$p"* ]] || { echo "$f: the step text does not say: $p" >&2; return 1; }
-    done
-    p='Under any other family, quote no shellcheck counts and do not halt'
-    [[ "$all" == *"$p"* ]] || { echo "$f does not say: $p" >&2; return 1; }
+    _in "$f: the halt entries" "$halt" "${rule[@]}"
+    _in "$f: the step text" "$body" "${rule[@]}"
+    _in "$f" "$(_flat "$f")" 'Under any other family, quote no shellcheck counts and do not halt'
   done
 }
 
