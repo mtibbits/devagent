@@ -81,8 +81,8 @@ untrue.
      the Evidence block, step 6). It is a Stop when the project's `analyze`
      family is `shellcheck` and the newest shellcheck artifact is not a completed
      scan (#692; `commands/draftmr.md`, Workflow item 2, has the rule): never take
-     counts from an earlier-dated artifact. Under any other family, quote no
-     shellcheck counts and do not halt.
+     counts from an earlier-dated artifact. Under any other known family,
+     quote no shellcheck counts and do not halt.
    - Benchmarks if performance issue (path to the project's
      evidence-plot output if it has one).
    - **Counts are claims (#1122).** preship's preflight runs
@@ -202,8 +202,8 @@ untrue.
 - Stop: the configured family is `shellcheck` and the newest shellcheck
   artifact is not a completed scan (#692): step 13 failed, whatever its
   checklist mark says. Re-run `/devagent:analyze`; never take counts from an
-  earlier-dated artifact. Under any other family, quote no shellcheck counts
-  and do not halt. Stop as operator-questions.md says.
+  earlier-dated artifact. Under any other known family, quote no
+  shellcheck counts and do not halt. Stop as operator-questions.md says.
 - Stop: an item stops on a script's exit, after the remedy that a stamper
   refusal prints has been tried; its stderr is the reason. Stop as
   operator-questions.md says.

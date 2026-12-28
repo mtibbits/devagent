@@ -158,8 +158,9 @@ _scan_exit() {
     set +e
     if [ -n "$scan_stage" ]; then
         [ "$rc" -ne 0 ] || rc=1
-        printf '%s\n' "shellcheck: aborted ($scan_stage)" >> "$out"
-        info "shellcheck scan ABORTED at '$scan_stage' (exit=$rc) → $out (no findings counted; step 13 left unmarked — fix the error printed above and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")"
+        # The newline first: a write cut short inside a line must not swallow the marker.
+        printf '\n%s\n' "shellcheck: aborted ($scan_stage)" >> "$out"
+        info "shellcheck scan ABORTED at '$scan_stage' (exit=$rc) → $out (the scan is unfinished, whatever counts it holds; step 13 left unmarked — fix the error printed above and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")"
     fi
     [ -z "$sc_err" ] || rm -f "$sc_err"
     exit "$rc"

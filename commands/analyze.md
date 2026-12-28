@@ -84,13 +84,14 @@ failed `cd` into the measured tree (recorded as
 `shellcheck: not run (cd into the measured tree failed)`), writes shellcheck's output and
 stderr verbatim with no finding counts; step 13 then exits nonzero, naming the
 status and the artifact. Any other failure once the artifact is begun, a signal
-that can be caught included, is recorded in it as `shellcheck: aborted (<stage>)`,
-and the error names the artifact (#692). That line makes the scan unfinished, even when
-the failure came while the finding counts were being written and some stand above it;
-a SIGKILL leaves no marker line. New findings never fail the step (report-not-fail). On a shared checkout a vanished or unreadable file is routinely
-another session's uncommitted script: re-run once it settles. `analyze = "none"`
-skips the analyzer for a project. It also turns preship's refusal of a failed
-shellcheck artifact left from before into a warning (#692).
+that can be caught included, is recorded in it as `shellcheck: aborted (<stage>)`, and
+the error names the artifact (#692). That line makes the scan unfinished, even when the
+failure came while the finding counts were being written and some stand above it; a
+SIGKILL leaves no marker line. New findings never fail the step (report-not-fail). On a
+shared checkout a vanished or unreadable file is routinely another session's
+uncommitted script: re-run once it settles. `analyze = "none"` skips the analyzer for a
+project. It also turns preship's refusal of a failed shellcheck artifact left from
+before into a warning (#692).
 
 Under both families a failed run reopens the step (#692): its row goes back to `[ ]`,
 an `[x]` from an earlier run included, and one `failed:` line is logged. A `[!]` row

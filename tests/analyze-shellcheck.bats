@@ -518,6 +518,22 @@ STUB
     _no_count_lines
 }
 
+@test "a counts write cut inside a line still leaves the marker on its own line (#692)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    # A short write, as on a full disk: part of the counts, then a failure.
+    printf() {
+        case "${2-}" in 'total findings'*) builtin printf '%s' "${2:0:150}"; return 1 ;; esac
+        builtin printf "$@"
+    }
+    export -f printf
+    run_shellcheck_analyzer
+    unset -f printf
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ABORTED at 'count lines'"* ]]
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+    [ "$(tail -n 1 "$(_artifact)")" = 'shellcheck: aborted (count lines)' ]
+}
+
 @test "a TERM during the scan leaves a marked artifact (#692)" {
     printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
     local pidf="$DEVAGENT_TMP/scan.pid" an rc=0

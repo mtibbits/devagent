@@ -499,7 +499,7 @@ S
   local sk="$BATS_TEST_DIRNAME/../skills/core-draft-mr/SKILL.md" f halt body
   local -a rule=('the newest shellcheck artifact is not a completed scan'
     'never take counts from an earlier-dated artifact'
-    'Under any other family, quote no shellcheck counts and do not halt')
+    'Under any other known family, quote no shellcheck counts and do not halt')
   # The body that has to state the rule beside the halt entry: the Workflow section of the
   # command, the Testing step of the skill.
   for f in "$CMD_DIR/draftmr.md" "$sk"; do
@@ -512,6 +512,10 @@ S
     _in "$f: the halt entries" "$halt" "${rule[@]}"
     _in "$f: the step text" "$body" "${rule[@]}"
   done
+  # The skill points at the command for the rule itself.
+  _in draftmr.md "$(_section "$CMD_DIR/draftmr.md" '## Workflow' | _flat)" \
+    'a value that is no known family, or that cannot be read, counts as `shellcheck` here' \
+    'A later line that starts `shellcheck: aborted (` means it did not complete'
 }
 
 @test "analyze.md says what an interrupted run and an unreadable analyze key leave behind (#692)" {

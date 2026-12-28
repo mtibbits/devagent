@@ -42,7 +42,7 @@ before you ask, stop on a Stop entry, or act on an answer.
    `shellcheck:`, and a line that starts `NEW findings:` after it; with no
    `shellcheck:` line, a `NEW findings:` line follows the `scope:` line. A later
    line that starts `shellcheck: aborted (` means it did not complete. Under any
-   other family, quote no shellcheck counts and do not halt. This comes before
+   other known family, quote no shellcheck counts and do not halt. This comes before
    both questions, so it holds for `keep` too.
 3. Verify actualWork.md exists. If not, it is a Stop (`## Halt and ask if`).
 4. Invoke `core-draft-mr`. The skill reads a recorded answer, settles both
@@ -175,8 +175,8 @@ write a new body, with no question.
 - Stop: the configured family is `shellcheck` and the newest shellcheck
   artifact is not a completed scan (#692): step 13 failed, whatever its
   checklist mark says. Re-run `/devagent:analyze`; never take counts from an
-  earlier-dated artifact. Under any other family, quote no shellcheck counts
-  and do not halt. Stop as operator-questions.md says.
+  earlier-dated artifact. Under any other known family, quote no
+  shellcheck counts and do not halt. Stop as operator-questions.md says.
 - Stop: actualWork.md is missing (run `/devagent:document`). Stop as
   operator-questions.md says.
 - Stop: a Workflow item stops on a script's exit; its stderr is the reason. A

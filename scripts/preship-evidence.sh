@@ -158,7 +158,7 @@
 #   newest artifact is then the previous one, and passes; the one record is step 13's row,
 #   which analyze.sh puts back to [ ]. There is no record at all when analyze.sh dies
 #   before it dispatches the family, or is killed by a signal: an earlier [x] stands.
-#   Counts cut short on a disk too full for the aborted line as well also pass.
+#   When the disk is too full for a whole aborted line as well, cut-off counts still pass.
 # #689 STEP-13 STAMPS (not a rung: no PASS-line verdict). A step-13 artifact names the tree
 # it measured: head: <full sha>  dirty: yes|no, tree: <path>, branch: <branch>|(detached).
 # They are read from its HEADER only, whose end is fixed per name in _s13_end, so a
