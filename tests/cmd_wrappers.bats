@@ -493,3 +493,34 @@ S
   [ "$(grep -c '^- \*\*Changed: ' <<<"$log")" -eq 1 ]
   [[ "$br" != *"keep today's behaviour on a re-run (#944)"* ]]
 }
+
+@test "core-draft-mr halts on a failed-scan shellcheck artifact only under the shellcheck family (#692)" {
+  . "$BATS_TEST_DIRNAME/lib/rounds-docs.bash"
+  local sk="$BATS_TEST_DIRNAME/../skills/core-draft-mr/SKILL.md" f halt body
+  local -a rule=('the newest shellcheck artifact is not a completed scan'
+    'never take counts from an earlier-dated artifact'
+    'Under any other known family, quote no shellcheck counts and do not halt')
+  # The body that has to state the rule beside the halt entry: the Workflow section of the
+  # command, the Testing step of the skill.
+  for f in "$CMD_DIR/draftmr.md" "$sk"; do
+    halt="$(_section "$f" '## Halt and ask if' | _flat)"
+    if [ "$f" = "$sk" ]; then
+      body="$(awk '/^4[.] [*][*]Fill Testing section/{f=1} /^5[.] /{f=0} f' "$f" | _flat)"
+    else
+      body="$(_section "$f" '## Workflow' | _flat)"
+    fi
+    _in "$f: the halt entries" "$halt" "${rule[@]}"
+    _in "$f: the step text" "$body" "${rule[@]}"
+  done
+  # The skill points at the command for the rule itself.
+  _in draftmr.md "$(_section "$CMD_DIR/draftmr.md" '## Workflow' | _flat)" \
+    'a value that is no known family, or that cannot be read, counts as `shellcheck` here' \
+    'A later line that starts `shellcheck: aborted (` means it did not complete'
+}
+
+@test "analyze.md says what an interrupted run and an unreadable analyze key leave behind (#692)" {
+  local t; t="$(tr -s '[:space:]' ' ' < "$CMD_DIR/analyze.md")"
+  [[ "$t" == *'An interrupt that also stops `analyze.sh` (Ctrl-C) leaves the row as it was'* ]]
+  [[ "$t" == *'a SIGKILL leaves no marker line'* ]]
+  [[ "$t" == *'An `analyze` key that is set and cannot be read'* ]]
+}
