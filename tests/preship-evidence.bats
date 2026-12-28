@@ -1154,8 +1154,8 @@ _other_analysis() {
     [[ "$output" != *"#689"* ]]
     # The first stamp of a kind wins, so only an unstamped header shows where reading stops.
     _s13 "$_D-shellcheck.txt" '=== shellcheck (diff-scoped + untracked) ===' "date: $_D" 'baseline: 0000000' \
-        'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=3' \
-        'branch: other/9-y' 'head: 0000000'
+        'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=1' \
+        'branch: other/9-y' 'head: 0000000' 'total findings in scoped files: 1' 'NEW findings: 0 (x)'
     _run
     [ "$status" -eq 0 ]
     [[ "$output" != *"#689"* ]]

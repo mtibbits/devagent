@@ -34,11 +34,6 @@ teardown() { devagent_test_teardown; }
 
 # ---- #55: analyze knob dispatch --------------------------------------------
 
-_set_analyze() {  # $1 = knob value; inserted INSIDE [project.X] (an append would
-                  # land in [..issue_workflow] and silently test the cmake path)
-    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.analyze" "$1"
-}
-
 _stub_shellcheck_analyzer() {
     printf '#!/usr/bin/env bash\necho "shellcheck $*" >> "%s"\n' "$DEVAGENT_STUB_LOG" \
         > "$DEVAGENT_TMP/fake-scripts/analyze-shellcheck.sh"

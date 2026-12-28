@@ -395,6 +395,7 @@ _fx_art() {
 @test "#894 B1 LF block: only the three lines change, and a second run is a no-op" {
     _fx_art
     printf '%s\n' '=== shellcheck (diff-scoped + untracked) ===' 'analyzer: shellcheck 0.10.0' \
+        'scope: 0 file(s)' 'NEW findings: 0 (empty scope)' \
         > "$DEVDOC_DIR/Issue-1/analysis/2026-10-26-shellcheck.txt"
     _mr_fx lf "$S0" "$F0" "$P0" > "$MR"
     _st

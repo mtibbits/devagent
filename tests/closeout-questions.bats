@@ -312,7 +312,7 @@ EOF
   _kept_body 1
   # The step-13 artifact that backs the body's analyzer: line.
   mkdir -p "$D/analysis"
-  printf '%s\n' 'analyzer: shellcheck 0.9.0' 'total findings in scoped files: 0' 'NEW findings: 0 (empty scope)' \
+  printf '%s\n' 'analyzer: shellcheck 0.9.0' 'scope: 0 file(s)' 'NEW findings: 0 (empty scope)' \
     > "$D/analysis/2026-12-01-shellcheck.txt"
   _answered draftmr '**mr.md has content**' keep
   cp "$D/mr.md" "$BATS_TEST_TMPDIR/before.md"
