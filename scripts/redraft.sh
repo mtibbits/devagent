@@ -57,7 +57,8 @@
 # --ancestor <commit> (#930) writes nothing and prints ancestor=yes|no: is
 # <commit> an ancestor of HEAD in that tree. Any other git exit is 1, never no.
 # --retire <step> (#930) moves each adopted report of <step>'s next run, one
-# that was adopted and never recorded (an at-once hold answered with an abort),
+# that was adopted and never recorded (an at-once hold answered with an abort, or
+# an improve report that says the pothole register was not read whole, #1355),
 # to analysis/rejected/<date>-<step>-run<run>-retired<N>.md, N the next free
 # number, and prints each new path. <step> is improve, review or redmr, and must
 # be current. With no such report it prints nothing and exits 0, so a repeated

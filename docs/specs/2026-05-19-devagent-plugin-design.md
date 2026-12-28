@@ -1498,7 +1498,8 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). Two modes tie a
+or a re-check of the last recorded run when one is recorded), and an improve
+report that says the pothole register was not read whole (#1355, below). Two modes tie a
 review or redmr report to the tree its checker read (#1315). `--dispatching <step>`
 runs just before a checker is dispatched and writes the round subject of the
 recorded tree to `analysis/<step>.run<n>.subject`; `--adopt … pass` refuses a
@@ -1533,8 +1534,33 @@ because nothing recorded a round for it and reading it as one would count a
 run that never ran. A report is adopted only after `dispatch-lint.sh` passes
 its class: `--class improve`, `--class review` (the `<B> blocking` count line)
 or `--class redmr` (the Summary count line and its tagged headings), each with
-`--kind full|recheck` and, on a re-check, `--prev` and its ledger. The improve
-loop that calls all of this is §6.3's step 5; the review and redmr loops
+`--kind full|recheck` and, on a re-check, `--prev` and its ledger.
+
+**The register line** (#1355). The improver and the planner read the pothole
+register whole and say so in one line, at the start of its line: the improver
+right after the count line under `## Summary`, the planner first in the plan's
+`## Potholes considered`. Its two forms are
+
+    Pothole register: read whole, <N> entries
+    Pothole register: not read whole: <reason>
+
+`<N>` counts the register's lines that start `- `. The second form also covers a
+register that could not be resolved. The line is the agent's statement, not proof.
+A planner that could not read it all marks its matches incomplete and finishes the
+plan. An improver that could not stops the pothole tripwire. The lint requires
+exactly one such line, inside `## Summary`, in an improve report of `--kind full`;
+a re-check reads no register and needs none. A report adopted before the line
+existed has none either, so improve passes `--adopted` whenever it lints an
+adopted report again (on a resume, for an at-once answer, and for the cap
+question's counts), and the flag drops only this requirement; a first adoption
+never passes it, and a `--prev` report is never checked for the line. For the
+second form the lint passes and prints `bugs=<B> register=partial`. Improve
+then stops before the run is recorded: it runs `--retire improve`, leaves a STUCK
+with the reason when unattended, and stops. No round was recorded, so
+`checklist-round.sh status` still says `kind=full` and the next start dispatches
+a new first run, never a re-check, which would skip the register.
+
+The improve loop that calls all of this is §6.3's step 5; the review and redmr loops
 (#930), in `docs/fix-recheck-rounds.md`, are steps 15 and 16. A red final
 suite run at redmr is a round of its own, recorded with no report and the
 note `final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)`.
@@ -2107,7 +2133,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan; then the split rules (§13.9, #1318), which can hold the issue on a question or, on the answer `split-by-hand`, mark the step `[!]` |
-| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
+| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; a first run that did not read the whole register stops the step before it is recorded (#1355, §5.2); the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
 | 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); an issue with a recorded worktree is branched in that tree, never in `source_dir`, and a dead, dirty or other-branch one is refused (#944); `superpowers:using-git-worktrees` |
@@ -4086,7 +4112,8 @@ model session is not verbatim); as a narrow backstop it rejects the ELISION
 shape class (#530): an elision/omission marker line outside a code fence, or a
 body with fewer than 5 DISTINCT substantive lines (replacing the older raw
 non-empty-line floor, which padding could clear). Each checking step's report also passes its own
-class (#929, #930): improve's count line (`--class improve`); review's
+class (#929, #930): improve's count line and, on a first run, its pothole
+register line (`--class improve`; #1355, §5.2); review's
 `<B> blocking` count line (`--class review`); redmr's `## Summary` count line
 (`--class redmr`), equal to its tagged `###` finding headings,
 with `[UNCLASSIFIED]` (a finding the checker could not class, for the operator)

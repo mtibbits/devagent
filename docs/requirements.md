@@ -300,7 +300,9 @@ tracker.
 - FR-17: The draft step writes the implementation plan `imPlan.md`, with
   preconditions that dispose of every stale input, declared load-bearing
   unknowns, the matching potholes and any pending reviewer feedback, and
-  records the issue's type and short title for the branch and commit.
+  records the issue's type and short title for the branch and commit. The
+  planner reads the whole pothole register and the plan says whether it did;
+  after a partial read the matches are marked incomplete (#1355).
   {refines: SR-1}
 - FR-18: When a thinking-class model tier is configured, devagent hands the
   operator's intent to a dispatched planner through `intent.md`, answers its
@@ -326,7 +328,9 @@ tracker.
   rounds: the plan is fixed and checked again, for three rounds plus the
   operator's grants; the step asks the operator at the cap, when a fix
   changes nothing, and at once for a finding that needs an AC or scope
-  change (#929). {refines: SR-15}
+  change (#929). A first run that did not read the whole pothole register is
+  stopped before it is recorded, and the run that replaces it is a first run
+  again (#1355). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and asks before it prunes the
   plan to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
@@ -407,7 +411,9 @@ tracker.
   heads each checking step's report with its provenance (subagent or inline,
   and the model), rejects a garbled report, re-dispatches once, and then
   marks the step stuck. An improve report is linted for its count line and,
-  on a re-check, its ledger of the previous bugs, in either context (#929).
+  on a re-check, its ledger of the previous bugs, in either context (#929);
+  a first run's report also for the line that says whether the pothole
+  register was read whole (#1355).
   A review report is linted for its `<B> blocking` count line and a redmr
   report for its Summary count line and tagged findings, each with its
   re-check ledger, in either context (#930).
