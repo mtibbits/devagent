@@ -246,10 +246,14 @@ _lib() {
 @test "readers: no array is stripped of CRs with a literal CR pattern" {
   # Git Bash's bash reads the inside of `x=( … )` twice and drops the CR, so the pattern is
   # empty there and strips nothing. Every other host strips, so only this sees it there.
-  run grep -nE "\\+?=\\(.*%\\$'\\\\r'" "$REPO/scripts/lib/checklist.sh" "$REPO/scripts/lib/question-actions.sh" "$REPO/hooks/lib/rehydrate.sh"
+  local re="=\(.*\\$'[^']*\\\\r"
+  run grep -nE "$re" "$REPO/scripts/lib/checklist.sh" "$REPO/scripts/lib/question-actions.sh" "$REPO/hooks/lib/rehydrate.sh"
   [ "$status" -eq 1 ] || { echo "$output"; false; }
-  printf '%s\n' "_ln_out=(\"\${a[@]%\$'\\r'}\")" > "$T/planted"
-  grep -qE "\\+?=\\(.*%\\$'\\\\r'" "$T/planted" || { cat "$T/planted"; false; }
+  cat > "$T/planted" <<'EOF'
+_ln_out=("${a[@]%$'\r'}")
+x+=("${l//$'\r'/}")
+EOF
+  [ "$(grep -cE "$re" "$T/planted")" -eq 2 ] || { echo "$re"; cat "$T/planted"; false; }
 }
 
 @test "readers: in text mode a long checklist is loaded by one awk and reads the same" {
@@ -263,12 +267,10 @@ _lib() {
   _long a_log 300 'end\n'
   _long b_late 300 "${late}log\n"
   _long c_edge 129 "${late}log\n"
-  # What the last line is when it is a row is known from gawk's RT, and gawk is Git Bash's.
-  if awk 'BEGIN { exit !("version" in PROCINFO) }'; then
-    _long d_row 300 "$late"
-    _long e_open 300 "${late}- [ ] 10. quality"
-  fi
-  for f in "$T"/ck/[a-e]_*; do
+  _long d_row 300 "$late"
+  _long e_open 300 "${late}- [ ] 10. quality"
+  _long f_nul 300 "${late}- [ ]\\000 10. quality\\000\\n"
+  for f in "$T"/ck/[a-f]_*; do
     for fn in checklist_current_step checklist_next_actionable checklist_revision_number _checklist_active_start \
       "checklist_step_state 4" "checklist_step_name 9" "checklist_step_state_by_name implement" \
       "checklist_step_num_by_name quality" "checklist_find_glyph_line !" "checklist_describe_row 2" \
@@ -287,6 +289,57 @@ _lib() {
       diff "$T/flag0" "$T/flag1" || { echo "${f##*/} $fn"; false; }
     done
   done
+}
+
+# _rd <flag> <function> <args…>: one call in a bash of its own, text mode set to <flag>.
+_rd() {
+  # shellcheck disable=SC2016
+  bash -c '. "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/checklist.sh"
+    _LINES_TEXT_MODE="$2"; shift 2; "$@"' _ "$REPO" "$@"
+}
+
+@test "readers: a NUL or a cut-off UTF-8 character hides no row, before a write or after it" {
+  # A NUL cuts a mapfile element, and bash 5.1's read takes the LF after a cut-off
+  # character with it. The frozen readers have the second bug, so the answers stand here.
+  local lc flag k n f
+  mkdir -p "$T/ck"
+  for n in 0 200; do
+    _pad() { local i; for ((i = 0; i < n; i++)); do echo "log line $i"; done; }
+    { _pad; printf -- '## Revision 1\n- [x]  2. draft\n- [ ]  4. scope\000\n'; } > "$T/ck/end.$n"
+    { _pad; printf -- '## Revision 1\n- [x]  2. draft\n- [ ]\000  4. scope\n- [ ]  9. implement\n'; } > "$T/ck/mid.$n"
+    { _pad; printf -- '## Revision 1\n- [x]  2. draft caf\303\n- [ ]  4. scope\n- [ ]  9. implement\n'; } > "$T/ck/cut.$n"
+  done
+  for lc in C C.UTF-8; do
+    for flag in 0 1; do
+      for f in "$T"/ck/*.0 "$T"/ck/*.200; do
+        k="$lc $flag ${f##*/}"
+        export LC_ALL=$lc
+        [ "$(_rd $flag checklist_current_step "$f")" = 4 ] || { echo "$k: current step"; false; }
+        [ "$(_rd $flag checklist_step_state "$f" 4)" = ' ' ] || { echo "$k: state"; false; }
+        [ "$(_rd $flag checklist_step_name "$f" 4)" = scope ] || { echo "$k: name"; false; }
+        # the writer is awk, which does not take a row with a NUL inside it
+        [[ "$f" != */mid.* ]] || continue
+        cp "$f" "$T/w"
+        _rd $flag checklist_mark "$T/w" 4 x || { echo "$k: a mark that was made reads as failed"; false; }
+        [ "$(_rd $flag checklist_step_state "$T/w" 4)" = x ] || { echo "$k: state after the mark"; false; }
+      done
+    done
+  done
+}
+
+@test "readers: in text mode a file that awk cannot load is loaded without it" {
+  local bin
+  _long base 300 '## Revision 2\n- [x]  2. draft\n- [ ]  4. scope\n'
+  for bin in 'exit 1' 'echo "- [ ] 99. cut"' 'exec env POSIXLY_CORRECT=1 "$REAL" "$@"'; do
+    mkdir -p "$T/bin"
+    printf '#!/bin/sh\n%s\n' "$bin" > "$T/bin/awk"
+    chmod +x "$T/bin/awk"
+    [ "$(REAL="$(command -v awk)" PATH="$T/bin:$PATH" _rd 1 checklist_current_step "$T/ck/base")" = 4 ] || { echo "$bin"; false; }
+  done
+  # seen long, then emptied
+  # shellcheck disable=SC2016
+  run _rd 1 eval "f='$T/ck/base'; "'checklist_revision_number "$f"; : > "$f"; checklist_revision_number "$f"'
+  [ "$status" -eq 0 ] && [ "$output" = $'2\n1' ] || { echo "rc $status: $output"; false; }
 }
 
 # ---- the question list and the two reports -------------------------------------------

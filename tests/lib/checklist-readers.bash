@@ -234,7 +234,7 @@ _compare() {
       fi
     fi
     # bash 5.1's `read` takes the LF after a cut-off UTF-8 character as part of it, so the
-    # base readers lose the next line there. Today's do not read with it.
+    # base readers lose the next line there. Today's answers are pinned in a test of their own.
     if [ "$kind" = ck ] \
       && [ "$(printf 'a\303\nb\n' | LC_ALL=$lc bash -c 'IFS= read -r _; IFS= read -r x; echo "$x"')" != b ]; then
       for n in "${!fx[@]}"; do [ "${fx[n]}" != "$T/ck/invalid_bytes" ] || unset "fx[n]"; done

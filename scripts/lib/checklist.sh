@@ -133,7 +133,8 @@ _lines_loader() {
 # holds no heading and no row, and is dropped. Else, or when a NUL cuts the string, the
 # whole file is read again. What is no regular file cannot be, so it is read whole.
 # On Git Bash bash reads a file one byte per system call, a second for 10,000 lines, so
-# there _checklist_load_long takes over after the window.
+# there _checklist_load_long takes over after the window. A NUL cuts a mapfile element, so
+# a file with one is read by _checklist_load_nul, which drops it as `read` always has.
 # It also sets _CL_FILE, the file (empty when it cannot be read, and once
 # _checklist_find_loaded has used the lines); _CL_OPEN, 1 when the
 # last line of _CL_L is the file's last and has no LF; and _CL_TEXT, 1 when awk has
@@ -145,7 +146,7 @@ _CL_PRIMED=""   # the file whose lines _CL_L holds for the next loads (_checklis
 _CL_LONG=""     # the file last seen to be longer than the window (Git Bash only)
 _CL_FILE=""
 _checklist_load() {
-  local LC_ALL=C _cl_n
+  local LC_ALL=C _cl_n _cl_l _cl_nul=0 _cl_look=$_CL_WINDOW
   local -a _ln_rest=()
   [[ -z "$_CL_PRIMED" || "$_CL_PRIMED" != "$1" ]] || return 0
   _CL_PRIMED="" _CL_FILE="" _CL_OPEN=0 _CL_TEXT=0
@@ -155,15 +156,19 @@ _checklist_load() {
     return 0
   elif [[ ! -f "$1" ]]; then
     mapfile _CL_L 2>/dev/null < "$1" || return 1
+    _cl_look=0   # a pipe cannot be read twice
   elif (( _LINES_TEXT_MODE )); then
     if [[ "$_CL_LONG" != "$1" ]]; then
       mapfile -n "$_CL_WINDOW" _CL_L 2>/dev/null < "$1" || return 1
       (( ${#_CL_L[@]} < _CL_WINDOW )) || _CL_LONG="$1"
     fi
     if [[ "$_CL_LONG" == "$1" ]]; then
-      _checklist_load_long "$1" || return 1
-      _CL_FILE="$1"
-      return 0
+      if _checklist_load_long "$1"; then
+        _CL_FILE="$1"
+        return 0
+      fi
+      mapfile _CL_L 2>/dev/null < "$1" || return 1
+      _cl_look=${#_CL_L[@]}
     fi
   else
     { mapfile -n "$_CL_WINDOW" _CL_L && mapfile -d '' _ln_rest; } 2>/dev/null < "$1" || return 1
@@ -174,28 +179,52 @@ _checklist_load() {
       1) case ${_ln_rest[0]} in
            '## Revision '* | '- ['* | *$'\n## Revision '* | *$'\n- ['*) mapfile _CL_L 2>/dev/null < "$1" ;;
          esac ;;
-      *) mapfile _CL_L 2>/dev/null < "$1" ;;
+      *) _cl_nul=1 ;;
     esac
   fi
+  # A line with no LF is the file's last, or a NUL cut it.
   _cl_n=${#_CL_L[@]}
-  (( _cl_n == 0 )) || [[ "${_CL_L[_cl_n-1]}" == *$'\n' ]] || _CL_OPEN=1
-  _CL_L=("${_CL_L[@]%$'\n'}")
+  if (( _cl_n > 0 )); then
+    for _cl_l in "${_CL_L[@]:0:_cl_look}"; do
+      [[ "$_cl_l" == *$'\n' ]] || { _cl_nul=1; break; }
+    done
+    [[ "${_CL_L[_cl_n-1]}" == *$'\n' ]] || _CL_OPEN=1
+  fi
+  if (( _cl_nul )); then
+    _checklist_load_nul "$1" || return 1
+  else
+    _CL_L=("${_CL_L[@]%$'\n'}")
+  fi
   _CL_FILE="$1"
 }
 
 # _checklist_load_long <file>: _checklist_load by one awk, which reads in blocks. Headings
 # and rows are kept at their line numbers and every line between them is empty; the last
-# line awk prints says how the file ended, so an awk that failed is seen (1).
+# line awk prints says how the file ended. 1, and the caller loads the file itself, when
+# awk failed, the file is empty by now, or awk has no RT (only gawk has it, and not under
+# POSIXLY_CORRECT), without which it cannot tell whether the last line has its LF.
 _checklist_load_long() {
-  local _cl_end
+  local _cl_n
   mapfile -t _CL_L < <(LC_ALL=C awk '
+    NR == 1 && RT != "\n" { bad = 1; exit }
+    { gsub(/\000/, "") }
     /^(## Revision |- \[)/ { while (++n < NR) print ""; print }
-    END { print (!NR ? "none" : RT == "" && n == NR ? "open" : "end") }
+    END { if (NR && !bad) print (RT == "" && n == NR ? "open" : "end") }
   ' "$1" 2>/dev/null)
-  _cl_end="${_CL_L[${#_CL_L[@]}-1]:-none}"
-  unset "_CL_L[${#_CL_L[@]}-1]"
+  _cl_n=${#_CL_L[@]}
+  (( _cl_n > 0 )) || return 1
+  case "${_CL_L[_cl_n-1]}" in open) _CL_OPEN=1 ;; end) ;; *) return 1 ;; esac
+  unset "_CL_L[_cl_n-1]"
   _CL_TEXT=1
-  case "$_cl_end" in open) _CL_OPEN=1 ;; end) ;; *) _CL_L=(); return 1 ;; esac
+}
+
+# _checklist_load_nul <file>: _checklist_load for a file that holds a NUL, or is short and
+# has no final LF, which looks the same.
+_checklist_load_nul() {
+  local _cl_l
+  _CL_L=() _CL_OPEN=0
+  while IFS= read -r _cl_l; do _CL_L+=("$_cl_l"); done 2>/dev/null < "$1" || return 1
+  [[ -z "$_cl_l" ]] || { _CL_L+=("$_cl_l"); _CL_OPEN=1; }
 }
 
 # _checklist_prime <file>: load <file> once for the lookups that follow, subshells
@@ -373,14 +402,16 @@ _checklist_find() {
   _CL_ROWS=0
   {
     (( start <= 0 )) || mapfile -n "$start"
-    while IFS= read -r line; do
+    # In the C locale: bash 5.1's `read` takes the LF after a cut-off UTF-8 character as
+    # part of it, and the next line is lost.
+    while LC_ALL=C IFS= read -r line; do
       [[ "$line" == '- ['* ]] || continue
       _checklist_row "$line" || continue
       _CL_ROWS=1
       _checklist_row_is "$mode" "$target" || continue
       return 0
     done
-  } < "$file"
+  } < "$file" 2>/dev/null
   return 1
 }
 
