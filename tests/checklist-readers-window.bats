@@ -10,7 +10,7 @@ REPO="${BATS_TEST_DIRNAME}/.."
 . "${BATS_TEST_DIRNAME}/lib/checklist-readers.bash"
 
 @test "readers: a file longer than the window reads the same" {
-  local k
+  local k want
   _ck_fixtures
   CL_WINDOW=2 _compare ck 69 "${CKS[@]}"
   # The library's own window is 128 lines: what follows starts just before its end, on
@@ -29,7 +29,9 @@ REPO="${BATS_TEST_DIRNAME}/.."
   # shellcheck disable=SC2016
   run bash -c '. "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/checklist.sh"
     _checklist_load "$2/plain"; a=${#_CL_L[@]}; _checklist_load "$2/head_130"; echo "$_CL_WINDOW $a ${#_CL_L[@]}"' _ "$REPO" "$T/ck"
-  [ "$output" = "128 128 134" ] || { echo "$output"; false; }
+  # On Git Bash awk loads both, and nothing is kept below the last heading or row.
+  case "${OSTYPE:-}" in cygwin*|msys*) want="128 4 133" ;; *) want="128 128 134" ;; esac
+  [ "$output" = "$want" ] || { echo "$output"; false; }
   _compare ck 69 "$T"/ck/head_* "$T"/ck/row_* "$T"/ck/bare_* "$T/ck/nul" "$T/ck/nul_rows" "$T/ck/plain" "$T/ck/headless" "$T/ck/head_late"
 }
 

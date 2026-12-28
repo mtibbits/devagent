@@ -4753,12 +4753,15 @@ skip the subshell: `plugin_root_into <var>` (`_config_toml`, `_state_toml`) and
 `devagent_parent_into` uses. `checklist.sh`'s three same-directory temp files and
 `log_append`'s take their parent from `devagent_parent_into`.
 
-Every reader of a checklist, a STUCK and a question record is bash builtins (#1290).
+Every reader of a checklist, a STUCK and a question record is bash builtins (#1290), with
+one exception: Git Bash's bash reads a file one byte per system call, so there a checklist
+of 128 lines or more is loaded by one awk, which keeps the headings and step rows at their
+line numbers and empties the lines between them.
 A core takes the file's lines as an array name and answers in a global; the function
 that takes a path loads the file and prints the core's answer. A checklist is mostly
 log, so its first 128 lines are read as lines and the rest as one string, which is
-dropped when no line in it starts a revision heading or a step row. `where.sh` and
-`next.sh` load the checklist once for their consecutive lookups. Git Bash's awk and
+dropped when no line in it starts a revision heading or a step row. `where.sh`,
+`next.sh` and `checklist_mark` load the checklist once for their consecutive lookups. Git Bash's awk and
 sed drop one CR before each LF as they read; a value that shows a line's end (a header
 value, a heading label) is read from a copy of the lines with that CR dropped there, so
 the output is the awk readers'. A CR on a last line with no LF stays.

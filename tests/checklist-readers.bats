@@ -75,8 +75,9 @@ _q() { # an open question record or STUCK, numbered $3
     [held]="held: Issue-2 question"
     [all]="open question: Issue-2 03 at implement"
   )
-  # A STUCK whose Kind line ends CR CR LF is a question only where awk drops a CR.
-  case "${OSTYPE:-}" in cygwin*|msys*) WIT[all]="held: Issue-2 question 04 at implement" ;; esac
+  # A STUCK whose Kind line ends CR CR LF is a question only where awk drops a CR. Its
+  # answer line is read by bash, which keeps the second CR, so it has no number.
+  case "${OSTYPE:-}" in cygwin*|msys*) WIT[all]="held: Issue-2 question - at implement" ;; esac
   _where_trees
   _wx checklist
   _ck2 "$D/checklist.md" "$cc"
@@ -107,7 +108,7 @@ _q() { # an open question record or STUCK, numbered $3
       n=$((n + 1))
       cmp -s "$T/old.out" "$T/new.out" || {
         echo "$lc $name: where.sh differs from the base readers' (<):" >&2
-        diff "$T/old.out" "$T/new.out" >&2
+        diff "$T/old.out" "$T/new.out" >&2 || true
         bad=1
       }
       grep -qF -- "${WIT[$name]}" "$T/old.out" && grep -qx 'rc 0' "$T/old.out" || {
@@ -234,10 +235,58 @@ _lib() {
   _tm 0 checklist_describe_row "$T/ck/heads" 2
   _is 'step 2 (draft) at line 2, Revision 1 x\r (an older block; the active block is Revision 2 y\r)\n'
   _tm 1 checklist_describe_row "$T/ck/heads" 2
-  _is 'step 2 (draft) at line 2, Revision 1 x (an older block; the active block is Revision 2 y\r)\n'
+  # The last heading has no LF, so text mode keeps both its CRs: the reader drops one and
+  # the $( … ) it came through at base the other.
+  _is 'step 2 (draft) at line 2, Revision 1 x (an older block; the active block is Revision 2 y)\n'
   _hd ask 'Kind: question\r\r\nStep: 5 improve\r\r\nReason: r\r\r\n'
   _tm 1 question_report p i "$T/hd/ask" ''
   _is "held: i question - at improve [no row]: $T/hd/ask/STUCK\\n  Reason: r\\n  Answer: (no answer line)\\n"
+}
+
+@test "readers: no array is stripped of CRs with a literal CR pattern" {
+  # Git Bash's bash reads the inside of `x=( … )` twice and drops the CR, so the pattern is
+  # empty there and strips nothing. Every other host strips, so only this sees it there.
+  run grep -nE "\\+?=\\(.*%\\$'\\\\r'" "$REPO/scripts/lib/checklist.sh" "$REPO/scripts/lib/question-actions.sh" "$REPO/hooks/lib/rehydrate.sh"
+  [ "$status" -eq 1 ] || { echo "$output"; false; }
+  printf '%s\n' "_ln_out=(\"\${a[@]%\$'\\r'}\")" > "$T/planted"
+  grep -qE "\\+?=\\(.*%\\$'\\\\r'" "$T/planted" || { cat "$T/planted"; false; }
+}
+
+@test "readers: in text mode a long checklist is loaded by one awk and reads the same" {
+  # Git Bash's bash reads a file one byte per system call: 10,000 lines took a second for
+  # each load (#1290). The flag is set by hand, so the path is tested on every host.
+  local f fn flag want real late='## Revision 2\n- [x]  2. draft\n- [~]  4. scope\n- [ ]  9. implement\n'
+  real="$(command -v awk)"
+  mkdir -p "$T/ck" "$T/bin"
+  printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' "$T/starts" "$real" > "$T/bin/awk"
+  chmod +x "$T/bin/awk"
+  _long a_log 300 'end\n'
+  _long b_late 300 "${late}log\n"
+  _long c_edge 129 "${late}log\n"
+  # What the last line is when it is a row is known from gawk's RT, and gawk is Git Bash's.
+  if awk 'BEGIN { exit !("version" in PROCINFO) }'; then
+    _long d_row 300 "$late"
+    _long e_open 300 "${late}- [ ] 10. quality"
+  fi
+  for f in "$T"/ck/[a-e]_*; do
+    for fn in checklist_current_step checklist_next_actionable checklist_revision_number _checklist_active_start \
+      "checklist_step_state 4" "checklist_step_name 9" "checklist_step_state_by_name implement" \
+      "checklist_step_num_by_name quality" "checklist_find_glyph_line !" "checklist_describe_row 2" \
+      "checklist_describe_row 302" "checklist_step_name_at_line 302"; do
+      # shellcheck disable=SC2016,SC2086
+      for flag in 0 1; do
+        : > "$T/starts"
+        PATH="$T/bin:$PATH" bash -c '. "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/checklist.sh"
+          _LINES_TEXT_MODE="$2" f="$3" fn="$4"; shift 4; rc=0; "$fn" "$f" "$@" || rc=$?; echo "rc $rc"' \
+          _ "$REPO" "$flag" "$f" $fn > "$T/flag$flag" 2>/dev/null
+        want=$flag
+        # Only the refusal of a line that is no row loads a second time, to say why.
+        [[ "$fn" != checklist_describe_row* ]] || grep -qx 'rc 0' "$T/flag0" || want=$((2 * flag))
+        [ "$(wc -l < "$T/starts")" -eq "$want" ] || { echo "${f##*/} $fn: flag $flag, $(wc -l < "$T/starts") awk starts"; false; }
+      done
+      diff "$T/flag0" "$T/flag1" || { echo "${f##*/} $fn"; false; }
+    done
+  done
 }
 
 # ---- the question list and the two reports -------------------------------------------

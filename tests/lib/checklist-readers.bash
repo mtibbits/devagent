@@ -233,6 +233,13 @@ _compare() {
         echo "# $lc: the non-ASCII glyph fixture is not compared (this awk matches bytes)" >&3
       fi
     fi
+    # bash 5.1's `read` takes the LF after a cut-off UTF-8 character as part of it, so the
+    # base readers lose the next line there. Today's do not read with it.
+    if [ "$kind" = ck ] \
+      && [ "$(printf 'a\303\nb\n' | LC_ALL=$lc bash -c 'IFS= read -r _; IFS= read -r x; echo "$x"')" != b ]; then
+      for n in "${!fx[@]}"; do [ "${fx[n]}" != "$T/ck/invalid_bytes" ] || unset "fx[n]"; done
+      echo "# $lc: the invalid-bytes fixture is not compared (this bash's read loses a line)" >&3
+    fi
     LC_ALL=$lc bash "$T/driver.sh" "$REPO" "$BASE_READERS" "$kind" "${fx[@]}" > "$T/base.$lc" &
     pid=$!
     LC_ALL=$lc bash "$T/driver.sh" "$REPO" - "$kind" "${fx[@]}" > "$T/head.$lc" || { echo "$lc: the driver failed" >&2; bad=1; }
