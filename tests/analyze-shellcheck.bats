@@ -480,6 +480,115 @@ STUB
     grep -qF 'shellcheck: exit=<rc>' "$DEVAGENT_ROOT/commands/analyze.md"
 }
 
+# ---- #692: every death after the header is marked in the artifact, then named ----
+
+# _shim_git_u0: a PATH git that dies (128) on the -U0 hunk read, the real git otherwise.
+_shim_git_u0() {
+    local real_git
+    real_git="$(command -v git)"
+    [ "$real_git" != "$DEVAGENT_STUB_BIN/git" ] || return 1
+    cat > "$DEVAGENT_STUB_BIN/git" <<STUB
+#!/usr/bin/env bash
+case " \$* " in *" -U0 "*) echo "fatal: shim" >&2; exit 128 ;; esac
+exec "$real_git" "\$@"
+STUB
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+}
+
+@test "a git diff -U0 failure after the scan leaves a stage marker and names the artifact (#692)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    _shim_git_u0
+    run_shellcheck_analyzer
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ABORTED at 'git diff -U0'"* ]]
+    [[ "$output" == *"$(_artifact)"* ]]
+    grep -qx 'shellcheck: exit=1' "$(_artifact)"
+    [ "$(tail -n 1 "$(_artifact)")" = 'shellcheck: aborted (git diff -U0)' ]
+    _no_count_lines
+}
+
+@test "a mktemp failure leaves a marked, named artifact (#692)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$DEVAGENT_STUB_BIN/mktemp"
+    chmod +x "$DEVAGENT_STUB_BIN/mktemp"
+    run_shellcheck_analyzer
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ABORTED at 'mktemp'"* ]]
+    [[ "$output" == *"$(_artifact)"* ]]
+    grep -qx 'shellcheck: aborted (mktemp)' "$(_artifact)"
+    _no_count_lines
+}
+
+@test "a TERM during the scan leaves a marked artifact (#692)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    local pidf="$DEVAGENT_TMP/scan.pid" an rc=0 i
+    # The scan call records its own pid and becomes a sleep; --version answers at once.
+    cat > "$DEVAGENT_STUB_BIN/shellcheck" <<STUB
+#!/usr/bin/env bash
+if [ "\${1:-}" = "--version" ]; then echo "version: 9.9.9"; exit 0; fi
+echo "\$\$" > "$pidf.tmp"; mv "$pidf.tmp" "$pidf"
+exec sleep 60
+STUB
+    chmod +x "$DEVAGENT_STUB_BIN/shellcheck"
+    bash "$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh" "$TEST_PROJECT" Issue-1 \
+        > "$DEVAGENT_TMP/an.log" 2>&1 3>&- &
+    an=$!
+    for i in $(seq 1 200); do [ ! -s "$pidf" ] || break; sleep 0.1; done
+    [ -s "$pidf" ] || { kill "$an"; cat "$DEVAGENT_TMP/an.log"; return 1; }
+    kill -TERM "$an"
+    wait "$an" || rc=$?
+    kill "$(cat "$pidf")" 2>/dev/null || true
+    [ "$rc" -ne 0 ]
+    [ "$(grep -c '^shellcheck: aborted (scan)$' "$(_artifact)")" -eq 1 ]
+    [ "$(grep -c '^shellcheck: ' "$(_artifact)")" -eq 1 ]
+    _no_count_lines
+}
+
+@test "a classified failure is marked once (#692)" {
+    # Green before #692 by design: a guard on the EXIT trap.
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    SHELLCHECK_OPTS=--bogus run_shellcheck_analyzer
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"scan FAILED (exit=3)"* ]]
+    [[ "$output" != *"ABORTED"* ]]
+    [ "$(grep -c '^shellcheck: ' "$(_artifact)")" -eq 1 ]
+}
+
+@test "a finished scan whose output cannot be printed still succeeds (#692)" {
+    [ -c /dev/full ] || skip "no /dev/full here"
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    local rc=0
+    bash "$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh" "$TEST_PROJECT" Issue-1 \
+        > /dev/full 2> "$DEVAGENT_TMP/err" || rc=$?
+    [ "$rc" -eq 0 ] || { cat "$DEVAGENT_TMP/err"; return 1; }
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+    run grep -c 'aborted' "$(_artifact)"
+    [ "$status" -eq 1 ]
+}
+
+@test "the scan's temp file is removed on success and on an aborted scan (#692)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    export TMPDIR="$DEVAGENT_TMP/private-tmp"
+    mkdir -p "$TMPDIR"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TMPDIR")" ]
+    _shim_git_u0
+    run_shellcheck_analyzer
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ABORTED"* ]]
+    [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "an empty scope run prints no trap noise (#692)" {
+    # Green before #692 by design: the trap runs before mktemp has set its variable.
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
+    [[ "$output" != *"unbound variable"* ]]
+    [[ "$output" != *"ABORTED"* ]]
+}
+
 # --- the measured tree and its stamp (#689) ------------------------------------------
 
 # _stamp_value <key>: the value of the artifact's one <key>: line, which must stand

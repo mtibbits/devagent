@@ -8,9 +8,12 @@
 # hunk's new-side range — or anywhere in an untracked file — the same novelty gate
 # as the C path's filter_novel(). No baseline run, no worktree.
 # Report-not-fail: new findings are surfaced in the artifact, never a failure.
-# A failed scan is different (#675): a ShellCheck status other than 0/1, or a
-# failed cd into the measured tree, fails step 13 loud — write-then-die, with the
-# status and stderr in the artifact and no count lines.
+# A failed scan is different: any death after the artifact header is
+# write-then-die, and fails step 13 loud, with no count lines. A ShellCheck status
+# other than 0/1, or a failed cd into the measured tree, records the status and
+# stderr (#675); every other death records `shellcheck: aborted (<stage>)` from one
+# EXIT trap, and the die line names the artifact (#692). A death before the header
+# writes no artifact.
 # Every git call is anchored to the measured tree, never the cwd (cwd resets are a
 # known hazard and the origin of this issue's sibling CWD bug).
 #
@@ -145,6 +148,25 @@ while IFS= read -r f; do
 done <<< "$untracked_list"
 files+=("${untracked[@]}")
 
+# #692: from here on the artifact exists, so a death has to leave its mark in it. The
+# stage names what was running; it is empty when nothing is owed: a finished scan, or a
+# failure the arms below have already recorded. Marker first, the rest is best effort.
+# sc_err is set before the trap is, because the empty-scope exit runs it under set -u.
+scan_stage="" sc_err=""
+_scan_exit() {
+    local rc=$?
+    set +e
+    if [ -n "$scan_stage" ]; then
+        [ "$rc" -ne 0 ] || rc=1
+        printf '%s\n' "shellcheck: aborted ($scan_stage)" >> "$out"
+        echo "analyze-shellcheck.sh: shellcheck scan ABORTED at '$scan_stage' (exit=$rc) → $out (no findings counted; step 13 left unmarked — fix the error printed above and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")" >&2
+    fi
+    [ -z "$sc_err" ] || rm -f "$sc_err"
+    exit "$rc"
+}
+scan_stage="header"
+trap _scan_exit EXIT
+
 {
     echo "=== shellcheck (diff-scoped + untracked) ==="
     echo "date: $(date_tag)"
@@ -167,7 +189,8 @@ files+=("${untracked[@]}")
 
 if [ "${#files[@]}" -eq 0 ]; then
     echo "NEW findings: 0 (empty scope)" >> "$out"
-    cat "$out"
+    scan_stage=""
+    cat "$out" || true   # #692: the artifact is the record, not this copy of it
     exit 0
 fi
 
@@ -179,8 +202,9 @@ fi
 # `grep -c ':'` count below. `--` keeps option-shaped names (`-x.sh`,
 # `--rcfile=rc.sh`) from being parsed as options; `./`-prefixing was rejected
 # because the fixed-string prefix match below would miss `./-x.sh`.
-sc_err="$(mktemp)" || die "mktemp failed (no scan performed; step 13 left unmarked)"
-trap 'rm -f "$sc_err"' EXIT
+scan_stage="mktemp"
+sc_err="$(mktemp)"
+scan_stage="scan"
 sc_cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
 sc_rc=0
 findings="$(exec 2>"$sc_err"
@@ -196,7 +220,8 @@ case "$sc_rc" in
             echo "shellcheck: not run (cd into the measured tree failed)"
             cat "$sc_err"
         } >> "$out"
-        cat "$out"
+        scan_stage=""
+        cat "$out" || true
         die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
         ;;
     *)
@@ -207,11 +232,13 @@ case "$sc_rc" in
             fi
             cat "$sc_err"
         } >> "$out"
-        cat "$out"
+        scan_stage=""
+        cat "$out" || true
         die "shellcheck scan FAILED (exit=$sc_rc) → $out (no findings counted; step 13 left unmarked — fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")"
         ;;
 esac
 
+scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
 # is NEW iff its line falls in one of its file's ranges (filter_novel semantics).
 new_findings=""
@@ -254,15 +281,20 @@ for f in "${files[@]}"; do
     done <<< "$file_hits"
 done
 
+scan_stage="count lines"
 total_count="$(printf '%s' "$findings" | grep -c ':' || true)"
 new_count="$(printf '%s' "$new_findings" | grep -c ':' || true)"
 
-{
+# #692: composed first, then written at once, so a signal cannot leave `NEW findings:`
+# in the artifact without the findings under it.
+counts="$(
     echo "total findings in scoped files: $total_count"
     echo "NEW findings: $new_count (on changed lines vs baseline, or anywhere in an untracked file)"
     if [ "$new_count" -gt 0 ]; then
         printf '%s' "$new_findings"
         echo "-- review before the commit gate"
     fi
-} >> "$out"
-cat "$out"
+)"
+printf '%s\n' "$counts" >> "$out"
+scan_stage=""
+cat "$out" || true
