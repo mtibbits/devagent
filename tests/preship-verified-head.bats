@@ -777,6 +777,50 @@ _broken() {
     _recorded
 }
 
+# _parked_and_back: Issue-1 is parked, Issue-2 passes its own preship and is cleaned up,
+# and Issue-1 is resumed (#1363).
+_parked_and_back() {
+    run "$DEVAGENT_ROOT/scripts/park.sh" "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    bash -c '
+        set -euo pipefail
+        DEVAGENT_ROOT="$1"
+        for l in paths io config state; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh"; done
+        state_pull_promote "$2" Issue-2 "$3/Issue-2"
+        state_issue_set_many "$2" Issue-2 str verified_head "$4" str preship_pin_head "" str verified_by preship
+        state_issue_forget "$2" Issue-2
+        state_cleanup_finish "$2"
+    ' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$DEVDOC_DIR" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    run "$DEVAGENT_ROOT/scripts/resume.sh" "$TEST_PROJECT" Issue-1
+    echo "$output" >&2
+    [ "$status" -eq 0 ]
+}
+
+@test "#1363 a pin survives a park: record succeeds when HEAD has not moved" {
+    run bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    _parked_and_back
+    _pass_report
+    run bash "$PVH" record "$TEST_PROJECT"
+    echo "$output" >&2
+    [ "$status" -eq 0 ]
+    [ "$(_key verified_head)" = "$(_head)" ]
+    [ "$(_key verified_by)" = preship ]
+}
+
+@test "#1363 a pin survives a park: record refuses a moved HEAD" {
+    run bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    _parked_and_back
+    ( cd "$SOURCE_DIR" && echo f2 > f2.txt && git add f2.txt && git commit -q -m f2 )
+    _pass_report
+    run bash "$PVH" record "$TEST_PROJECT"
+    echo "$output" >&2
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"HEAD moved during preship"* ]]
+    [ -z "$(_key verified_head)" ]
+}
+
 @test "#1062 record accepts Verdict: PASS with a dash explanation" {
     _pin; _pass_report "Verdict: PASS — all five verifications pass"; _record
     _recorded

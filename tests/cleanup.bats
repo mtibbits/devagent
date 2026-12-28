@@ -159,6 +159,20 @@ EOF
     grep -qE '^last_step = "24"$' "$f"
 }
 
+@test "#1363 cleanup.sh empties the verified head, how it was recorded and the preship pin" {
+    f="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    devagent_state_set "$f" verified_head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    devagent_state_set "$f" verified_by forward
+    devagent_state_set "$f" preship_pin_head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    # The project-level lines themselves: state_issue_get could answer from elsewhere.
+    grep -E '^(verified_|preship_pin_head)' "$f" >&2
+    grep -qxF 'verified_head = ""' "$f"
+    grep -qxF 'verified_by = ""' "$f"
+    grep -qxF 'preship_pin_head = ""' "$f"
+}
+
 @test "cleanup.sh garbage-collects the issue's [context] snapshot (#98 review m4)" {
     f="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
     python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set "$f" context.Issue-1.branch "feat/1-x"
