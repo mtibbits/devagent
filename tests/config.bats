@@ -789,3 +789,27 @@ EOF
   [ "$(grep -c '^py' "$BATS_TEST_TMPDIR/py.log")" -eq 1 ]
   grep -q "^0"$'\t'"project.$(printf '\303\261')ame.devdoc_dir"$'\t'"/d/$(printf '\303\274')\$" "$BATS_TEST_TMPDIR/many.out"
 }
+
+# --- #692: config_analyze_family ---------------------------------------------
+@test "config_analyze_family reads absent and empty as cmake (#692)" {
+  type config_analyze_family
+  run config_analyze_family volk
+  [ "$status" -eq 0 ]
+  [ "$output" = "cmake" ]
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.volk.analyze '""'
+  run config_analyze_family volk
+  [ "$status" -eq 0 ]
+  [ "$output" = "cmake" ]
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.volk.analyze '"shellcheck"'
+  run config_analyze_family volk
+  [ "$status" -eq 0 ]
+  [ "$output" = "shellcheck" ]
+}
+
+@test "config_analyze_family refuses a table-valued analyze key (#692)" {
+  type config_analyze_family
+  printf '\n[project.volk.analyze]\nmode = "none"\n' >> "$DA_HOME/config.toml"
+  run config_analyze_family volk
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}

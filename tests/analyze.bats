@@ -183,3 +183,95 @@ _stub_shellcheck_analyzer() {
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 14 '-' analyze
     grep -q '^last_step[[:space:]]*=[[:space:]]*"14"' "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
 }
+
+# ---- #692: a failed re-run reopens step 13 -----------------------------------
+
+_state_last_step() { grep -E '^last_step[[:space:]]*=' "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"; }
+_failed_log_lines() { grep -c 'analyze: failed: ' "$DEVDOC_DIR/Issue-1/checklist.md" || true; }
+# _stub_family <static|sanitizers> <rc> - a fake leg that logs its call and exits <rc>.
+_stub_family() {
+    local tag=static; [ "$1" = static ] || tag=san
+    printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\nexit %s\n' "$tag" "$DEVAGENT_STUB_LOG" "$2" \
+        > "$DEVAGENT_TMP/fake-scripts/analyze-$1.sh"
+}
+# _real_shellcheck_family - the real analyzer over one untracked file with a finding.
+_real_shellcheck_family() {
+    command -v shellcheck >/dev/null 2>&1 || skip "shellcheck not installed"
+    _set_analyze shellcheck
+    export DEVAGENT_ANALYZE_SHELLCHECK="$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh"
+    printf '#!/usr/bin/env bash\ncd /x\n' > "$SOURCE_DIR/tool.sh"
+}
+_analyze() { run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1; }
+
+@test "a failed shellcheck re-run clears an earlier [x] on step 13 (#692 e2e)" {
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    _real_shellcheck_family
+    _analyze
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 13 x analyze
+    DEVAGENT_DATE_OVERRIDE=1999-01-03 SHELLCHECK_OPTS=--bogus _analyze
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"scan FAILED (exit=3)"* ]]
+    [[ "$output" == *"analyze.sh: step 13 (analyze) is pending again [ ]: the shellcheck family exited 1"* ]]
+    assert_step "$cl" 13 ' ' analyze
+    [ "$(_failed_log_lines)" -eq 1 ]
+    grep -qF 'analyze: failed: the shellcheck family exited 1; this step is pending again [ ]' "$cl"
+    [[ "$(_state_last_step)" == *'"13"'* ]]
+}
+
+@test "a failing sanitizer leg on re-run clears an earlier [x] on step 13 (#692)" {
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    _analyze
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 13 x analyze
+    _stub_family sanitizers 1
+    _analyze
+    [ "$status" -eq 1 ]
+    assert_step "$cl" 13 ' ' analyze
+    [ "$(_failed_log_lines)" -eq 1 ]
+    grep -qF 'analyze: failed: the cmake family exited 1; this step is pending again [ ]' "$cl"
+    [[ "$(_state_last_step)" == *'"13"'* ]]
+}
+
+@test "a failing static leg skips the sanitizers and keeps its exit status (#692)" {
+    _stub_family static 5
+    _analyze
+    [ "$status" -eq 5 ]
+    grep -q '^static ' "$DEVAGENT_STUB_LOG"
+    run grep -c '^san ' "$DEVAGENT_STUB_LOG"
+    [ "$status" -eq 1 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 13 ' ' analyze
+    grep -qF 'analyze: failed: the cmake family exited 5;' "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+@test "a death before the artifact header on a re-run also clears [x] (#692)" {
+    # preship-evidence's declared blind spot: no artifact is written, so this row is the
+    # one record of the failure.
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    _real_shellcheck_family
+    _analyze
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 13 x analyze
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" baseline_sha "no-such-baseline-ref-692"
+    DEVAGENT_DATE_OVERRIDE=1999-01-03 _analyze
+    [ "$status" -ne 0 ]
+    [ ! -e "$DEVDOC_DIR/Issue-1/analysis/1999-01-03-shellcheck.txt" ]
+    assert_step "$cl" 13 ' ' analyze
+    [ "$(_failed_log_lines)" -eq 1 ]
+}
+
+@test "a failed run leaves a [!] row for unstuck (#692)" {
+    # unstuck.sh dies on a STUCK file with no [!] row, so the mark has to stay.
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    mark_step "$cl" 13 '!'
+    printf 'stuck on step 13\n' > "$DEVDOC_DIR/Issue-1/STUCK"
+    _stub_family static 1
+    _analyze
+    [ "$status" -eq 1 ]
+    assert_step "$cl" 13 '!' analyze
+    grep -qF 'analyze: failed: the cmake family exited 1; this step stays [!]' "$cl"
+    [[ "$output" == *"analyze.sh: step 13 (analyze) stays [!]: the cmake family exited 1"* ]]
+    run "$DEVAGENT_ROOT/scripts/unstuck.sh" "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
+}
