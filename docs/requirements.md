@@ -376,7 +376,9 @@ tracker.
   new findings without failing on them. {refines: SR-3}
 - FR-32: The analyze step fails, and stays unmarked, when an analyzer or a
   sanitizer leg fails, is truncated or overruns its time budget; it never
-  records such a run as zero findings. It names each tool's version in its
+  records such a run as zero findings. A failed re-run clears an earlier
+  completion mark, and preship refuses an unfinished shellcheck scan while
+  that family is configured. It names each tool's version in its
   output, and skips itself with a logged reason for a project whose analyzer
   family is none. {refines: SR-18}
 

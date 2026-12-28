@@ -4341,13 +4341,21 @@ entry dies before anything is decided.
   verdict). A step-13 artifact is an `analysis/*.txt` whose basename matches
   `^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$` exactly, and
   the newest per name is that name's greatest date. Its counted lines are each column-0
-  `analyzer:` line of a shellcheck or static artifact and only line 2 of a sanitizer
-  one, if it starts `analyzer:`, with one trailing CR stripped and an exact repeat
+  `analyzer:` line above `scope:` in a shellcheck artifact (#692), each one in a static
+  artifact, and only line 2 of a sanitizer one, if it starts `analyzer:`, with one trailing CR stripped and an exact repeat
   counted once. `/devagent:draftmr` copies them whole after `platform:`.
   preship-evidence fails an Evidence `analyzer:` line that no counted line backs, and
   one standing twice; it warns, with the exit status unchanged, about each counted line
   the block omits. `platform:` describes the suite run, not the analyzer's. The #149
-  no-Evidence exit never runs this check.
+  no-Evidence exit compares no `analyzer:` lines.
+- The newest shellcheck artifact has to be a completed scan (#692; not a rung): its first
+  `shellcheck:` line is `shellcheck: exit=0` or `shellcheck: exit=1` and a `NEW findings:`
+  line follows it, or, with no `shellcheck:` line, a `NEW findings:` line follows
+  `scope:`. Anything else fails, on the main path and on the #149 no-Evidence exit alike,
+  and an older artifact does not stand in for it. Under `analyze = "none"` or `"cmake"`
+  the artifact is set aside with one warning; an unknown or unreadable `analyze` value
+  refuses. A death before the artifact's header writes no artifact, so preship cannot see
+  it: the reset of step 13's row (§18) is the record.
 - A shellcheck artifact also names the tree it measured (#689; not a rung):
   `head: <full sha>  dirty: yes|no`, `tree: <path>` and
   `branch: <branch>|(detached)`, between `analyzer:` and `scope:`. preship-evidence
@@ -9045,7 +9053,9 @@ selected by `analyze = cmake | shellcheck | none` in
 `[project.<name>]` (#55/#117). All paths are diff-scoped (changed lines
 only) and require a baseline ref — hence the commit-before-analyze
 ordering. A per-phase analyzer failure fails the step loudly rather than
-being swallowed (#117); output is written under
+being swallowed (#117), and puts the step's row back to `[ ]`, an `[x]` from an earlier
+run included (a `[!]` row stays, for unstuck). Preship refuses an unfinished shellcheck
+scan while that family is configured (#692, §7.5). Output is written under
 `<issue-dir>/analysis/YYYY-MM-DD-<tool>.txt`. The artifacts' `analyzer:` version
 stamps travel whole into the MR body's `## Evidence` block, and preship checks them
 there (#677; the rule sits beside the #654 platform bullets in §7.5 Wrong-scope

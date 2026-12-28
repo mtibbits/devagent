@@ -784,8 +784,9 @@ passes preship on GNU userlands only once #849 lands.
 The Evidence block also carries the analyzer stamps (#677). `/devagent:draftmr` copies
 every counted `analyzer:` line of the newest step-13 artifacts (the newest
 `analysis/<date>-<shellcheck|static|asan|ubsan|tsan>.txt` per name) into the block
-whole, after `platform:`. Counted means each column-0 `analyzer:` line of a shellcheck
-or static artifact, and only line 2 of a sanitizer artifact, if it starts `analyzer:`.
+whole, after `platform:`. Counted means each column-0 `analyzer:` line above `scope:` in a
+shellcheck artifact, each one in a static artifact, and only line 2 of a sanitizer
+artifact, if it starts `analyzer:`.
 Preship fails an Evidence `analyzer:` line that no counted line backs, and one that
 stands twice. It warns, naming the line, about a counted line the block leaves out, and
 that warning never changes the exit status. The `platform:` line describes the suite run
@@ -796,6 +797,12 @@ artifact.
 A shellcheck artifact's header also names the commit, tree and branch it measured
 (#689). Preship fails one taken on another branch or on a detached HEAD, whether or not
 the MR has an Evidence block, and only warns when its commit is no longer HEAD.
+
+Preship also fails, with or without an Evidence block, when the newest shellcheck
+artifact is not a completed scan, because the scan failed or was cut short (#692). An
+older clean artifact does not stand in for it. Re-run `/devagent:analyze`; a failed run
+puts step 13 back to `[ ]`. When the project's `analyze` family is `none` or `cmake`, such
+an artifact is only a leftover, and preship sets it aside with a warning.
 
 With an `evidence_platforms` declaration, the platform check fails:
 - an artifact from an undeclared platform (`PLATFORM UNATTESTED`);

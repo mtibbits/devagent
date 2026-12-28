@@ -493,3 +493,25 @@ S
   [ "$(grep -c '^- \*\*Changed: ' <<<"$log")" -eq 1 ]
   [[ "$br" != *"keep today's behaviour on a re-run (#944)"* ]]
 }
+
+@test "core-draft-mr halts on a failed-scan shellcheck artifact only under the shellcheck family (#692)" {
+  local sk="$BATS_TEST_DIRNAME/../skills/core-draft-mr/SKILL.md" f halt body all p
+  # The body that has to state the rule beside the halt entry: the Workflow section of the
+  # command, the Testing step of the skill.
+  for f in "$CMD_DIR/draftmr.md" "$sk"; do
+    halt="$(awk '$0 == "## Halt and ask if" {f=1; next} /^## /{f=0} f' "$f" | tr -s '[:space:]' ' ')"
+    if [ "$f" = "$sk" ]; then
+      body="$(awk '/^4[.] [*][*]Fill Testing section/{f=1} /^5[.] /{f=0} f' "$f" | tr -s '[:space:]' ' ')"
+    else
+      body="$(awk '$0 == "## Workflow" {f=1; next} /^## /{f=0} f' "$f" | tr -s '[:space:]' ' ')"
+    fi
+    all="$(tr -s '[:space:]' ' ' < "$f")"
+    for p in 'the newest shellcheck artifact is not a completed scan' \
+             'never take counts from an earlier-dated artifact'; do
+      [[ "$halt" == *"$p"* ]] || { echo "$f: the halt entries do not say: $p" >&2; return 1; }
+      [[ "$body" == *"$p"* ]] || { echo "$f: the step text does not say: $p" >&2; return 1; }
+    done
+    p='Under any other family, quote no shellcheck counts and do not halt'
+    [[ "$all" == *"$p"* ]] || { echo "$f does not say: $p" >&2; return 1; }
+  done
+}

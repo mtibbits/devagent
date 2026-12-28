@@ -78,7 +78,10 @@ untrue.
    - Tests added (from actualWork).
    - Analyzer results (one line per tool with finding counts from
      `analysis/*.txt`; counts only: the `analyzer:` version stamp goes in
-     the Evidence block, step 6).
+     the Evidence block, step 6). It is a Stop when the project's `analyze`
+     family is `shellcheck` and the newest shellcheck artifact is not a completed
+     scan (#692; `commands/draftmr.md`, Workflow item 2, has the rule): never take
+     counts from an earlier-dated artifact.
    - Benchmarks if performance issue (path to the project's
      evidence-plot output if it has one).
    - **Counts are claims (#1122).** preship's preflight runs
@@ -130,7 +133,8 @@ untrue.
    An mr.md with no Evidence block is left alone, with a warning (the checker warns and
    passes it for back-compat, unless the checking config declares `evidence_platforms`,
    which requires the block: #654; it still fails on a step-13 artifact taken on another
-   branch: #689).
+   branch: #689, and on an unfinished shellcheck scan while that family is configured:
+   #692).
 
    What the stamper writes, from the newest `analysis/<date>-suite-count.txt`: a
    `suite:` line naming ONLY the frameworks the artifact reports present (#466). A
@@ -172,8 +176,9 @@ untrue.
    `analysis/*.txt` whose basename matches
    `^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$` exactly (a
    probe such as `<date>-t598-shellcheck.txt` is not one). Use the newest per name:
-   that name's greatest date. Its counted lines are every column-0 `analyzer:` line of
-   a `shellcheck` or `static` artifact, and only line 2 of an `asan`, `ubsan` or `tsan`
+   that name's greatest date. Its counted lines are the column-0 `analyzer:` lines above
+   the first `scope:` line of a `shellcheck` artifact (an unfinished scan has none:
+   #692), all of them in a `static` one, and only line 2 of an `asan`, `ubsan` or `tsan`
    one, if it starts `analyzer:` (an unstamped sanitizer artifact has none). Copy each
    counted line into the Evidence block whole, without its trailing CR, after
    `platform:`, in name order
@@ -193,6 +198,11 @@ untrue.
 
 - Stop: `mr_template.md` resolves from no registry layer. Stop as
   operator-questions.md says.
+- Stop: the configured family is `shellcheck` and the newest shellcheck
+  artifact is not a completed scan (#692): step 13 failed, whatever its
+  checklist mark says. Re-run `/devagent:analyze`; never take counts from an
+  earlier-dated artifact. Under any other family, quote no shellcheck counts
+  and do not halt. Stop as operator-questions.md says.
 - Stop: an item stops on a script's exit, after the remedy that a stamper
   refusal prints has been tried; its stderr is the reason. Stop as
   operator-questions.md says.

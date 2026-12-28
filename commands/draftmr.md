@@ -30,6 +30,17 @@ before you ask, stop on a Stop entry, or act on an answer.
    prerequisite whose producing step is absent from the issue's checklist or
    legitimately self-skipped is **N/A**: skip this check and proceed, do not
    halt. Otherwise a missing `analysis/` is a Stop (`## Halt and ask if`).
+
+   Then check that the scan finished (#692). It is a Stop when the project's
+   family is `shellcheck` and the newest shellcheck artifact is not a completed
+   scan, whatever mark step 13 carries, a `[-]` set by hand included; never take
+   counts from an earlier-dated artifact. The family is `analyze` in the
+   project's table of `config.toml`; absent means `cmake`. A completed scan has
+   `shellcheck: exit=0` or `shellcheck: exit=1` as its first line that starts
+   `shellcheck:`, and a line that starts `NEW findings:` after it; with no
+   `shellcheck:` line, a `NEW findings:` line follows the `scope:` line. Under any
+   other family, quote no shellcheck counts and do not halt. This comes before
+   both questions, so it holds for `keep` too.
 3. Verify actualWork.md exists. If not, it is a Stop (`## Halt and ask if`).
 4. Invoke `core-draft-mr`. The skill reads a recorded answer, settles both
    questions before `mr.md` is written, acts, logs the acted-on entry, and
@@ -158,6 +169,11 @@ write a new body, with no question.
   `/devagent:analyze`). If the checklist
   omits analyze (docs-only) or step 13 self-skipped (`analyze = "none"`, #55),
   analyze is N/A — do not halt. Stop as operator-questions.md says.
+- Stop: the configured family is `shellcheck` and the newest shellcheck
+  artifact is not a completed scan (#692): step 13 failed, whatever its
+  checklist mark says. Re-run `/devagent:analyze`; never take counts from an
+  earlier-dated artifact. Under any other family, quote no shellcheck counts
+  and do not halt. Stop as operator-questions.md says.
 - Stop: actualWork.md is missing (run `/devagent:document`). Stop as
   operator-questions.md says.
 - Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
