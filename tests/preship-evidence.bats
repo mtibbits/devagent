@@ -1261,3 +1261,190 @@ _other_analysis() {
     [[ "$output" == *"not backed: mr.md has '$hit'"* ]]
     [ "$(_fails)" -eq 1 ]
 }
+
+# _failed692 <basename> [<line after the status>...] - what analyze-shellcheck.sh leaves
+# when the scan itself fails (#675). _clean692 <basename> - a finished scan.
+_failed692() {
+    local b="$1"; shift
+    _s13 "$b" '=== shellcheck (diff-scoped + untracked) ===' "date: ${b%-shellcheck.txt}" 'baseline: 0000000' \
+        'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=3' "$@" \
+        'unrecognized option `--bogus'"'"
+}
+_clean692() {
+    _s13 "$1" '=== shellcheck (diff-scoped + untracked) ===' "date: ${1%-shellcheck.txt}" 'baseline: 0000000' \
+        'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=0' \
+        'total findings in scoped files: 0' 'NEW findings: 0 (x)'
+}
+_warnings692() { grep -c 'WARNING' <<<"$output" || true; }
+
+@test "a newest failed-scan shellcheck artifact fails beside an older clean one (#692)" {
+    _set_analyze shellcheck
+    _base677
+    _clean692 "$_D1-shellcheck.txt"
+    _failed692 "$_D-shellcheck.txt"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"step-13 artifact $_D-shellcheck.txt is not a completed scan: it records 'shellcheck: exit=3' (#692)"* ]]
+    [[ "$output" == *"/devagent:analyze $TEST_PROJECT Issue-1"* ]]
+    [[ "$output" == *'set analyze = "none" in '"[project.$TEST_PROJECT]"* ]]
+    [ "$(_fails)" -eq 1 ]
+}
+
+@test "an Evidence stamp copied from an incomplete artifact fails as not backed (#692)" {
+    _set_analyze shellcheck
+    _base677
+    _failed692 "$_D-shellcheck.txt"
+    _ev 'analyzer: shellcheck 0.11.0'
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"is not a completed scan"* ]]
+    [[ "$output" == *"Evidence analyzer line not backed"* ]]
+    [[ "$output" != *"omitted"* ]]
+    [ "$(_fails)" -eq 2 ]
+}
+
+@test "a newest shellcheck artifact with exit=1 and no count lines fails as truncated (#692)" {
+    local head=('analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=1')
+    _set_analyze shellcheck
+    _base677
+    _s13 "$_D-shellcheck.txt" "${head[@]}"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"is not a completed scan: it has no count lines (#692)"* ]]
+    [ "$(_fails)" -eq 1 ]
+    # The analyzer's own marker is quoted when it is there.
+    _s13 "$_D-shellcheck.txt" "${head[@]}" 'shellcheck: aborted (git diff -U0)'
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"it has no count lines ('shellcheck: aborted (git diff -U0)') (#692)"* ]]
+    # As the first status line it is quoted once, as the status.
+    _s13 "$_D-shellcheck.txt" "${head[@]:0:3}" 'shellcheck: aborted (mktemp)'
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"it records 'shellcheck: aborted (mktemp)' (#692)"* ]]
+}
+
+@test "a newest failed-scan shellcheck artifact fails with no ## Evidence block (#692)" {
+    _set_analyze shellcheck
+    _artifact "$HEAD_SHA" no 100 100 0 20 0
+    _no_block
+    _failed692 "$_D-shellcheck.txt"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$_D-shellcheck.txt is not a completed scan"* ]]
+    [[ "$output" != *"WARN — mr.md has no"* ]]
+    [ "$(_fails)" -eq 1 ]
+}
+
+@test "a failed-arm artifact echoing a column-0 NEW findings: line still fails (#692)" {
+    _set_analyze shellcheck
+    _base677
+    _failed692 "$_D-shellcheck.txt" 'NEW findings: 0 (echoed by a stderr line)'
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"it records 'shellcheck: exit=3'"* ]]
+}
+
+@test "a completed artifact with an untracked (whole-file scope) line passes (#692)" {
+    # Green before #692 by design, with #689's three stamp lines in the header.
+    _set_analyze shellcheck
+    _base677
+    _s13 "$_D-shellcheck.txt" '=== shellcheck (diff-scoped + untracked) ===' "date: $_D" 'baseline: 0000000' \
+        'analyzer: shellcheck 0.11.0' "head: $HEAD_SHA  dirty: no" 'tree: /some/tree' 'branch: main' \
+        'scope: 1 file(s)' '  new.sh' 'untracked (whole-file scope): new.sh' 'shellcheck: exit=1' \
+        'total findings in scoped files: 1' 'NEW findings: 1 (x)' 'new.sh:2:1: warning: x [SC2164]' \
+        '-- review before the commit gate'
+    _ev 'analyzer: shellcheck 0.11.0'
+    _run
+    [ "$status" -eq 0 ]
+    [ "$(_warnings692)" -eq 0 ]
+}
+
+@test "a pre-#675 artifact with counts and no shellcheck: line still passes (#692)" {
+    # Green before #692 by design.
+    _set_analyze shellcheck
+    _base677
+    _s13 "$_D-shellcheck.txt" 'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' \
+        'total findings in scoped files: 0' 'NEW findings: 0 (x)'
+    _ev 'analyzer: shellcheck 0.11.0'
+    _run
+    [ "$status" -eq 0 ]
+    [ "$(_warnings692)" -eq 0 ]
+}
+
+@test "analyze = none downgrades a newest failed-scan shellcheck artifact to one warning (#692)" {
+    _set_analyze none
+    _base677
+    _clean692 "$_D1-shellcheck.txt"
+    _failed692 "$_D-shellcheck.txt"
+    _run
+    [ "$status" -eq 0 ]
+    [ "$(_warnings692)" -eq 1 ]
+    [[ "$output" == *"step-13 artifact $_D-shellcheck.txt is not a completed scan"*"analyzer family is 'none', not shellcheck"* ]]
+}
+
+@test "analyze = cmake does not judge a stale shellcheck artifact (#692)" {
+    local leg
+    _base677
+    _failed692 "$_D-shellcheck.txt"
+    for leg in absent cmake; do
+        [ "$leg" = absent ] || _set_analyze cmake
+        _run
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"It is set aside, because this project's analyzer family is 'cmake'"* ]]
+        [[ "$output" != *"omitted"* ]]
+    done
+}
+
+@test "a set-aside artifact is not judged by its branch or head (#692)" {
+    local leg
+    _set_analyze none
+    _base677
+    _s13 "$_D-shellcheck.txt" 'analyzer: shellcheck 0.11.0' "head: $BASELINE  dirty: no" 'tree: /some/tree' \
+        'branch: other/9-y' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=3'
+    for leg in main no-block; do
+        echo "leg: $leg"
+        [ "$leg" = main ] || _no_block
+        _run
+        [ "$status" -eq 0 ]
+        [ "$(_warnings692)" -eq 1 ]
+        [[ "$output" == *"$_D-shellcheck.txt is not a completed scan"* ]]
+        [[ "$output" != *"other/9-y"* ]]
+    done
+}
+
+@test "--attestable-exit gives 1 for an incomplete scan (#692)" {
+    _case1122 tree-absent
+    _set_analyze shellcheck
+    _failed692 "$_D-shellcheck.txt"
+    _pe1122 --attestable-exit
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"TREE UNATTESTED"* ]]
+    [[ "$stderr" == *"is not a completed scan"* ]]
+}
+
+@test "an artifact cut off inside its header fails (#692)" {
+    _set_analyze shellcheck
+    _base677
+    _s13 "$_D-shellcheck.txt" '=== shellcheck (diff-scoped + untracked) ===' "date: $_D"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$_D-shellcheck.txt is not a completed scan: it has no count lines (#692)"* ]]
+}
+
+@test "an unknown or unreadable analyze value does not downgrade an incomplete scan (#692)" {
+    local cfg="$HOME/.claude/devagent/config.toml"
+    _base677
+    _failed692 "$_D-shellcheck.txt"
+    _set_analyze shelcheck
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"(analyze is 'shelcheck', which is not a known family)"* ]]
+    [[ "$output" != *"set aside"* ]]
+    devagent_config_unset "$cfg" "project.$TEST_PROJECT.analyze"
+    printf '\n[project.%s.analyze]\nmode = "none"\n' "$TEST_PROJECT" >> "$cfg"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"(the analyze key cannot be read)"* ]]
+    [[ "$output" != *"set aside"* ]]
+}

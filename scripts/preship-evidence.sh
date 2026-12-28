@@ -20,7 +20,8 @@
 # Back-compat: mr.md WITHOUT an Evidence block → single
 # WARN, rc 0 (the #149 absent⇒no-gate pattern — old issues stay shippable; #654:
 # not once evidence_platforms is declared and an artifact exists, see #654 PLATFORM;
-# #689: nor when a step-13 artifact is stamped with another branch;
+# #689: nor when a step-13 artifact is stamped with another branch; #692: nor when the
+# newest shellcheck artifact is not a completed scan and that family is configured;
 # note the tree resolution and guard above run first, so a dead recorded
 # worktree_path or a same-project-checkout invocation still refuses even for a
 # no-Evidence legacy issue — fail-closed by design, #571); an
@@ -123,12 +124,14 @@
 # it is unchecked while nothing is declared (AC3); under evidence_platforms it FAILS,
 # attested or not, and so does an mr.md with no Evidence block (the #149 exit). The two
 # exits never report the same case: see the arm, below.
-# #677 ANALYZER LINES (not a rung: no PASS-line verdict, and it never judges a version).
+# #677 ANALYZER LINES (not a rung: no PASS-line verdict. Completion is judged, by #692
+# below; a version never is).
 # core-draft-mr (step 14) copies every COUNTED analyzer: line of the newest step-13
 # artifacts into mr.md's ## Evidence block, whole. A step-13 artifact is an analysis/*.txt
 # whose basename matches _s13_re exactly (no suffix glob, so a <date>-t598-shellcheck.txt
 # probe is never one), and the newest per name is that name's greatest date. Counted: each
-# column-0 analyzer: line of the shellcheck-family and static artifacts, and only line 2
+# column-0 analyzer: line of a static artifact, of a shellcheck one only those above its
+# first scope: line (#692: a finding's path can start analyzer:), and only line 2
 # of an asan/ubsan/tsan one, if it starts analyzer:. One trailing CR is stripped on both
 # sides, and an exact repeat counts once. An Evidence analyzer: line (column 0) that no
 # counted line backs FAILS, and so does one standing twice. Each counted line the block
@@ -136,13 +139,27 @@
 # whole-$output PASS pin stays green only while no shared fixture stages a stamped
 # step-13 artifact. An unreadable newest artifact dies, because a gate input that cannot
 # be read is not an empty set. The Evidence platform: line describes the suite run, not
-# the analyzer's. Stated blind spots: the stamp is a claim the artifact makes; and in a
-# ShellCheck-family artifact, a findings line whose file path starts analyzer: would
-# count. This arm runs on the main path only: the #149 no-Evidence exit picks the same
-# artifacts, for #689 below, and never counts their analyzer: lines.
+# the analyzer's. Stated blind spot: the stamp is a claim the artifact makes. This arm
+# runs on the main path only: the #149 no-Evidence exit picks the same artifacts, for
+# #689 and #692 below, and never counts their analyzer: lines.
+# #692 COMPLETED SCAN (not a rung: no PASS-line verdict). The newest shellcheck artifact
+# has to be a finished scan. With a column-0 shellcheck: line, the first one is exactly
+# `shellcheck: exit=0` or `shellcheck: exit=1` and a column-0 NEW findings: line follows
+# it; with none (an empty scope, or an artifact older than #675), a NEW findings: line
+# follows the first scope: line. Anything else FAILS, on BOTH exits, whatever older
+# artifact is clean, and its analyzer: line is not counted.
+#   Declared exit: under analyze = "none" or "cmake" (absent or empty reads as cmake) the
+#   artifact is a leftover of another family. It is set aside: one WARNING, and no other
+#   arm reads it. That is loud to the operator only; nothing in the MR says it. A value
+#   that is no known family, or a key that cannot be read, refuses.
+#   Stated blind spot: any death before the artifact header writes no artifact (a missing
+#   binary, no baseline, #689's tree refusals, a failed baseline diff or ls-files). The
+#   newest artifact is then the previous one, and passes; the one record is step 13's row,
+#   which analyze.sh puts back to [ ]. There is no record at all when analyze.sh dies
+#   before it dispatches the family, or is killed by a signal: an earlier [x] stands.
 # #689 STEP-13 STAMPS (not a rung: no PASS-line verdict). A step-13 artifact names the tree
 # it measured: head: <full sha>  dirty: yes|no, tree: <path>, branch: <branch>|(detached).
-# They are read from its HEADER only, whose end is fixed per name in _s13_stamps, so a
+# They are read from its HEADER only, whose end is fixed per name in _s13_end, so a
 # finding or tool output shaped like one is never a stamp: shellcheck, the lines before
 # scope:. Static and sanitizer artifacts are not stamped yet (#921) and read as unstamped.
 #   branch:  FAILS when it is not the issue's recorded branch, (detached) included; when
@@ -382,6 +399,54 @@ _s13_stamps() {
     esac
   done < "$f"
 }
+# #692 COMPLETED SCAN: the rule is in the header.
+# _s13_scan_state <file> - a setter, never $( … ): s13_sc_why is "" when the shellcheck
+# scan was completed, else what was found instead. rc 1 when the file cannot be read.
+s13_sc_why=""
+_s13_scan_state() {
+  local f="$1" l status="" scoped=false counted=false marker=""
+  s13_sc_why=""
+  [ -r "$f" ] || return 1
+  while IFS= read -r l || [ -n "$l" ]; do
+    l="${l%$'\r'}"
+    case "$l" in
+      shellcheck:*)
+        # Only the first is the status, and counts above it are not that scan's.
+        if [ -z "$status" ]; then status="$l"; counted=false
+        elif [[ "$l" == 'shellcheck: aborted ('* ]]; then marker="$l"; fi ;;
+      scope:*) scoped=true ;;
+      'NEW findings:'*) if [ -n "$status" ] || $scoped; then counted=true; fi ;;
+    esac
+  done < "$f"
+  case "$status" in
+    ''|'shellcheck: exit=0'|'shellcheck: exit=1')
+      $counted || s13_sc_why="it has no count lines${marker:+ ('$marker')}" ;;
+    *) s13_sc_why="it records '$status'" ;;
+  esac
+}
+# _s13_complete_arm - judge the newest shellcheck artifact, on both exits, before any arm
+# that reads its stamps. The family is read only for an incomplete one (a python3 start).
+# An unreadable artifact is left to _s13_branch_arm and #677's read, which refuse it.
+_s13_complete_arm() {
+  local f="${_s13_file[shellcheck]-}" b fam why=""
+  [ -n "$f" ] || return 0
+  _s13_scan_state "$f" || return 0
+  [ -n "$s13_sc_why" ] || return 0
+  b="${f##*/}"
+  if fam="$(config_analyze_family "$project")"; then
+    case "$fam" in
+      none|cmake)
+        warn "preship-evidence: step-13 artifact $b is not a completed scan: $s13_sc_why. It is set aside, because this project's analyzer family is '$fam', not shellcheck (#692; a warning, the exit status is unchanged)"
+        unset '_s13_file[shellcheck]'
+        return 0 ;;
+      shellcheck) ;;
+      *) why=" (analyze is '$fam', which is not a known family)" ;;
+    esac
+  else
+    why=" (the analyze key cannot be read)"
+  fi
+  fails+=("step-13 artifact $b is not a completed scan: $s13_sc_why (#692)$why. An older artifact does not stand in for it. Re-run step 13: /devagent:analyze $project $issue_label. Or, to stop analyzing this project, set analyze = \"none\" in [project.$project] of $(config_path), which turns this refusal into a warning once the Evidence block no longer carries that artifact's analyzer: line")
+}
 # _s13_branch_arm [no-block] - append to fails[]. no-block (the #149 exit) also reports an
 # unreadable artifact; on the main path #677's read of the same file dies.
 _s13_branch_arm() {
@@ -476,6 +541,8 @@ if ! grep -q '^## Evidence' "$mr"; then
   fi
   # #689: a step-13 analysis of another branch refuses here too, so deleting the Evidence
   # block is no way round it. After #654's entries, so that report reads as it always has.
+  # #692: an unfinished shellcheck scan refuses here for the same reason.
+  _s13_complete_arm
   _s13_branch_arm no-block
   [ "${#fails[@]}" -eq 0 ] || _fail_exit
   echo "preship-evidence: WARN — mr.md has no '## Evidence' block; skipping evidence checks (#149 absent⇒no-gate)" >&2
@@ -548,6 +615,7 @@ elif [ -z "$st_branch" ]; then
 elif [ "$a_branch" != "$st_branch" ]; then
   fails+=("artifact was produced on branch '$a_branch', but $issue_label's branch is '$st_branch' — check out '$st_branch' in the producing tree and re-run run-suite there (#660; the #570 shape: a clone parked on another issue's branch)")
 fi
+_s13_complete_arm   # #692: first, because it may set the shellcheck artifact aside
 _s13_branch_arm   # #689: the same question, asked of the step-13 artifacts
 
 # #660 UPSTREAM RUNG (vocabulary in the header). What the producing tree's origin said
@@ -726,6 +794,8 @@ _s13_counted() {
   return 0
 }
 for _s13_n in shellcheck static asan ubsan tsan; do
+  # #692: a refused shellcheck artifact backs no line, and none of its lines is owed.
+  if [ "$_s13_n" = shellcheck ] && [ -n "$s13_sc_why" ]; then continue; fi
   if [ -n "${_s13_file[$_s13_n]-}" ]; then _s13_counted "${_s13_file[$_s13_n]}" "$_s13_n"; fi
 done
 # Each distinct Evidence line is reported once per arm, in Evidence order.
