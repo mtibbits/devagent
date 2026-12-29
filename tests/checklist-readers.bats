@@ -183,7 +183,8 @@ _lib() {
   _rec "$T/q/loc/questions/01-draft.md" 'Step: 2 draft\n'
   LC_ALL=xx_YY.UTF-8 _lib question_list "$T/q/loc" > "$T/out" 2>> "$T/err"
   grep -q '^open' "$T/out"
-  ! grep -E '(checklist|question-actions)\.sh' "$T/err"
+  run grep -E '(checklist|question-actions)\.sh' "$T/err"
+  [ "$status" -eq 1 ] || { echo "rc $status: $output"; false; }
 }
 
 @test "readers: an unreadable file gives rc 2 and one cannot-read line, and the setters answer 0 silently" {
