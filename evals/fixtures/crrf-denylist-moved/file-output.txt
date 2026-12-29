@@ -1,3 +1,4 @@
+file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies
 post-gate: tracker pass
 post-gate: names hold denylist-moved
 post-gate: review pass

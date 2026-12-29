@@ -439,6 +439,10 @@ closed `push_mr` gate the printed plan lists the causes.
   leak gate, because nothing leaves the machine. So
   an issue published from there later was never checked at filing.
 
+Before those checks, `/devagent:file` reads the draft's `## Dependencies` block and refuses one
+that still holds the template's placeholder or is malformed; a draft with no block is filed with a
+warning (#1105).
+
 ## Trust policy
 
 On a shared queue, a trust policy (`policy.toml`, #711) names the trusted
