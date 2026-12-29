@@ -57,5 +57,8 @@ Actual:   <what happens>
      (No live example here on purpose: an invisible commented block that
      parses as config was a #537 red-team finding.) -->
 
+## Dependencies
+Blocked by: <none, or a list: #12, owner/repo#12, an issue URL, a Jira key, disk:12>
+
 ## Source
 {{source}}

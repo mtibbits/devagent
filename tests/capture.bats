@@ -42,6 +42,24 @@ teardown() { teardown_tmp_devdoc; }
   assert_file_grep "${draft}" "## Estimated children"
 }
 
+@test "capture: every issue template carries one Dependencies block with the placeholder (#1105)" {
+  local reader="${REPO_ROOT}/scripts/lib/deps-block.py" sub n=0 draft
+  for sub in bug chore docs feature perf; do
+    "${REPO_ROOT}/scripts/capture/capture.sh" --type issue --subtype "$sub" --title "Corn $sub" >/dev/null
+    draft="${TMP_DEVDOC}/Captures/2026-05-19-corn-${sub}/draft.md"
+    [ "$(grep -c '^## Dependencies' "$draft")" -eq 1 ]
+    run --separate-stderr python3 "$reader" check "$draft"
+    [ "$status" -eq 3 ] || { echo "$sub: $status $output$stderr"; return 1; }
+    [[ "$stderr" == "deps-block: line "*": Blocked by: still holds the template's placeholder; write none or a list of references" ]]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 5 ]
+  # An epic states no dependencies.
+  "${REPO_ROOT}/scripts/capture/capture.sh" --type epic --title "Corn epic" >/dev/null
+  run python3 "$reader" check "${TMP_DEVDOC}/Captures/2026-05-19-corn-epic/draft.md"
+  [ "$status" -eq 4 ]
+}
+
 @test "capture: refuses to overwrite an existing draft without --force" {
   "${REPO_ROOT}/scripts/capture/capture.sh" \
     --type issue --subtype bug --title "Corn planting" >/dev/null

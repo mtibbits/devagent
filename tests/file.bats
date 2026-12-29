@@ -21,6 +21,7 @@ setup() {
   # #968: the leak gate needs a configured project, a denylist and a review.
   fg_setup
   fg_project fake
+  fg_deps "${SLUG}"
   fg_stamp "${SLUG}"
   # #1055: helpers/devdoc-repo writes its git wrappers under DEVAGENT_TMP.
   export DEVAGENT_TMP="${TMP_HOME}"
