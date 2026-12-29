@@ -56,6 +56,27 @@ yellow-score findings, **Nits**.)
 
 ---
 
+## Dependencies block (every tier)
+
+Check the draft's `## Dependencies` block on every tier, a light review too.
+Report a fault as a finding of the severity named here:
+
+1. In an issue draft, a promoted child included, the block is present and well
+   formed, else **Blocking**. Well formed means
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug <slug>`
+   exits 0. An epic needs none.
+2. Until #1391, a `capture:` entry is **Blocking**: filing refuses it.
+3. A dependency named in the prose but missing from the block is
+   **Recommended**.
+4. Exception to rule 3, until #1391: an unfiled sibling capture is named in the
+   prose only.
+5. A cycle among the captures of the run is **Blocking**. For each sibling the
+   draft says it waits for, find the draft in the same `Captures/` folder whose
+   H1 is the name used, and follow what that one waits for. One you cannot match
+   is **Recommended**: "sibling not found, cycle not checked".
+
+---
+
 ## Adversarial Questions
 
 After scoring the dimensions, answer these five questions:
