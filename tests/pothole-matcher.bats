@@ -61,3 +61,9 @@ _filled() {
   run bash -c 'grep -o "\`[a-z0-9-]*\.md\`" "$1" | sort -u | tr -d "\`" | paste -sd" "' _ "$AGENT"
   [ "$output" = "issue.md page-01.md plan.md" ]
 }
+
+@test "#1358 the agent numbers its lines, so that the count is read off and not counted" {
+  # Asked for a bare count, the matcher was one or two off at about 95 entries (dry run).
+  grep -qxF '    <n> | <id> | <the situation that fits, at most 15 words> | <what it fires on>' "$AGENT"
+  grep -qF '`<M>` is the number of the last of those lines' "$AGENT"
+}

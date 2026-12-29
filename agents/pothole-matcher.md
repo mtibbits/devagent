@@ -26,22 +26,23 @@ it is worded.
    change meet it?
 4. List an entry when you can name the task, file or section of the plan that it
    fires on, or, with no plan, the part of the issue. A shared topic or word is not
-   enough. When you can name the place and are unsure whether the entry fits, list
-   it: your caller reads the full text of what you list and judges it again.
+   enough. Your caller reads the full text of what you list and judges it again; what
+   you leave out it never sees.
 
 ## Your reply
 
-One line for each entry you list, in the order of the pages:
+One line for each entry you list, in the order of the pages, numbered from 1:
 
-    <id> | <the situation that fits, at most 15 words> | <what it fires on>
+    <n> | <id> | <the situation that fits, at most 15 words> | <what it fires on>
 
 Then the result line, once, as the last line, outside any code fence. Your caller
 copies it into a script that checks it:
 
     matched <M> <id> <id> … pages <K> <code> <code> …
 
-`<M>` is the number of ids, `<K>` the number of pages. Copy each id without its
-brackets and each code exactly, the codes in page order, with one space between.
+`<M>` is the number of the last of those lines, so do not count the ids yourself;
+`<K>` is the number of pages. Name the same ids in the same order, without their
+brackets, then every code in page order, all copied exactly, with one space between.
 When no entry fits:
 
     matched 0 pages <K> <code> <code> …
