@@ -450,3 +450,45 @@ _argv_wrapper() {
     [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
     [ -z "$(_body)" ]
 }
+
+# #1365 docs (Task 6). Each home is read flat (lowercase, whitespace runs as one
+# space), so a claim is pinned, not its line wrapping or one wording (Issue-561).
+_flat_doc() { tr '[:upper:]' '[:lower:]' | tr -s ' \t\r\n' '    '; }
+_doc_has() {   # _doc_has <home> <text> <ERE>… — every ERE matches <text>
+    local home="$1" text="$2" re; shift 2
+    for re in "$@"; do
+        grep -qE -- "$re" <<<"$text" || { echo "$home does not say: $re" >&2; return 1; }
+    done
+}
+
+@test "#1365 docs: cleanup.md and the spec say what is merged by entry and what is refused" {
+    local R0="$BATS_TEST_DIRNAME/.." spec cl tree para sec req cmt
+    spec="$R0/docs/specs/2026-05-19-devagent-plugin-design.md"
+    cl="$R0/commands/cleanup.md"
+    # The claims both prose homes make.
+    local claims=('merged by entry' '#1365' 'names? the file, the entry,? and the key'
+        'wbs\.md' 'wbs-ownership\.jsonl' 'potholes\.md'
+        'glyph.{1,16}status_src.{1,16}mr' 'tracker.{1,12}checklist.{1,12}mr.{1,12}absent'
+        "keeps? git.s (own )?(result|merge|tree)|git.s (own )?(result|merge|tree) (is )?kept"
+        'merged by entry: ' 'step 21' 'entry-merge')
+    # The spec's layout tree: the merger next to merge-forward-hunks.py, and the sync's line.
+    tree="$(grep -E '^│.*#   (devdoc-merge\.py|devdoc-repo\.sh) ' "$spec" | _flat_doc)"
+    _doc_has 'spec layout tree' "$tree" 'devdoc-merge\.py — #1365 .*by entry' 'devdoc-repo\.sh — .*#1365'
+    [ "$(grep -A1 -E '#   merge-forward-hunks\.py ' "$spec" | grep -c 'devdoc-merge\.py')" -eq 1 ]
+    # §3.3: from the devDoc sync bullet to the per-step commits bullet.
+    para="$(awk '/^- \*\*devDoc sync \(#1148\)\.\*\*/{f=1} f && /^- \*\*Per-step commits/{exit} f' "$spec" | _flat_doc)"
+    [ -n "$para" ]
+    _doc_has 'spec §3.3' "$para" "${claims[@]}"
+    # cleanup.md: the whole '## The devDoc sync (#1148)' section.
+    sec="$(awk '/^## The devDoc sync \(#1148\)/{f=1; next} f && /^## /{exit} f' "$cl" | _flat_doc)"
+    [ -n "$sec" ]
+    _doc_has 'cleanup.md' "$sec" "${claims[@]}"
+    _doc_has 'cleanup.md diverged row' "$(grep -E '^\| diverged \|' "$cl" | _flat_doc)" 'by entry' '#1365'
+    # requirements.md: the cleanup FR's sync sentence.
+    req="$(_flat_doc < "$R0/docs/requirements.md")"
+    _doc_has 'requirements.md' "$req" '#1148\)[^.]*by entry[^.]*\(#1365\)'
+    # The return channel's reasons, and the changelog entry.
+    cmt="$(awk '/^# devdoc_sync <devdoc_dir>/{f=1} f && /^devdoc_sync\(\)/{exit} f' "$R0/scripts/lib/devdoc-repo.sh" | _flat_doc)"
+    _doc_has 'devdoc_sync comment' "$cmt" 'devdoc_sync_reason .*entry-merge'
+    grep -qE '^- \*\*Changed: .*\(#1365\)\.\*\*' "$R0/changelog.d/1365.md"
+}

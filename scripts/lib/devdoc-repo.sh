@@ -1162,11 +1162,17 @@ _ds_paths() {
 #   DEVDOC_SYNC_OUTCOME  off | same | pushed | fast-forwarded | merged | refused | skipped
 #                        no-push adds ahead (nothing to bring in); there fast-forwarded
 #                        and merged are local only, and pushed is never set
-#   DEVDOC_SYNC_REASON   the warning's token (conflict, in-the-way, budget, …), or empty
+#   DEVDOC_SYNC_REASON   the warning's token (conflict, in-the-way, budget, …), or empty.
+#                        entry-merge (#1365): a clean merge's entry merge failed; git's
+#                        tree was kept, the line names the file and the exit code, and
+#                        the outcome stays merged (rc 1 all the same)
 #   DEVDOC_SYNC_REPO     the repository's toplevel; DEVDOC_SYNC_BRANCH its branch
 #   DEVDOC_SYNC_LINE     devDoc sync <refused|skipped|finished> for <repo> (<branch>): <reason>. <count>. <next>
 #                        no-push: no count, and the step-21 tail (see _devdoc_sync_line)
 # <budget_secs> bounds the sum of the network calls; the lock wait spends none of it.
+# A diverged merge's WBS.md, WBS-ownership.jsonl and pothole registers are merged by
+# entry (#1365, _devdoc_sync_entry): a conflicted merge in push mode only, a clean
+# merge's both-changed WBS.md in both modes; a refusal names the file, entry and key.
 # A trust check on the devDoc's origin (#958) belongs here, inside devdoc_sync, so
 # that it covers both callers.
 # shellcheck disable=SC2034  # the DEVDOC_SYNC_* globals are the return channel — read by cleanup.sh

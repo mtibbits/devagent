@@ -123,7 +123,7 @@ devAgent/
 │   │                        #   hosts.py + hosts.sh — #1152 the [hosts]/[launch] reader and the hardened ssh call,
 │   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
 │   │                        #   launch_start.py — #1154 the /devagent:launch start rules and messages,
-│   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
+│   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1365 merge by entry + #1055 best-effort folder commit,
 │   │                        #   worktree.sh — #944 an issue's recorded worktree: recorded, live, same path, default path, dead-path remedy,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
@@ -131,6 +131,7 @@ devAgent/
 │   │                        #   prereqs.sh — #986 doctor's dependency-free prerequisite rows (bash 3.2-safe),
 │   │                        #   merge-forward.sh — #1125 merge_forward config, git's merge, driver scan, list/gate/insertion predicates,
 │   │                        #   merge-forward-hunks.py — #1125 append-only keep-both hunk checker,
+│   │                        #   devdoc-merge.py — #1365 the devDoc sync's three-way merge by entry of WBS.md, ownership records and pothole registers,
 │   │                        #   notify.sh + _notify.py — #961 launcher notifications appender,
 │   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
 │   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
@@ -744,7 +745,59 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   run leaves one `devagent` merge commit, `devdoc: merge origin/<branch> into
   <branch> (<issue> wbs update)`, for the next cleanup to push. A refusal or
   skip prints one `info` line ending "This step uses this machine's copy; the
-  next cleanup syncs again." and the exit is unchanged.
+  next cleanup syncs again." and the exit is unchanged. Step 21 refuses every
+  conflict as before; only a clean merge's `WBS.md` is merged by entry there
+  (#1365, below).
+- **Merge by entry (#1365).** When git's merge conflicts, cleanup's sync
+  (push mode only) first tries to merge the conflicted files by entry. The
+  eligible paths are `ENTRY_PATH_RE`: a project's `WBS.md` and
+  `WBS-ownership.jsonl`, and a pothole register (`templates/potholes.md`,
+  at the top or under a project folder). A register is eligible only when
+  `potholes.sh` is loaded and the resolved config names it as a layer.
+  `_devdoc_sync_entry`, inside the sync's hold, reads the base, ours and
+  theirs blobs of every eligible path changed on both sides, so a file git
+  merged cleanly is merged again by entry. It runs
+  `scripts/lib/devdoc-merge.py` once and builds the merged tree in a
+  temporary index under the sync's temporary directory; nothing else is
+  written before the move. The rules are fixed:
+  - each WBS row is one entry, keyed by its issue (a row without one by its
+    parent, text and place among same-text siblings); each value group
+    merges three-way against the base, and a value only one side changed is
+    taken;
+  - the status group is `glyph`, `status_src` and `mr`, and it moves as a
+    whole. The further-along glyph wins by rank: `[x]` and `[-]` 3, `[~]`
+    2, `[ ]` 1. With equal glyphs, `status_src` decides: `tracker` >
+    `checklist` > `mr` > absent;
+  - a real title beats the placeholder (the issue id), and its side's parent
+    comes with it, so the row stays under its epic;
+  - `depends_on` keeps the entries both sides kept, then the entries either
+    side added;
+  - a row moved, added or deleted on one side is placed by the sides' order;
+  - an ownership record changed on both sides takes the side that agrees
+    with the merged row;
+  - pothole entries added on either side are all kept, once each, and an
+    entry extended on both sides keeps both additions, with its citations
+    last.
+
+  It refuses on any other conflicted file, a conflict that is not text, two
+  or more merge bases, a value no rule covers (`[x]` against `[-]`, an
+  unranked glyph, two real titles, two different values of any other key,
+  equal status with a different `mr`), an entry changed on one side and
+  deleted on the other, and a merged file that would add a parser warning or
+  a register violation (`potholes_file_check`). The refusal keeps the
+  `conflict` reason and today's hand-merge remedy, changes nothing, and names
+  the file, the entry and the key: `merging origin/main conflicts in
+  proj/WBS.md: Issue-1 priority: 'P1' here, 'P2' on origin/main (merge base:
+  'P3')`. A merger that fails refuses the same way, ending `the entry merge
+  failed (exit <N>)`. A file git merged cleanly whose entry merge refuses
+  keeps git's result; only a conflicted file can be the refusal. On a clean
+  git merge, in cleanup and at step 21, a `WBS.md` changed on both sides is
+  merged by entry too (git's text merge can leave a moved row twice). When
+  that would refuse, the sync keeps git's result and says nothing. When the
+  merger fails there, it keeps git's result and warns once with the reason
+  `entry-merge`, naming the file and the exit code (`devdoc_sync` returns 1;
+  the outcome stays `merged`). A merge commit whose tree the entry merge
+  changed carries a second paragraph, `Merged by entry: <path>, <path>`.
 - **Per-step commits (#1055).** Each devDoc path is committed by the step
   after which it stops changing often:
   - filing (`capture/file.sh`): `Captures/<slug>/`, after `filed.toml` is

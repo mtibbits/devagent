@@ -527,7 +527,8 @@ tracker.
   session's devdoc writes; a close whose lock or commit fails leaves the step
   in progress with the issue's state kept, ready to re-run. With an `origin`,
   it then syncs the devdoc repository with it (fetch, merge, push, #1148),
-  carrying commits it did not make; a failed or skipped sync warns once, is
+  merging WBS rows, ownership records and pothole entries by entry when only
+  those conflict (#1365), and carrying commits it did not make; a failed or skipped sync warns once, is
   shown by the status dashboard, and does not change the close's outcome.
   After the sync, the step records the close for this host and prints one
   line per project whose unreviewed closes on this host reach

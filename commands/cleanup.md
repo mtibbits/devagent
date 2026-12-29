@@ -308,7 +308,7 @@ step's merge commit, if any (#1149, `commands/updatewbs.md`).
 | the same | nothing (a lagging `origin/<branch>` ref catches up) |
 | ahead only (merge commits included) | push HEAD as it is |
 | behind only | fast-forward this machine; nothing to push |
-| diverged | one merge commit of origin's branch into HEAD, authored and committed as `devagent <devagent@local>`, `devdoc: merge origin/<branch> into <branch> (<issue> cleanup)`; move to it and push |
+| diverged | one merge commit of origin's branch into HEAD, authored and committed as `devagent <devagent@local>`, `devdoc: merge origin/<branch> into <branch> (<issue> cleanup)`; a `WBS.md`, `WBS-ownership.jsonl` or pothole register that git cannot merge as text is merged by entry first (#1365, below); move to it and push |
 
 It merges, never rebases: devDoc records commit SHAs (`status: applied <sha>`),
 and no existing commit is rewritten. The ask (`ls-remote`), the one-branch fetch
@@ -319,6 +319,47 @@ conflict is found before anything is written) and the move (`merge --ff-only
 sync read, and nothing local is lost whatever the git config: an edited,
 staged, untracked or ignored file stays as it was.
 
+**Merged by entry (#1365).** When the merge conflicts only in text, and only in
+a project's `WBS.md`, its `WBS-ownership.jsonl` or a pothole register
+(`templates/potholes.md`, at the top or under a project folder, when the
+config names it as a layer), cleanup merges those files by entry instead of
+refusing. It takes every such file changed on both sides, so a file git merged
+cleanly is merged again by entry. The rules are fixed:
+
+- A WBS row is one entry, keyed by its issue. A value only one side changed is
+  taken.
+- The status group is `glyph`, `status_src` and `mr`; it moves as a whole.
+  The further-along glyph wins: `[x]` and `[-]` over `[~]` over `[ ]`.
+  With equal glyphs, `status_src` decides: `tracker` > `checklist` > `mr` >
+  absent.
+- A real title beats the placeholder (the issue id), and the row stays under
+  that side's epic.
+- `depends_on` keeps what both sides kept, plus what either side added.
+- A row moved, added or deleted on one side is placed by the sides' order.
+- An ownership record changed on both sides takes the side that agrees with
+  the merged row.
+- Pothole entries added on either side are all kept, once each. An entry
+  extended on both sides keeps both additions, with its citations last.
+
+Anything else refuses as a conflict and changes nothing: another conflicted
+file, two merge bases, a value no rule covers (`[x]` against `[-]`, two real
+titles, two priorities, equal status with a different `mr`), an entry changed
+on one side and deleted on the other, or a merged file that would add a parser
+warning or a register violation. The refusal names the file, the entry and the
+key, for example `merging origin/main conflicts in proj/WBS.md: Issue-1
+priority: 'P1' here, 'P2' on origin/main (merge base: 'P3')`, and the remedy is
+the hand merge, as before. A file git merged cleanly whose entry merge refuses
+keeps git's result.
+
+A clean git merge is checked too: a `WBS.md` changed on both sides is merged
+by entry, since git's text merge can leave a moved row twice. If that would
+refuse, the sync keeps git's result and says nothing. If the merger fails, it
+keeps git's result and warns once (reason `entry-merge`), naming the file and
+the exit code; the merge still goes out. Step 21 (`wbs update`) does this
+clean-merge check as well, but it refuses every conflict as before. A merge
+commit whose tree the entry merge changed has a second paragraph,
+`Merged by entry: <path>, <path>`.
+
 **Refusals** name the reason and change nothing, with two exceptions. A push
 refused or skipped after a merge leaves the merge commit on this machine for the
 next close to push. And a commit that another process lands on the branch while
@@ -326,7 +367,8 @@ the move itself runs (a writer that does not take the devDoc lock) is refused as
 "HEAD moved" but can leave origin's changes staged: the late commit is kept and
 nothing local is lost, and the next close usually clears it, but if origin changes
 one of those files first, that close names it as a file in the way. The refusals
-are: a conflict (the paths); files in the way of origin's changes (an edited
+are: a conflict (the paths; for a file merged by entry, the file, the entry and
+the key no rule settles, #1365); files in the way of origin's changes (an edited
 file, or a tracked file deleted without staging that origin still has: commit the
 edits, or let the session that owns them close; an
 untracked or ignored file: move it aside, since origin now tracks that path,
