@@ -126,6 +126,7 @@ devAgent/
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   worktree.sh — #944 an issue's recorded worktree: recorded, live, same path, default path, dead-path remedy,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
+│   │                        #   deps-block.py — #1105 the reader of a capture draft's Dependencies block (§6.5),
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
 │   │                        #   issue-resolve.sh — #1098 a bare issue number names the one existing full id (§6.1),
 │   │                        #   prereqs.sh — #986 doctor's dependency-free prerequisite rows (bash 3.2-safe),
@@ -155,6 +156,8 @@ devAgent/
 │   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
 │   │                        #     denylist-status, denylist-paths (§9.1 "Leak gate"))
+│   ├── capture/             # capture.sh, reap.sh, file.sh, stamp-review.sh (#968); deps.sh — #1105
+│   │                        #   `check --slug <slug>`: file.sh's block check without the filing, for the capture skill and the red-team
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
@@ -2125,9 +2128,9 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:capture <text>` | script + skill | Model decides issue vs epic; may propose "this is 7 epics" with scaffolds |
 | `/devagent:capture issue <text>` | script + skill | Force-type to issue |
 | `/devagent:capture epic <text>` | script + skill | Force-type to epic |
-| `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts |
-| `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968) |
-| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), or that the leak gate holds (#968, §6.5) |
+| `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts, each with its Dependencies block filled (#1105) |
+| `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968); on every tier it checks the draft's Dependencies block, and from Standard up each `Blocked by` entry on its tracker (#1105) |
+| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
 | `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
@@ -2405,7 +2408,52 @@ one line:
 A capture with neither a `STUCK` nor a `questions` entry is checked by file
 tests alone, and one whose questions are all done goes on to the gates below.
 
-**The leak gate on a filing (#968).** After that check, the tier check, the
+**The Dependencies block of a draft (#1105).** An issue draft says what it waits
+for in a block that `scripts/lib/deps-block.py` reads:
+
+    ## Dependencies
+    Blocked by: #12, owner/repo#34
+    Not blocking: #7 (shares the parser, either order works)
+
+`Blocked by:` is required and takes `none` or references separated by commas.
+`Not blocking:` is optional, and each of its entries has a reason in
+parentheses. A reference is `#N`, `owner/repo#N`, an issue URL, a Jira key,
+`disk:<N>` or `capture:<slug>`, in the forms `wbs-import.py` reads. Keys and
+`none` are read in any case, keys at the start of a line; an indented line
+continues the value above it, whole-line comments are skipped, and the block
+ends at the next heading. The reader exits 0 (read, one row per entry), 2 (usage
+or an unreadable draft), 3 (refused, with `deps-block: line <n>: <text>`) or 4
+(no block), and never 1, which is a crash. No refusal repeats text of the draft,
+because the leak gate has not read it yet.
+
+Which heading counts follows the `## Workflow flags` reader (`flags.sh`): one in
+an HTML comment or a backtick fence, or below `## Comments (`, does not. One
+that a fence or comment hides without ever closing is refused, and the message
+names the line that opened it. Known limits: a tilde fence is not seen; only the
+exact heading `## Dependencies` is read, so `## Depends on` reads as no block; and
+a `<!--` written as plain text hides everything up to the next `-->`, so a block
+between the two reads as no block although the tracker shows it. An epic needs no
+block, but one that has the heading is checked like any draft.
+
+`file.sh` checks the block after the question and tier checks and before the
+permission gate, for every target, a disk target included, and with or without
+`--yes` or `--refile`:
+
+| Reader | `file.sh` |
+|---|---|
+| read, no `capture:` entry | goes on and prints nothing |
+| read, with a `capture:` entry (until #1391) | exit 3: `file.sh: draft.md line <n>: a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed`, then the last line below |
+| refused | exit 3: the reader's line, then the last line below |
+| no block | goes on, with `file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies` |
+| anything else | exit 3: `file.sh: cannot check the ## Dependencies block (deps-block.py exit <rc>); nothing was filed` |
+
+    file.sh: capture <slug> was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue <slug>
+
+A refusal creates nothing and leaves no `.pending` and no `gate.log`. What is
+filed is `draft.md` as it stands. `scripts/capture/deps.sh check --slug <slug>`
+runs the same check without filing, for the capture skill and the red-team.
+
+**The leak gate on a filing (#968).** After those checks, the
 permission gate and the repo, title and backend checks, and before the label
 lookups and `.pending`, `file.sh` runs `post-gate.sh check` (§9.1) for
 `tracker`, `names` and `review` on `draft.md`, with `--draft` and the

@@ -29,6 +29,7 @@ setup() {
   MOCK_INVOCATION_LOG="$BATS_TEST_TMPDIR/mock.log"
   export MOCK_INVOCATION_LOG
   _cap_real
+  fg_deps "$SLUG" "$DEVDOC"
   fg_stamp "$SLUG" "$DEVDOC"
 }
 teardown() { teardown_tmp_devagent_home; }

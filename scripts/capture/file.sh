@@ -2,7 +2,8 @@
 # scripts/capture/file.sh — file a capture draft as a tracker issue.
 # Honors the push_mr permission gate (spec §8); with commit_devdoc (#1055) it
 # commits the filed capture's folder alone to devDoc, best effort. A capture
-# with an operator question that is not done is not filed (#965).
+# with an operator question that is not done is not filed (#965), and neither is
+# one whose Dependencies block cannot be read as it stands (#1105).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +19,8 @@ source "${SCRIPT_DIR}/../lib/permission.sh"
 source "${SCRIPT_DIR}/../lib/flags.sh"
 # shellcheck source=lib/tiers.sh
 source "${SCRIPT_DIR}/lib/tiers.sh"
+# shellcheck source=lib/deps.sh
+source "${SCRIPT_DIR}/lib/deps.sh"
 # #1055: the best-effort devDoc commit of the filed capture (needs io.sh's warn).
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../lib/io.sh"
@@ -44,6 +47,11 @@ A capture with an operator question that is not done (its question STUCK, an
 open or unfinished record under questions/, or a STUCK or questions entry that
 cannot be read) is not filed: exit 3, before the permission gate, with or
 without --refile. Answer it with /devagent:answer <project> --capture <slug>.
+
+The draft's "## Dependencies" block is read before the permission gate, with or
+without --yes and --refile. A placeholder, a malformed block or a capture: entry
+is not filed: exit 3, with the line and the reason. A draft with no such block is
+filed with one warning. Check it first with deps.sh check --slug <slug>.
 
 Permission gate: DEVAGENT_PERMISSION_PUSH_MR=true|false
   false (default) → must pass --yes to proceed
@@ -384,6 +392,23 @@ fi
 case "${TARGET}" in
   origin) repo="${DEVAGENT_REPO_ORIGIN:-}" ;;
   fork)   repo="${DEVAGENT_REPO_FORK:-}" ;;
+esac
+
+# #1105: the draft's Dependencies block, for every target, before any gate: what
+# is filed is draft.md as it stands, so a block that would be read wrong, or not
+# at all, stops the filing here. The reader's lines quote nothing of the draft,
+# which the leak gate has not read yet.
+_drc=0
+deps_check file.sh "${draft}" "${SLUG}" "${backend}" "${repo}" || _drc=$?
+case "${_drc}" in
+  0) ;;
+  4) echo "file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies" >&2 ;;
+  3)
+    printf '%s\n' "${DEPS_ERR}" >&2
+    echo "file.sh: capture ${SLUG} was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue ${SLUG}" >&2
+    exit 3
+    ;;
+  *) echo "${DEPS_ERR}; nothing was filed" >&2; exit 3 ;;
 esac
 
 gate="${DEVAGENT_PERMISSION_PUSH_MR:-false}"
