@@ -103,16 +103,30 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 }
 
 @test "#1220 every checker agent carries the probe-verified tools: allowlist beside its deny line" {
-  local fm
+  local fm want
   for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
     run grep -c '^tools:' <<<"$fm"
     [ "$output" -eq 1 ] || { echo "want exactly one tools: line in: $fm" >&2; false; }
-    [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE" ] || { echo "tools: line drifted from the probe-verified form in: $fm" >&2; false; }
+    # #1358: the improver starts the pothole matcher; matcher-only-guard.sh
+    # refuses it every other agent.
+    want="$TOOLS_LINE"
+    if [ "$fm" = "$FM_IMPROVE" ]; then want="$TOOLS_LINE, Agent"; fi
+    [ "$(grep '^tools:' <<<"$fm")" = "$want" ] || { echo "tools: line drifted from the probe-verified form in: $fm" >&2; false; }
     # A skill spelling is silently ignored on an agent, and allowed-tools would
     # also enrol the file as a #531 carrier.
     run grep -cE '^(allowed-tools|allowedTools|allowed_tools):' <<<"$fm"
     [ "$output" -eq 0 ] || { echo "skill-style allowlist spelling in: $fm" >&2; false; }
   done
+}
+
+@test "#1358 no other checking agent has the Agent tool" {
+  local f n=0 have=''
+  for f in "$REPO"/agents/*.md; do
+    n=$((n + 1))
+    if skill_frontmatter "$f" | grep -qE '^tools:.*\bAgent\b'; then have+="$(basename "$f" .md) "; fi
+  done
+  [ "$n" -eq 6 ] || { echo "agents: $n" >&2; false; }
+  [ "$have" = 'plan-improver ' ] || { echo "with Agent: $have" >&2; false; }
 }
 
 @test "#1220 the allowlist names no write tool and keeps Bash and Read (#529)" {

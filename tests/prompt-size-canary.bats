@@ -21,7 +21,7 @@
 #   file                          body   floor  ceiling
 #   agents/preship-verifier.md   15445   7720  19450   (re-pinned by #1241: delta mode with its rendered example, the mode line, the tests-only form and the full-run example's run block; 12,457 before; floor 50 %, ceiling 126 %)
 #   agents/redteam-reviewer.md    8291   4150  10450   (re-pinned by #930: the [UNCLASSIFIED] tag, ## Chain analysis and the ## Re-check brief with its example; 5,407 before; floor 50 %, ceiling 126 %)
-#   agents/plan-improver.md       8515   4200  10700   (re-pinned by #929: the re-check brief and its ledger form; 6,130 before; floor 50 %, ceiling 126 %)
+#   agents/plan-improver.md      12025   6000  15150   (re-pinned by #1358: the match rule, the third register line form and the no-agent path; 10,054 before; floor 50 %, ceiling 126 %)
 #   agents/branch-reviewer.md     2265   1130   2860   (re-pinned by #930: the ## Re-check brief and its ledger example; 1,013 at #1222; floor 50 %, ceiling 126 %)
 #   agents/plan-drafter.md         753    250    830   (#1221: a pointer body; the ceiling keeps it one; 541 until redmr; re-pinned by #1265: one standing rule)
 #   agents/pothole-matcher.md   2116   1050   2650   (added by #1358; floor 50 %, ceiling 126 %)
@@ -43,7 +43,7 @@ REPO="${BATS_TEST_DIRNAME}/.."
 _ROWS=(
   "agents/preship-verifier.md:7720:19450"
   "agents/redteam-reviewer.md:4150:10450"
-  "agents/plan-improver.md:4200:10700"
+  "agents/plan-improver.md:6000:15150"
   "agents/branch-reviewer.md:1130:2860"
   "agents/plan-drafter.md:250:830"
   "agents/pothole-matcher.md:1050:2650"

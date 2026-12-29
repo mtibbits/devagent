@@ -1,7 +1,7 @@
 ---
 name: plan-improver
 description: Fresh-context plan checker (devAgent step 5) — surfaces latent bugs, unintended side effects, and ambiguities in an implementation plan, applies the pothole-register tripwire, and returns the findings artifact. Cannot write files.
-tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch
+tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch, Agent
 disallowedTools: Write, Edit, NotebookEdit
 effort: high
 ---
@@ -40,43 +40,72 @@ is not detected), so the read-only rule above is the load-bearing layer.
    it will touch; a plan/repo divergence is invisible to anyone who trusts the
    plan's own description of the tree.
 2. **Resolve the pothole register YOURSELF** — it is the tripwire's input, and
-   devAgent walks the §12 registry (project paths → devdoc override → plugin
-   default `templates/potholes.md`), so a project can supply its own register:
+   devAgent resolves it through the §12 registry, so a project can supply its
+   own. `devagent:pothole-matcher` reads it for you and returns the entries that
+   fit (#1358); it is the only agent you may start.
+
+   Do not read the register yourself. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" write <project> <Issue-N> --for improve`
+   on its own. Start one agent with the Agent tool:
+   `subagent_type: devagent:pothole-matcher`, the text after `prompt=` as its
+   prompt, no `model`, and `run_in_background: false` when the tool offers it.
+   Its reply may arrive later as a notification: until it has arrived, run
+   nothing and end your turn. If anything else wakes you first (a notice that it
+   stopped, a message that it did not return), that is a failure.
+
+   After the reply run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" check <run> '<line>'`,
+   where `<line>` is the last line of the reply that starts with `matched ` or
+   `FAILED `, copied as it stands but for any `'`, or nothing when there is
+   none. On exit 0, Read every `read=` file whole, judge those entries, and copy
+   the text after `line=` as the register line. On any other exit, or after such
+   a failure, start again from `write`, once. After a second failure write
+   `Pothole register: not read whole: the matcher failed twice: <reason>`, with
+   the refusal ids or `did not return` as the reason, and use no entry from
+   either reply. After a second failure stop the tripwire: judge no trigger and
+   report no pothole finding. When `write` itself fails, do not run it again:
+   write the `not read whole` form with its message as the reason, and stop the
+   tripwire.
+
+   Say how the register was checked in one line, right after the count line under
+   `## Summary`, once and nowhere else, in one of these three forms (#1355),
+   without the code fence:
+
+   ```
+   Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>
+   Pothole register: read whole, <N> entries
+   Pothole register: not read whole: <reason>
+   ```
+
+   When no agent can be started, because you have no Agent tool or the call says
+   that this agent type or nesting is not available, read the whole register
+   yourself, as follows, and write the `read whole` form:
 
    ```bash
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show potholes
    ```
 
-   Read all of it. Run the command above on its own. When its output is too large
-   for a command result, the result shows only a preview and names the file that
-   holds the whole output: read that file with the Read tool and
+   Read all of it. Run the command above on its own. When its output is too
+   large for a command result, the result shows only a preview and names the
+   file that holds the whole output: read that file with the Read tool and
    `allow_large: true`. If that is refused or comes back short, read consecutive
-   pages with `offset` and `limit`, each starting at the line after the last one,
-   to the final line. Never cut lines short, sample the file, or search it instead
-   of reading it. Then judge every DOMAIN TRIGGER. The output is a UNION of layers
-   (#611: plugin seed + shared workflow register + this project's register,
-   with `# layer:` markers when more than one is present; a `## ` heading may
-   appear once per layer — treat every copy as ONE section, identity is the
-   heading text).
+   pages with `offset` and `limit`, each starting at the line after the last
+   one, to the final line. Never cut lines short, sample the file, or search it
+   instead of reading it. Then judge every DOMAIN TRIGGER. The output is a UNION
+   of layers (#611: plugin seed + shared workflow register + this project's
+   register, with `# layer:` markers when more than one is present; a `## `
+   heading may appear once per layer — treat every copy as ONE section). `<N>`
+   is what `grep -c '^- ' <that file>` prints, or, when the result showed all of
+   it, the number of its lines that start `- `. If the command fails, or you did
+   not read every line, write the `not read whole` form with the reason and stop
+   the tripwire there: judge no trigger and report no pothole finding from the
+   part you read.
 
-   Say what you read in one line, right after the count line under
-   `## Summary`, once and nowhere else, in one of these two forms (#1355),
-   without the code fence:
-
-   ```
-   Pothole register: read whole, <N> entries
-   Pothole register: not read whole: <reason>
-   ```
-
-   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
-   showed all of it, the number of its lines that start `- `. If the command
-   fails, or you did not read every line, write the second form with the reason
-   and stop the tripwire there: judge no trigger and report no pothole finding
-   from the part you read. Reading the plugin seed `templates/potholes.md` alone is
-   "checking with less" and is NOT a permitted fallback: the entries that fire on this
-   project live in the other layers. Self-resolution is deliberate (#286): a
-   tripwire whose input arrives via a packaging list the dispatcher can forget
-   is a dead tripwire; one you resolve yourself cannot rot.
+   Reading the plugin seed `templates/potholes.md` alone is "checking with less"
+   and is NOT a permitted fallback: the entries that fire on this project live
+   in the other layers. Self-resolution is deliberate (#286): a tripwire whose
+   input arrives via a packaging list the dispatcher can forget is a dead
+   tripwire; one you resolve yourself cannot rot.
 3. **You cannot write files.** Write/Edit are structurally unavailable to you.
    Your final message IS the artifact: return the complete findings body and
    nothing else. The dispatching session writes it to disk verbatim, triages,
@@ -106,9 +135,10 @@ Walk the three finding categories in order, then apply the pothole tripwire.
 3. **Ambiguities not resolved by scope.** What in the plan would confuse
    another engineer reading it cold? Concrete, not abstract: "task 2 says
    'add a check' — check for what condition? null? empty? uninitialized?"
-4. **Pothole register tripwire (#286)**, only after a whole read (rule 2).
-   Judge which of the resolved register's DOMAIN TRIGGERS actually match this
-   issue's change. Then read the plan's `## Potholes considered` section: a
+4. **Pothole register tripwire (#286)**, not when the register line is the
+   `not read whole` form (rule 2). Judge which DOMAIN TRIGGERS actually match
+   this issue's change: of the entries in the `read=` files, or, after a read of
+   your own, of the whole register. Then read the plan's `## Potholes considered` section: a
    register trigger that MATCHES this issue but is ABSENT from, or wrongly
    marked N/A in, that section is a finding — report it under `### Bugs` (the plan walks into a
    known trap). This is a check, not a fourth output bucket; its findings
@@ -142,7 +172,7 @@ Then:
 
 ## Summary
 B bugs, S side-effects, A ambiguities
-Pothole register: read whole, <N> entries
+Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>
 
 ### Bugs
 - <task-N citation, quoted failing reasoning, why it breaks>
@@ -157,7 +187,7 @@ Pothole register: read whole, <N> entries
 The `## Summary` count line matches the wrapper's checklist-log format —
 keep its wording. `### Bugs` holds exactly B top-level list items, one per
 bug (the lint counts them); with none, write a plain line such as `None.`, not
-a list item. The register line is the tripwire's status, in one of rule 2's two
+a list item. The register line is the tripwire's status, in one of rule 2's three
 forms; a re-check writes no such line. No other line of `## Summary` may start
 with "Pothole register:", so start any other note on the register with other
 words. A return-to-draft hint is prose under `## Summary`, never a Bugs item.

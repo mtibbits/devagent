@@ -214,6 +214,26 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
+@test "#1358 the record check allows the Agent tool for an agent that starts the pothole matcher, and for no other" {
+  run python3 - "$BATS_TEST_DIRNAME/helpers" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from smoke_rung_record import check
+def errs(agent, *extra):
+    return check({"runs": [{"host": "linux", "mode": "interactive", "cc_version": "2.1.358",
+        "agent_type": agent, "request_shape": "background",
+        "resolved_tools": ["Bash", "Read", "ToolSearch", "SubagentHandback", *extra],
+        "tool_payload_chars": 1, "first_call_tokens": 1, "verdict": "PASS",
+        "evidence": "#1358 synthetic"}], "pass_rate": {"linux": "1/1"}})
+bad = []
+if errs("devagent:plan-improver", "Agent"): bad.append("the improver's Agent is refused")
+if not errs("devagent:redteam-reviewer", "Agent"): bad.append("redteam-reviewer's Agent is accepted")
+if not errs("devagent:plan-improver", "Agent", "Skill"): bad.append("the improver's Skill is accepted")
+if bad: sys.stderr.write("\n".join(bad) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
 @test "#1220 the broken-binding fixture stays broken: no tools: and no disallowedTools line" {
   # Born green on purpose: this guards a must-stay-broken fixture by exact path.
   # By the documented semantics (inferred, not probed), stripping only one of the

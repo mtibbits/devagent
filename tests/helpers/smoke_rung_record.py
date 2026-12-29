@@ -13,6 +13,8 @@ import sys
 # Keep in step with WRITE_TOOL_ERE in tests/agents.bats.
 WRITE = {"Write", "Edit", "NotebookEdit"}
 CEILING = {"Artifact", "Agent", "Skill", "PowerShell"}
+# #1358: these agents start the pothole matcher (hooks/matcher-only-guard.sh).
+ALLOWED = {"devagent:plan-improver": {"Agent"}}
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")
 PASS_RATE_RE = re.compile(r"^\d+/\d+$")
 
@@ -66,7 +68,7 @@ def check(baseline):
             if need not in tools:
                 errs.append(f"runs[{i}]: PASS without {need}")
         if interactive_bg:
-            bad = tools & CEILING
+            bad = tools & (CEILING - ALLOWED.get(r.get("agent_type"), set()))
             if bad:
                 errs.append(f"runs[{i}]: interactive background PASS carries {sorted(bad)}")
             # An Agent-tool dispatch gets the session's hand-back tool; the rc-2
