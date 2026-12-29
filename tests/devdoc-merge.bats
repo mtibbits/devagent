@@ -7,6 +7,8 @@
 # render_document (U2), line endings, and the no-new-parser-warning check.
 # Task 2 legs: placement (parents, moves, additions, deletions), trailers and
 # the preamble, the sibling-order weave, depth, and absent sides.
+# Task 3 legs: ownership records (WBS-ownership.jsonl), read and written
+# through wbs-estimate.py's own reader and Record.text(); helpers below.
 #
 # Helpers:
 #   _m <base> <ours> <theirs>   write the sides (printf %b; '-' = absent at its
@@ -606,6 +608,7 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   _two 'wbs\tproj/WBS.md\tb\to\tmissing\tout\n' "$D/manifest" origin/main "$CITE"
   _two 'wbs\tproj/WBS.md\tb\to\tt\t-\n' "$D/manifest" origin/main "$CITE"
   _two 'wbs\tproj/WBS.md\tb\to\tt\tout\nwbs\tproj/WBS.md\tb\to\tt\tout2\n' "$D/manifest" origin/main "$CITE"
+  # An ownership line with no wbs or wbs-context line for its directory.
   _two 'ownership\tproj/WBS-ownership.jsonl\tb\to\tt\tout\n' "$D/manifest" origin/main "$CITE"
   _two 'potholes\ttemplates/potholes.md\tb\to\tt\tout\n' "$D/manifest" origin/main "$CITE"
   # A crash (here a blob that is not UTF-8) is exit 2 too: exit 1 is only a refusal.
@@ -647,4 +650,202 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   _is "$(cat "$d/merged")" '- [x] T {issue: Issue-1, priority: P1}' || { rm -rf "$d"; false; }
   [ ! -e "$BATS_TEST_TMPDIR/merged" ]
   rm -rf "$d"
+}
+
+# ------------------------------------------------------------ ownership (Task 3)
+#
+#   _r <issue> <key> <value> <src>      one record entry line (printf %b text)
+#   _rp <path-json> <key> <value> <src> one path-identity entry line
+#   _own <wb> <wo> <wt> <ob> <oo> <ot>  write the WBS.md sides (wb..) and the
+#                                       record sides (ob..; '-' = absent), run a
+#                                       manifest whose ownership line comes first
+#                                       and whose wbs line fills its context; sets
+#                                       rc and out; the record lands in $D/out,
+#                                       the WBS.md in $D/wout
+#   _osym <same six>                    _own both ways round; both rc 0 and the
+#                                       same record bytes, else it fails
+#   _want <json>                        $D/want: Record.text() of the entries
+#                                       [[kind, ident, key, value, src], ...],
+#                                       built through wbs-estimate.py itself
+#   _crs <file>                         its CR count, by python3
+
+ESTIMATE="$REPO/scripts/lib/wbs-estimate.py"
+H='{"devagent_wbs_ownership": 1}\n'
+PYWANT='import importlib.util as u, json, sys
+s = u.spec_from_file_location("wbs_estimate", sys.argv[1]); e = u.module_from_spec(s); s.loader.exec_module(e)
+ents = {}
+for kind, ident, key, value, src in json.loads(sys.argv[2]):
+    ents[((kind, ident if kind == "issue" else tuple(ident)), key)] = (value, src)
+sys.stdout.buffer.write(e.Record("x", "ok", None, ents).text().encode("utf-8"))'
+
+_r() { printf '{"issue": "%s", "key": "%s", "value": "%s", "src": "%s"}\\n' "$@"; }
+_rp() { printf '{"path": %s, "key": "%s", "value": "%s", "src": "%s"}\\n' "$@"; }
+
+_own() {
+  rm -f "$D"/wb "$D"/wo "$D"/wt "$D"/ob "$D"/oo "$D"/ot "$D/out" "$D/wout"
+  local wb wo wt ob oo ot
+  wb="$(_side "$1" wb)"; wo="$(_side "$2" wo)"; wt="$(_side "$3" wt)"
+  ob="$(_side "$4" ob)"; oo="$(_side "$5" oo)"; ot="$(_side "$6" ot)"
+  printf 'ownership\tproj/WBS-ownership.jsonl\t%s\t%s\t%s\tout\nwbs\tproj/WBS.md\t%s\t%s\t%s\twout\n' \
+    "$ob" "$oo" "$ot" "$wb" "$wo" "$wt" > "$D/manifest"
+  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
+  rc="$status"; out="$output"
+}
+
+_osym() {
+  _own "$1" "$2" "$3" "$4" "$5" "$6"
+  [ "$rc" -eq 0 ] || { echo "ours first: rc $rc: $out"; return 1; }
+  cp "$D/out" "$D/first"
+  _own "$1" "$3" "$2" "$4" "$6" "$5"
+  [ "$rc" -eq 0 ] || { echo "theirs first: rc $rc: $out"; return 1; }
+  cmp "$D/first" "$D/out" || { printf 'asymmetric:\n%s\n--\n%s\n' "$(cat "$D/first")" "$(cat "$D/out")"; return 1; }
+}
+
+_want() {
+  python3 -I -X utf8 -c "$PYWANT" "$ESTIMATE" "$1" > "$D/want"
+}
+
+_crs() {
+  python3 -I -c 'import sys; print(open(sys.argv[1], "rb").read().count(b"\r"))' "$1"
+}
+
+@test "#1365 ownership: one-side changes taken; output is Record.text()" {
+  local wb='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n- [ ] B {issue: Issue-2, est: 2d, est_src: derived}\n- [ ] Sec\n  - [ ] Leaf {est: 1d, est_src: derived}\n- [ ] C {issue: Issue-3}\n'
+  local wo='- [ ] A {issue: Issue-1, est: 3d, est_src: confirmed}\n- [ ] B {issue: Issue-2, est: 2d, est_src: derived}\n- [ ] Sec\n  - [ ] Leaf {est: 1d, est_src: derived}\n- [ ] C {issue: Issue-3}\n'
+  local wt='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n- [ ] B {issue: Issue-2, est: 4d}\n- [ ] Sec\n  - [ ] Leaf {est: 1d, est_src: derived}\n- [ ] C {issue: Issue-3, tok: 200k, tok_src: derived}\n'
+  local leaf; leaf="$(_rp '["Sec", "Leaf"]' est 1d derived)"
+  # Entry lines out of order on purpose: the output is sorted by Record.text().
+  local ob="$H$leaf$(_r Issue-2 est 2d derived)$(_r Issue-1 est 1w derived)"
+  local oo="$H$(_r Issue-1 est 3d confirmed)$(_r Issue-2 est 2d derived)$leaf"
+  local ot="$H$(_r Issue-3 tok 200k derived)$(_r Issue-1 est 1w derived)$leaf"
+  _osym "$wb" "$wo" "$wt" "$ob" "$oo" "$ot"
+  _want '[["issue", "Issue-1", "est", "3d", "confirmed"], ["issue", "Issue-3", "tok", "200k", "derived"], ["path", ["Sec", "Leaf"], "est", "1d", "derived"]]'
+  cmp "$D/want" "$D/out"
+  _is "$(head -n 1 "$D/out")" '{"devagent_wbs_ownership": 1}'
+  _is "$(_crs "$D/out")" 0
+  # A CRLF record side is read (the reader strips CRs) and written LF.
+  _own "$wb" "$wo" "$wt" "$ob" "$(printf '%s' "$oo" | sed 's/\\n/\\r\\n/g')" "$ot"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  [ "$(_crs "$D/oo")" -eq 4 ]
+  cmp "$D/want" "$D/out"
+}
+
+@test "#1365 ownership: contested record takes the side matching the merged row" {
+  local wb='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n'
+  local wo='- [ ] A {issue: Issue-1, est: 2d, est_src: confirmed}\n'
+  # Theirs re-recorded the source only, so its record no longer matches its row.
+  _osym "$wb" "$wo" "$wb" "$H$(_r Issue-1 est 1w derived)" \
+        "$H$(_r Issue-1 est 2d confirmed)" "$H$(_r Issue-1 est 1w confirmed)"
+  _want '[["issue", "Issue-1", "est", "2d", "confirmed"]]'
+  cmp "$D/want" "$D/out"
+  # Added on both sides with different values: the same rule.
+  _osym "$wb" "$wo" "$wb" "$H" "$H$(_r Issue-1 est 2d confirmed)" "$H$(_r Issue-1 est 1w confirmed)"
+  cmp "$D/want" "$D/out"
+}
+
+@test "#1365 ownership: contested with no matching side refuses naming issue and key" {
+  local w='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n'
+  _own "$w" "$w" "$w" "$H$(_r Issue-1 est 1w derived)" \
+       "$H$(_r Issue-1 est 2d confirmed)" "$H$(_r Issue-1 est 3d confirmed)"
+  _is "$rc:$out" "1:proj/WBS-ownership.jsonl: record Issue-1 est: '2d/confirmed' here, '3d/confirmed' on origin/main (merge base: '1w/derived')"
+  [ ! -e "$D/out" ] && [ ! -e "$D/wout" ]
+  _own "$w" "$w" "$w" "$H" "$H$(_r Issue-1 est 2d confirmed)" "$H$(_r Issue-1 est 3d confirmed)"
+  _is "$rc:$out" "1:proj/WBS-ownership.jsonl: record Issue-1 est: '2d/confirmed' here, '3d/confirmed' on origin/main (merge base: (none))"
+  # Deleted against changed refuses, as rows do, both ways round.
+  _own "$w" "$w" "$w" "$H$(_r Issue-1 est 1w derived)" "$H" "$H$(_r Issue-1 est 3d confirmed)"
+  _is "$rc:$out" "1:proj/WBS-ownership.jsonl: record Issue-1 est is deleted here and changed on origin/main"
+  _own "$w" "$w" "$w" "$H$(_r Issue-1 est 1w derived)" "$H$(_r Issue-1 est 3d confirmed)" "$H"
+  _is "$rc:$out" "1:proj/WBS-ownership.jsonl: record Issue-1 est is changed here and deleted on origin/main"
+  [ ! -e "$D/out" ] && [ ! -e "$D/wout" ]
+  # A path identity is named by its row text.
+  local p='- [ ] Sec\n  - [ ] Leaf {est: 1d, est_src: derived}\n'
+  _own "$p" "$p" "$p" "$H" "$H$(_rp '["Sec", "Leaf"]' est 2d confirmed)" "$H$(_rp '["Sec", "Leaf"]' est 3d confirmed)"
+  _is "$rc:$out" "1:proj/WBS-ownership.jsonl: record 'Leaf' est: '2d/confirmed' here, '3d/confirmed' on origin/main (merge base: (none))"
+}
+
+@test "#1365 ownership: a record that would stop matching its row refuses" {
+  local wb='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n'
+  local wt='- [ ] A {issue: Issue-1, est: 2d, est_src: derived}\n'
+  # Ours recorded the row's value; theirs changed the row: the merged row takes
+  # theirs, and the record that matched on every side it came from would not.
+  _own "$wb" "$wb" "$wt" "$H" "$H$(_r Issue-1 est 1w derived)" "$H"
+  _is "$rc:$out" "1:proj/WBS-ownership.jsonl: record Issue-1 est would no longer match its row"
+  [ ! -e "$D/out" ] && [ ! -e "$D/wout" ]
+  _own "$wb" "$wt" "$wb" "$H" "$H" "$H$(_r Issue-1 est 1w derived)"
+  _is "$rc:$out" "1:proj/WBS-ownership.jsonl: record Issue-1 est would no longer match its row"
+  # Control: a record that did not match its row on the side it came from is
+  # kept as it is (reconcile settles it, as it would have on that side).
+  _osym "$wb" "$wb" "$wt" "$H" "$H$(_r Issue-1 est 1w confirmed)" "$H"
+  _want '[["issue", "Issue-1", "est", "1w", "confirmed"]]'
+  cmp "$D/want" "$D/out"
+}
+
+@test "#1365 ownership: a record whose row is gone is kept (Issue-754)" {
+  local wb='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n- [ ] B {issue: Issue-2, est: 2d, est_src: derived}\n- [ ] Sec\n  - [ ] Leaf {est: 1d, est_src: derived}\n'
+  # Theirs deleted Issue-2's row and renamed the section: neither record has a
+  # row in the merged file, and neither is dropped for it.
+  local wt='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n- [ ] Sec2\n  - [ ] Leaf {est: 1d, est_src: derived}\n'
+  local rec; rec="$H$(_r Issue-1 est 1w derived)$(_r Issue-2 est 2d derived)$(_rp '["Sec", "Leaf"]' est 1d derived)"
+  _osym "$wb" "$wb" "$wt" "$rec" "$rec" "$rec"
+  _want '[["issue", "Issue-1", "est", "1w", "derived"], ["issue", "Issue-2", "est", "2d", "derived"], ["path", ["Sec", "Leaf"], "est", "1d", "derived"]]'
+  cmp "$D/want" "$D/out"
+  [[ "$(cat "$D/wout")" != *"Issue-2"* ]]
+  [[ "$(cat "$D/wout")" == *"Sec2"* ]]
+}
+
+@test "#1365 ownership: unreadable side refuses" {
+  local w='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n'
+  local ok; ok="$H$(_r Issue-1 est 1w derived)"
+  _own "$w" "$w" "$w" "$ok" 'not a record\n' "$ok"
+  _is "$rc:$out" '1:proj/WBS-ownership.jsonl: proj/WBS-ownership.jsonl is unreadable here (line 1 is not the header {"devagent_wbs_ownership": 1})'
+  [ ! -e "$D/out" ] && [ ! -e "$D/wout" ]
+  _own "$w" "$w" "$w" "$ok" "$ok" "$ok$(_r Issue-1 est 2d derived)"
+  _is "$rc:$out" '1:proj/WBS-ownership.jsonl: proj/WBS-ownership.jsonl is unreadable on origin/main (line 3: a second entry for the same leaf and key)'
+  _own "$w" "$w" "$w" '\377\376\n' "$ok" "$ok"
+  _is "$rc:$out" '1:proj/WBS-ownership.jsonl: proj/WBS-ownership.jsonl is unreadable in the merge base (not UTF-8 at byte 0)'
+  [ ! -e "$D/out" ] && [ ! -e "$D/wout" ]
+}
+
+@test "#1365 ownership: file added on both sides merges" {
+  local w='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n- [ ] B {issue: Issue-2, est: 2d, est_src: derived}\n- [ ] C {issue: Issue-3, est: 3d, est_src: confirmed}\n'
+  local same; same="$(_r Issue-3 est 3d confirmed)"
+  _osym "$w" "$w" "$w" - "$H$(_r Issue-1 est 1w derived)$same" "$H$same$(_r Issue-2 est 2d derived)"
+  _want '[["issue", "Issue-1", "est", "1w", "derived"], ["issue", "Issue-2", "est", "2d", "derived"], ["issue", "Issue-3", "est", "3d", "confirmed"]]'
+  cmp "$D/want" "$D/out"
+  # Added on one side only: that side's entries, re-written as Record.text().
+  _osym "$w" "$w" "$w" - "$H$same" -
+  _want '[["issue", "Issue-3", "est", "3d", "confirmed"]]'
+  cmp "$D/want" "$D/out"
+}
+
+@test "#1365 ownership: WBS.md absent on the merged side refuses; wbs-context supplies it" {
+  local w='- [ ] A {issue: Issue-1, est: 1w, est_src: derived}\n'
+  printf '%b' "$w" > "$D/wb"; cp "$D/wb" "$D/wo"; cp "$D/wb" "$D/wt"; cp "$D/wb" "$D/ctx"
+  printf '%b' "$H$(_r Issue-1 est 1w derived)" > "$D/ob"
+  printf '%b' "$H" > "$D/oo"
+  cp "$D/ob" "$D/ot"
+  _run_o() {
+    rm -f "$D/out"
+    printf '%b' "$1" > "$D/manifest"
+    run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
+  }
+  local own='ownership\tproj/WBS-ownership.jsonl\tob\too\tot\tout\n'
+  # git's merged WBS.md comes from a wbs-context line: ours' deletion is taken.
+  _run_o "${own}wbs-context\tproj/WBS.md\twb\two\twt\tctx\n"
+  _is "$status:$output" "0:"
+  _want '[]'
+  cmp "$D/want" "$D/out"
+  # The merged tree has no WBS.md beside the record ('-'): refused.
+  _run_o "${own}wbs-context\tproj/WBS.md\twb\two\twt\t-\n"
+  _is "$status:$output" "1:proj/WBS-ownership.jsonl: the WBS.md beside it is absent in the merged tree"
+  [ ! -e "$D/out" ]
+  # No wbs or wbs-context line for its directory: a usage error.
+  _run_o "${own}wbs-context\tother/WBS.md\twb\two\twt\tctx\n"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no wbs or wbs-context line"* ]]
+  [ ! -e "$D/out" ]
+  # Absent on both sides: git's result stands, so it is not merged.
+  _run_o "ownership\tproj/WBS-ownership.jsonl\tob\t-\t-\tout\nwbs-context\tproj/WBS.md\twb\two\twt\tctx\n"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"git's result stands"* ]]
 }

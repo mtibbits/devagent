@@ -64,13 +64,25 @@ re-parsed and must hold exactly the computed rows (_post_check), else exit 2.
 An absent side is an empty document; a path absent on both sides is a usage
 error (git's result stands, so it is never in the manifest).
 
-Extension points: ownership (Task 3) and potholes (Task 4) are dispatched from
-_merge_line; they exit 2 (NotMerged) until their task lands.
+Ownership records (Task 3). WBS-ownership.jsonl is read with wbs-estimate.py's
+own reader (_parse) and written with its Record.text() (sorted, LF, the
+header), both loaded with importlib, never copied; a side that reader refuses
+refuses the merge. An entry is (identity, key), identities as wbs-estimate.py's
+leaf_identity and index_leaves give them. A change on one side is taken; two
+different changes take the side that matches the merged WBS.md row, else
+refuse. No output entry may stop matching its row (unless it did not match on
+every side it came from); an entry whose row is gone is kept (Issue-754). The
+merged WBS.md comes from the directory's wbs line, or its wbs-context line
+(`-`: absent in the merged tree, which refuses).
+
+Extension point: potholes (Task 4) is dispatched from _merge_line; it exits 2
+(NotMerged) until its task lands.
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import importlib.util
 import io
 import os
@@ -717,6 +729,109 @@ def merge_wbs(path: str, b: str | None, o: str | None, t: str | None,
     return text
 
 
+# -------------------------------------------------------------- ownership
+
+@functools.cache
+def _estimate():
+    """wbs-estimate.py, loaded once from this directory: its record reader
+    (_parse), Record.text() and leaf identities are the only ones there are."""
+    return _load("_devdoc_merge_wbs_estimate", "wbs-estimate.py")
+
+
+def _read_record(data, path: str, where: str) -> dict:
+    """One side's entries {(identity, key): (value, src)}; an absent side has
+    none. A side wbs-estimate.py's reader refuses refuses the merge."""
+    if data is None:
+        return {}
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    try:
+        return _estimate()._parse(data)
+    except ValueError as e:
+        raise Refusal(f"{path} is unreadable {where} ({e})") from None
+
+
+def _row_finder(text: str | None):
+    """identity -> the one node of that identity in this WBS.md, else None
+    (no row, or more than one: reconcile's 'no single node matches it')."""
+    index = _estimate().index_leaves(_parse(text or ""))
+
+    def row(identity):
+        nodes = index.get(identity, [])
+        return nodes[0] if len(nodes) == 1 else None
+    return row
+
+
+def _matches(node, key: str, entry) -> bool:
+    """Whether a record entry (value, src) is what its row holds: meta[key]
+    and meta[key_src]."""
+    if node is None or entry is None:
+        return False
+    meta = node.get("meta", {})
+    return (meta.get(key), meta.get(wbs_parser.PROVENANCE_KEYS[key])) == tuple(entry)
+
+
+def _vs(entry) -> str:
+    return "(none)" if entry is None else f"'{entry[0]}/{entry[1]}'"
+
+
+def merge_ownership(path: str, b, o, t, wbs_b: str | None, wbs_o: str | None,
+                    wbs_t: str | None, wbs_merged: str | None, theirs: str) -> str:
+    """The merged WBS-ownership.jsonl of one path, as Record.text() (sorted,
+    LF, its header). b, o and t are the record sides (str or bytes; None:
+    absent, no entries); wbs_* are the WBS.md beside it on each side and in
+    the merge (None: absent).
+
+    Each entry (identity, key) merges three-way: a change on one side is
+    taken; both sides changed to different values takes the side whose
+    (value, src) equals the merged row's (meta[key], meta[key_src]), and
+    refuses when neither does; deleted against changed refuses. Then every
+    output entry must match its merged row, or have not matched its row on
+    every side it came from, else it refuses. An entry with no single row in
+    the merged file is kept as it is: a record is never dropped for a row's
+    state (reconcile's orphan rule, Issue-754). Raises Refusal."""
+    if wbs_merged is None:
+        raise Refusal("the WBS.md beside it is absent in the merged tree")
+    E = _estimate()
+    RO = _read_record(o, path, "here")
+    RT = _read_record(t, path, f"on {theirs}")
+    RB = _read_record(b, path, "in the merge base")
+    row_o, row_t, row_m = _row_finder(wbs_o), _row_finder(wbs_t), _row_finder(wbs_merged)
+    merged: dict = {}
+    for k in sorted(set(RO) | set(RT), key=E._entry_sort_key):
+        identity, key = k
+        vb, vo, vt = RB.get(k), RO.get(k), RT.get(k)
+        name = f"record {E._label(identity)} {key}"
+        if vo == vt:
+            value = vo
+        elif vb == vo:
+            value = vt
+        elif vb == vt:
+            value = vo
+        elif vo is None:
+            raise Refusal(f"{name} is deleted here and changed on {theirs}")
+        elif vt is None:
+            raise Refusal(f"{name} is changed here and deleted on {theirs}")
+        else:
+            node = row_m(identity)
+            mo, mt = _matches(node, key, vo), _matches(node, key, vt)
+            if mo == mt:
+                raise Refusal(f"{name}: {_vs(vo)} here, {_vs(vt)} on {theirs} "
+                              f"(merge base: {_vs(vb)})")
+            value = vo if mo else vt
+        if value is None:
+            continue
+        merged[k] = value
+        node = row_m(identity)
+        if node is None or _matches(node, key, value):
+            continue  # no single row (kept as reconcile keeps it), or it matches
+        came = [row for row, side in ((row_o, RO), (row_t, RT)) if side.get(k) == value]
+        if not any(_matches(row(identity), key, value) for row in came):
+            continue  # it did not match its row on every side it came from
+        raise Refusal(f"{name} would no longer match its row")
+    return E.Record(path, "ok", None, merged).text()
+
+
 # -------------------------------------------------------------------- CLI
 
 def _rel(field: str, base_dir: str, n: int, what: str) -> str:
@@ -746,27 +861,48 @@ def _read_manifest(manifest: str) -> list[dict]:
         if not path or (kind, path) in seen:
             raise UsageError(f"manifest line {n}: repo path '{path}' empty or repeated")
         seen.add((kind, path))
-        if out == ABSENT:
+        if out == ABSENT and kind != "wbs-context":
             raise UsageError(f"manifest line {n}: out is '{ABSENT}'; every line names one")
         names = ("base", "ours", "theirs")
         files = [None if s == ABSENT else _rel(s, base_dir, n, name)
                  for s, name in zip(sides, names)]
+        # A wbs-context out of '-': the WBS.md is absent in git's merged tree.
         entries.append({"n": n, "kind": kind, "path": path, "sides": files,
-                        "out": _rel(out, base_dir, n, "out")})
+                        "out": None if out == ABSENT else _rel(out, base_dir, n, "out")})
     entries.sort(key=lambda e: (KINDS.index(e["kind"]), e["n"]))
     return entries
 
 
+def _read_bytes(file: str | None) -> bytes | None:
+    return None if file is None else Path(file).read_bytes()
+
+
 def _read(file: str | None) -> str | None:
-    return None if file is None else Path(file).read_bytes().decode("utf-8")
+    data = _read_bytes(file)
+    return None if data is None else data.decode("utf-8")
 
 
 def _merge_line(entry: dict, theirs: str, cite_re: str, context: dict) -> str | None:
     """One manifest line's merged text, or None for a line that is only read.
     `context` maps a directory to its WBS.md (base, ours, theirs, merged)."""
     kind, path = entry["kind"], entry["path"]
-    b, o, t = (_read(f) for f in entry["sides"])
     folder = os.path.dirname(path)
+    if kind == "ownership":
+        # Bytes: a side that is not UTF-8 is an unreadable record (a refusal).
+        b, o, t = (_read_bytes(f) for f in entry["sides"])
+        if o is None and t is None:
+            raise UsageError(
+                f"manifest line {entry['n']}: {path} is absent on both sides: "
+                "git's result stands, so the path is not merged"
+            )
+        if folder not in context:
+            raise UsageError(
+                f"manifest line {entry['n']}: {path} has no wbs or wbs-context line "
+                "for its directory"
+            )
+        wb, wo, wt, wm = context[folder]
+        return merge_ownership(path, b, o, t, wb, wo, wt, wm, theirs)
+    b, o, t = (_read(f) for f in entry["sides"])
     if kind == "wbs":
         if o is None and t is None:
             raise UsageError(
