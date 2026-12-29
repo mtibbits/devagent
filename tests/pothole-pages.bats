@@ -173,8 +173,8 @@ _refused() {
   _refused bad-line "matched 1 ${a%-*}-zzzz pages 3 $codes"
   local flip=0; [[ "$a" == *0 ]] && flip=1
   _refused unknown-entry "matched 1 ${a%?}$flip pages 3 $codes"
-  # and so is a right hash at another place
-  _refused unknown-entry "matched 1 01.02-${a#*-} pages 3 $codes"
+  # and so is a right hash on another page
+  _refused unknown-entry "matched 1 02.01-${a#*-} pages 3 $codes"
   _refused repeated-entry "matched 2 $a $a pages 3 $codes"
   # an earlier run's codes
   _refused "wrong-code wrong-code wrong-code" "matched 1 $a pages 3 $old"
@@ -183,6 +183,18 @@ _refused() {
   # none of these used the run up
   run bash "$PP" check "$RUN" "matched 1 $a pages 3 $codes"
   [ "$status" -eq 0 ]
+}
+
+@test "#1358 an id that mixes two entries of a page returns both" {
+  # Measured: the matcher at times writes an entry's place with a neighbour's hash.
+  _layers; _improve
+  _show | grep '^- ' > "$TEST_TMP/all"
+  local a b; a="$(_id 3)"; b="$(_id 4)"
+  run --separate-stderr bash "$PP" check "$RUN" "matched 2 $(_id 1) ${a%-*}-${b#*-} pages 3 $(_codes)"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
+  [ "${lines[0]}" = "matched=3 of 60" ]
+  [[ "${lines[2]}" == "line=Pothole register: matched, 3 of 60 entries, "* ]]
+  cmp <(sed -n '1p;3,4p' "$TEST_TMP/all") "$DIR/match-01.md"
 }
 
 @test "#1358 a FAILED reason is cut to safe characters" {

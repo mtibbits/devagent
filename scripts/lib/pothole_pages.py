@@ -195,17 +195,30 @@ def write(issue_id, state_dir, parent, register_path, issue_path, plan_path=None
           f"Read {inputs}, then {span}, {count} page{'s' if count > 1 else ''} in all.")
 
 
+def named(entry_id, known):
+    """The entries an id stands for: itself, or, when its place and its hash name two
+    entries of one page, both. The matcher at times writes an entry's place with a
+    neighbour's hash, and returning both never loses the one it meant."""
+    if entry_id in known:
+        return {entry_id}
+    place, digest = entry_id.split("-")
+    page = place.split(".")[0] + "."
+    at_place = {k for k in known if k.startswith(place + "-")}
+    with_hash = {k for k in known if k.startswith(page) and k.endswith("-" + digest)}
+    return at_place | with_hash if at_place and with_hash else set()
+
+
 def faults(line, state):
-    """The (fault id, detail) pairs of a result line, and the ids it names."""
+    """The (fault id, detail) pairs of a result line, and the entries it returns."""
     if not line:
-        return [("empty-reply", "the matcher gave no result line")], []
+        return [("empty-reply", "the matcher gave no result line")], set()
     if line.split(" ")[0] == "FAILED":
         reason = re.sub(r"[^0-9A-Za-z.,:/ -]", "", line[len("FAILED"):]).strip()
-        return [("failed", reason[:200].strip() or "no reason given")], []
+        return [("failed", reason[:200].strip() or "no reason given")], set()
     parsed = RESULT.fullmatch(line)
     ids = parsed[2].split() if parsed else []
     if not parsed or not all(ENTRY_ID.fullmatch(i) for i in ids):
-        return [("bad-line", "not of the form: matched <M> <ids> pages <K> <codes>")], []
+        return [("bad-line", "not of the form: matched <M> <ids> pages <K> <codes>")], set()
     codes, real = parsed[4].split(), state["codes"]
     found = []
     if int(parsed[1]) != len(ids):
@@ -221,12 +234,14 @@ def faults(line, state):
         found += [("wrong-code", f"page {n} does not end in {code}")
                   for n, (code, want) in enumerate(zip(codes, real), 1) if code != want]
     known = {entry_id for entry_id, _ in state["entries"]}
+    returned = set()
     for entry_id in dict.fromkeys(ids):
-        if entry_id not in known:
+        returned |= named(entry_id, known)
+        if not named(entry_id, known):
             found.append(("unknown-entry", f"{entry_id} is on no page"))
         elif ids.count(entry_id) > 1:
             found.append(("repeated-entry", f"{entry_id} is named {ids.count(entry_id)} times"))
-    return found, ids
+    return found, returned
 
 
 def check(run, state_dir):
@@ -238,7 +253,7 @@ def check(run, state_dir):
         raise Failure(f"no run {run}") from None
     if "codes" not in state:
         raise Failure(f"run {run} was already checked")
-    found, ids = faults(sys.stdin.read().strip(), state)
+    found, returned = faults(sys.stdin.read().strip(), state)
     if found:
         for fault, detail in found:
             print(f"pothole-pages: refused ({fault}): {detail}", file=sys.stderr)
@@ -246,7 +261,7 @@ def check(run, state_dir):
         return 3
     files = []
     for entry_id, text in state["entries"]:
-        if entry_id not in ids:
+        if entry_id not in returned:
             continue
         if not files or len(files[-1]) + len(text) > PAGE_CHARS:
             files.append("")
@@ -259,10 +274,10 @@ def check(run, state_dir):
     save_state(state_path, {"dir": directory})
     remove_run_files(directory, keep=lambda name: name.startswith("match-"))
     total = len(state["entries"])
-    print(f"matched={len(ids)} of {total}")
+    print(f"matched={len(returned)} of {total}")
     for path in paths:
         print(f"read={path}")
-    print(f"line=Pothole register: matched, {len(ids)} of {total} entries, "
+    print(f"line=Pothole register: matched, {len(returned)} of {total} entries, "
           f"every page returned, sha256 {state['register']}")
     return 0
 
