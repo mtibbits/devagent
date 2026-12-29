@@ -253,10 +253,10 @@ PY2
 # ---- #843: the baseline fetch is bounded ----
 @test "#843 a hung baseline fetch leaves no worktree" {
     git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/does-not-exist.git"
-    printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != fetch ] || exec sleep 30' 'exec git "$@"' > "$DEVAGENT_TMP/hang-git"
-    chmod +x "$DEVAGENT_TMP/hang-git"
+    load 'helpers/devdoc-sync'
+    local hang; hang="$(sync_git_wrapper "$DEVAGENT_TMP/hang" slow:fetch=30)"
     local t0=$SECONDS
-    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 \
+    DEVAGENT_GIT="$hang" DEVAGENT_FETCH_TIMEOUT=2 \
         run "$DEVAGENT_ROOT/scripts/spike.sh" create "$TEST_PROJECT" Issue-1
     [ $((SECONDS - t0)) -lt 15 ]
     [ "$status" -ne 0 ]

@@ -49,11 +49,10 @@ _advance_origin() {   # push one upstream commit so origin/main is ahead of all_
 }
 
 @test "#843 a hung pre-flight fetch does not hang mergetoall" {
-    printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" fetch "*) exec sleep 30 ;; esac' 'exec git "$@"' \
-        > "$DEVAGENT_TMP/hang-git"
-    chmod +x "$DEVAGENT_TMP/hang-git"
+    load 'helpers/devdoc-sync'
+    local hang; hang="$(sync_git_wrapper "$DEVAGENT_TMP/hang" slow:fetch=30)"
     local t0=$SECONDS
-    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 \
+    DEVAGENT_GIT="$hang" DEVAGENT_FETCH_TIMEOUT=2 \
         run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
     local took=$((SECONDS - t0))
     [ "$status" -eq 0 ]

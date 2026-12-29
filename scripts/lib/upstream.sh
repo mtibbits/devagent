@@ -38,12 +38,12 @@ upstream_fetch() {
     if ! command -v timeout >/dev/null 2>&1; then
         why="timeout(1) not on PATH, so the fetch cannot be bounded"
     else
-        net_capture _upstream_bounded "$work_dir" "$FETCH_TIMEOUT_SECS" fetch --quiet "$remote" </dev/null || rc=$?
-        git_err_line "$NET_ERR"
+        net_capture _upstream_bounded "$work_dir" "$FETCH_TIMEOUT_SECS" fetch --quiet "$remote" || rc=$?
         case "$rc" in
             0)       UPSTREAM_FETCH_STATUS="ok"; return 0 ;;
             124|137) why="timed out after ${FETCH_TIMEOUT_SECS}s; DEVAGENT_FETCH_TIMEOUT" ;;
-            *)       why="git fetch exited $rc${GIT_ERR_LINE:+: $GIT_ERR_LINE}" ;;
+            *)       git_err_line "$NET_ERR"
+                     why="git fetch exited $rc${GIT_ERR_LINE:+: $GIT_ERR_LINE}" ;;
         esac
     fi
     warn "upstream_fetch: fetch of '$remote' failed ($why); behind-counts may be stale"
@@ -103,23 +103,24 @@ fetch_timeout_resolve() {
 }
 
 # net_capture <cmd> [args...]   (#843)
-# Run <cmd> and keep its output: sets NET_OUT and NET_ERR, returns its exit code. Both
+# Run <cmd>, stdin from /dev/null, and keep its output: sets NET_OUT and NET_ERR, returns its
+# exit code. Both
 # streams go to files, not to the `$( )` pipe: a process that git leaves behind (an ssh
 # connection master) can keep a pipe open, and `$( )` waits for it past the bound. The
 # `$( )` stays because bash then ends the script on a Ctrl-C once <cmd> returns, instead of
 # going on to the next line. With no temp dir, stderr is lost and stdout is piped.
-# SETTER-GLOBALS: call it bare. The caller redirects stdin.
+# SETTER-GLOBALS: call it bare.
 net_capture() {
     local dir none rc=0
     NET_OUT=""; NET_ERR=""
     if dir="$(mktemp -d 2>/dev/null)"; then
         # shellcheck disable=SC2034  # none: the substitution is only there for Ctrl-C
-        none="$("$@" >"$dir/out" 2>"$dir/err")" || rc=$?
-        NET_OUT="$(tr -d '\0' <"$dir/out")" || NET_OUT=""
-        NET_ERR="$(tr -d '\0' <"$dir/err")" || NET_ERR=""
+        none="$("$@" </dev/null >"$dir/out" 2>"$dir/err")" || rc=$?
+        # The group hides bash's own warning about a NUL byte, which it drops.
+        { NET_OUT="$(<"$dir/out")"; NET_ERR="$(<"$dir/err")"; } 2>/dev/null || true
         rm -rf "$dir"
     else
-        NET_OUT="$("$@" 2>/dev/null)" || rc=$?
+        NET_OUT="$("$@" </dev/null 2>/dev/null)" || rc=$?
     fi
     return "$rc"
 }
@@ -157,12 +158,18 @@ git_err_line() {
     [[ "$GIT_ERR_LINE" == *"$last"* ]] || GIT_ERR_LINE+=" … $last"
 }
 
-# _upstream_bounded <work_dir> <secs> <git args...>   (#660)
+# bounded_git <secs> <git args...>   (#843)
 # bounded_call for git: GIT_TERMINAL_PROMPT=0, git's stdout and stderr pass through. The
-# caller keeps stderr (net_capture) or drops it (#843).
+# caller keeps stderr (net_capture) or drops it.
+bounded_git() {
+    local secs="$1"; shift
+    GIT_TERMINAL_PROMPT=0 bounded_call "$secs" "$DEVAGENT_GIT" "$@"
+}
+
+# _upstream_bounded <work_dir> <secs> <git args...>   (#660) — bounded_git in <work_dir>.
 _upstream_bounded() {
     local work_dir="$1" secs="$2"; shift 2
-    GIT_TERMINAL_PROMPT=0 bounded_call "$secs" "$DEVAGENT_GIT" -C "$work_dir" "$@"
+    bounded_git "$secs" -C "$work_dir" "$@"
 }
 
 # upstream_fetch_base <tree> <base_ref> <secs>   (#1125; extracted from rebaseline.sh)

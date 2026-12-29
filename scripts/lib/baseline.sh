@@ -32,7 +32,8 @@
 #
 # Requires the caller to have sourced: io.sh (die/warn), config.sh
 # (config_get_project_field), conn-diag.sh (conn_diag_message), upstream.sh
-# (fetch_timeout_resolve, net_capture, bounded_call, git_err_line; #843), and to have
+# (upstream_remote_configured, fetch_timeout_resolve, net_capture, bounded_git,
+# git_err_line; #843), and to have
 # $DEVAGENT_GIT set. No lib self-sources its deps — that is the house convention.
 # baseline_ref_name needs only io.sh and config.sh.
 #
@@ -86,7 +87,7 @@ _baseline_fetch_cause() {
 baseline_resolve() {
   local project="$1" issue_dir="$2" mode="${3:-}"
   local baseline source_dir baseline_override
-  local base_remote fetch_rc remote_configured baseline_sha hint
+  local base_remote remote_configured=0 fetch_rc=0 not_fetched="" hint baseline_sha
   case "$mode" in ''|no-fallback) ;; *) die "baseline_resolve: unknown mode '$mode'" ;; esac
 
   source_dir="$(config_get_project_field "$project" source_dir)"
@@ -99,26 +100,26 @@ baseline_resolve() {
   # a purely local-branch baseline (e.g. dev/all-prs → "dev") it is not a configured
   # remote, so the fetch fails harmlessly and the baseline still resolves locally.
   base_remote="$(echo "$baseline" | cut -d/ -f1)"
-  remote_configured=0
-  "$DEVAGENT_GIT" remote get-url "$base_remote" >/dev/null 2>&1 && remote_configured=1
   # Fetch that remote, but CAPTURE the outcome rather than uniformly absorbing it as
   # "already up to date" (#244). A failed fetch against a *configured* remote means
   # the remote was unreachable (offline, host down, auth, transient), not that the
-  # ref is absent — the resolution block below uses fetch_rc to tell those apart. Its
-  # stderr is kept in NET_ERR, not shown, so offline runs stay quiet (#269).
-  fetch_rc=0
+  # ref is absent — the resolution block below uses not_fetched (why that fetch failed,
+  # else empty) to tell those apart. git's stderr is only quoted there (#269).
   # #1016: a project on the local code backend has no remote to fetch; its
   # default_baseline is a local branch, resolved as it stands.
   local code_local=0
   config_code_is_local "$project" && code_local=1
   if [ "$code_local" = 0 ]; then
       # #843: the fetch is bounded and never asks for a credential, since this runs in
-      # unattended chains. bounded_call and not _upstream_bounded, which adds `-C <dir>`:
-      # the cwd is already source_dir, and test git shims read `fetch` as the first word.
+      # unattended chains.
       fetch_timeout_resolve
+      upstream_remote_configured . "$base_remote" && remote_configured=1
       if command -v timeout >/dev/null 2>&1; then
-          GIT_TERMINAL_PROMPT=0 net_capture bounded_call "$FETCH_TIMEOUT_SECS" \
-              "$DEVAGENT_GIT" fetch --quiet "$base_remote" </dev/null || fetch_rc=$?
+          net_capture bounded_git "$FETCH_TIMEOUT_SECS" fetch --quiet "$base_remote" || fetch_rc=$?
+          if [ "$remote_configured" = 1 ] && [ "$fetch_rc" -ne 0 ]; then
+              _baseline_fetch_cause "$fetch_rc" "$NET_ERR"
+              not_fetched="$_BASELINE_CAUSE"
+          fi
       elif [ "$remote_configured" = 1 ]; then
           die "timeout(1) is not on PATH, so the fetch of '$base_remote' cannot be bounded, and an unbounded one can hang an unattended chain (#660, #843). No branch or worktree was created. Put coreutils' timeout on PATH (Linux, WSL and Git Bash ship it), then re-run"
       fi                                  # no such remote: a fetch could only have failed
@@ -131,12 +132,12 @@ baseline_resolve() {
   if baseline_sha="$("$DEVAGENT_GIT" rev-parse --verify "$ref" 2>/dev/null)"; then
       # #843: the ref is here but its fetch failed, so it may be behind. Usable offline, so
       # warn and go on. A local branch is not what the fetch refreshes: nothing is stale.
-      if [ "$remote_configured" = 1 ] && [ "$fetch_rc" -ne 0 ]; then
+      if [ -n "$not_fetched" ]; then
           case "$("$DEVAGENT_GIT" rev-parse --symbolic-full-name "$ref" 2>/dev/null)" in
           refs/heads/*) ;;
-          *)  _baseline_fetch_cause "$fetch_rc" "$NET_ERR"
-              BASELINE_NOT_REFRESHED="$_BASELINE_CAUSE"
-              warn "could not refresh '$baseline' from remote '$base_remote' ($BASELINE_NOT_REFRESHED); using the last-known commit ${baseline_sha:0:7} (committed $("$DEVAGENT_GIT" log -1 --date=short --format=%cd "$baseline_sha")), which may be behind" ;;
+          *)  # shellcheck disable=SC2034  # return channel (see CONTRACT)
+              BASELINE_NOT_REFRESHED="$not_fetched"
+              warn "could not refresh '$baseline' from remote '$base_remote' ($not_fetched); using the last-known commit ${baseline_sha:0:7} (committed $("$DEVAGENT_GIT" log -1 --date=short --format=%cd "$baseline_sha")), which may be behind" ;;
           esac
       fi
   elif [ "$baseline_override" -eq 1 ]; then
@@ -144,10 +145,7 @@ baseline_resolve() {
       # NEVER silently fall back to HEAD or default_baseline (that is the #72
       # mis-base hazard). Fail before any branch is created.
       hint=""
-      if [ "$remote_configured" = 1 ] && [ "$fetch_rc" -ne 0 ]; then
-          _baseline_fetch_cause "$fetch_rc" "$NET_ERR"
-          hint=" — the fetch of '$base_remote' failed ($_BASELINE_CAUSE), so the ref may exist there"
-      fi
+      [ -z "$not_fetched" ] || hint=" — the fetch of '$base_remote' failed ($not_fetched), so the ref may exist there"
       die "per-issue baseline '$baseline' does not resolve as a git ref in $source_dir; refusing to fall back$hint"
   elif [ "$code_local" = 1 ]; then
       # #1016: no remote to blame and no fetch to retry — never fall back to HEAD.
@@ -166,9 +164,8 @@ baseline_resolve() {
       # hazard: stacking the branch on whatever is checked out (often the previous
       # issue's branch) so ship later bases the PR on the wrong parent.
       if [ "$remote_configured" = 1 ]; then
-          if [ "$fetch_rc" -ne 0 ]; then
-              _baseline_fetch_cause "$fetch_rc" "$NET_ERR"
-              die "default_baseline '$baseline' could not be confirmed — remote '$base_remote' is configured but unreachable ($_BASELINE_CAUSE); refusing to fall back to HEAD (would wrong-base) — reconnect and retry, or fix default_baseline if the ref is gone (#72, #244, #269)"
+          if [ -n "$not_fetched" ]; then
+              die "default_baseline '$baseline' could not be confirmed — remote '$base_remote' is configured but unreachable ($not_fetched); refusing to fall back to HEAD (would wrong-base) — reconnect and retry, or fix default_baseline if the ref is gone (#72, #244, #269)"
           fi
           die "default_baseline '$baseline' does not resolve though remote '$base_remote' was reached and fetched (pruned, typo'd, or deleted ref?); refusing to fall back to HEAD — fix default_baseline or restore the ref (#72)"
       fi

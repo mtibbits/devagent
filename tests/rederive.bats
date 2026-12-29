@@ -247,9 +247,8 @@ EOF
 
 @test "#843 a hung fetch: the row is unchanged and the warn names the timeout" {
     _origin
-    printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" fetch "*) exec sleep 30 ;; esac' 'exec git "$@"' \
-        > "$DEVAGENT_TMP/hang-git"
-    chmod +x "$DEVAGENT_TMP/hang-git"
+    load 'helpers/devdoc-sync'
+    local hang; hang="$(sync_git_wrapper "$DEVAGENT_TMP/hang" slow:fetch=30)"
     _issue <<'EOT'
 # t
 - Created: 2020-01-01
@@ -257,7 +256,7 @@ EOF
 References `lib.sh`.
 EOT
     local t0=$SECONDS
-    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 _run
+    DEVAGENT_GIT="$hang" DEVAGENT_FETCH_TIMEOUT=2 _run
     local took=$((SECONDS - t0))
     [ "$status" -eq 0 ]
     grep -q "(fetch: FAILED (offline?); count is against the last-known 'origin' state)" "$(_art)"

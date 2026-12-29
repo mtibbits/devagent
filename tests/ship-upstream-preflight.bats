@@ -176,11 +176,10 @@ _volk_shape() {
       && printf 'issue\n' > a.txt && git add a.txt \
       && git -c user.email=i@e -c user.name=I commit -q -m "issue a.txt" )
     devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" branch "feat/1-x"
-    printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" fetch "*) exec sleep 30 ;; esac' 'exec git "$@"' \
-        > "$DEVAGENT_TMP/hang-git"
-    chmod +x "$DEVAGENT_TMP/hang-git"
+    load 'helpers/devdoc-sync'
+    local hang; hang="$(sync_git_wrapper "$DEVAGENT_TMP/hang" slow:fetch=30)"
     local t0=$SECONDS
-    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 \
+    DEVAGENT_GIT="$hang" DEVAGENT_FETCH_TIMEOUT=2 \
         run "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
     local took=$((SECONDS - t0))
     [ "$status" -eq 0 ]

@@ -461,12 +461,10 @@ load 'helpers/mergemr'
     _sc_origin
     git clone -q --single-branch -b main "file://$SC_ORIGIN" "$clone"
     _set source_dir "$clone"
-    printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = fetch ] && { : > "$DEVAGENT_TMP/fetch-ran"; echo "fatal: marker-843" >&2; exit 1; }; done\nexec git "$@"\n' \
-        > "$DEVAGENT_TMP/gitshim"
-    chmod +x "$DEVAGENT_TMP/gitshim"
-    DEVAGENT_TMP="$DEVAGENT_TMP" DEVAGENT_GIT="$DEVAGENT_TMP/gitshim" run "$MM" "$TEST_PROJECT" </dev/null
-    [ -e "$DEVAGENT_TMP/fetch-ran" ]
-    [[ "$output" != *"marker-843"* ]]
+    load 'helpers/devdoc-sync'
+    DEVAGENT_GIT="$(sync_git_wrapper "$DEVAGENT_TMP/w" fail:fetch:1)" run "$MM" "$TEST_PROJECT" </dev/null
+    grep -qx fetch "$DEVAGENT_TMP/w/calls"
+    [[ "$output" != *"synthetic fetch failure"* ]]
 }
 
 # The entry check and the diff must read an entry the same way: literally. A form git
