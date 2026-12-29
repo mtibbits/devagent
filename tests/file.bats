@@ -324,3 +324,22 @@ _dd_count() { git -C "${TMP_DEVDOC}" rev-list --count HEAD; }
   doc="$(tr '\n' ' ' < "${REPO_ROOT}/commands/file.md" | tr -s ' ')"
   [[ "$doc" == *"plugin's own "'`disk.sh` skips the leak gate as it skips `push_mr`, and leaves no `gate.log`'* ]]
 }
+
+@test "docs: file.md and spec 6.5 state the refusals and the warning" {
+  local code file spec t n=0
+  code="$(cat "${REPO_ROOT}/scripts/capture/file.sh" "${REPO_ROOT}/scripts/capture/lib/deps.sh")"
+  file="$(cat "${REPO_ROOT}/commands/file.md")"
+  spec="$(awk '/^### 6\.5 /{f=1} /^### 6\.6 |^## 7/{f=0} f' "${REPO_ROOT}/docs/specs/2026-05-19-devagent-plugin-design.md")"
+  [ -n "$spec" ]
+  for t in 'a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed' \
+           'was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue ' \
+           'file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies' \
+           'cannot check the ## Dependencies block (deps-block.py exit ' \
+           '; nothing was filed'; do
+    [[ "$code" == *"$t"* ]] || { echo "the scripts lack: $t" >&2; return 1; }
+    [[ "$file" == *"$t"* ]] || { echo "file.md lacks: $t" >&2; return 1; }
+    [[ "$spec" == *"$t"* ]] || { echo "spec 6.5 lacks: $t" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 5 ]
+}
