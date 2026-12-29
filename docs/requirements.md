@@ -332,9 +332,10 @@ tracker.
   operator's grants; the step asks the operator at the cap, when a fix
   changes nothing, and at once for a finding that needs an AC or scope
   change (#929). The potholes that fit come from a separate agent that reads
-  the whole register (#1358). A first run whose match failed twice, or whose
-  own read was partial, is stopped before it is recorded, and the run that
-  replaces it is a first run again (#1355). {refines: SR-15}
+  the whole register (#1358). A first run whose match failed twice, whose
+  matched entries could not be read, or whose own read was partial, is stopped
+  before it is recorded, and the run that replaces it is a first run again
+  (#1355). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and asks before it prunes the
   plan to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}

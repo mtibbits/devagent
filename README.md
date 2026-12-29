@@ -231,15 +231,17 @@ There is nothing to configure.
   the version this README names asks you to approve the commands and the file reads
   that the planner or the checker makes after the matcher has replied. Approve them,
   or use auto mode, which does not ask; `claude -p` does not either. When you decline
-  the read of a matched-entries file, the check is recorded as not done.
+  the read of a matched-entries file, improve stops, and a draft lists no matches;
+  that read is not tried again.
 - **What stays on disk.** The matched entries stay in
   `~/.claude/devagent/state/pothole-pages/` for 24 hours; the next run after that
   removes them. The register's pages and the copies of the issue and the plan go
   when the reply is checked, or the same way when it never is.
 - **Cost.** One more agent for each draft and each first improve run, on the model
   of the agent that starts it. With a small register that saves little.
-- **When it fails.** The match is tried twice. Then improve stops with the reason,
-  and a draft finishes with no matches listed and says so. Where no agent can be
+- **When it fails.** The match is tried twice, except after a declined read. Then
+  improve stops with the reason, and a draft finishes with no matches listed and
+  says so. Where no agent can be
   started, the planner or the checker reads the whole register itself.
 - **One hook is always on.** It refuses the planner and the checker every other
   agent and does nothing for any other caller.

@@ -385,7 +385,8 @@ E
   _cut_off() {
     run --separate-stderr bash -c 'ulimit -f "$1"; shift; exec bash "$@"' _ "$1" "$PP" write testproj Issue-7 --for improve --register "$reg"
     [ "$status" -eq 1 ] || { echo "status $status at $1 KiB: $stderr" >&2; return 1; }
-    [ -z "$output" ] && [ -n "$stderr" ]
+    [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
+    [ -n "$stderr" ] || return 1
     [ -z "$(ls -A "$runs")" ] || { ls -A "$runs" >&2; return 1; }
     [ -z "$(ls -A "$pages")" ] || { ls -A "$pages" >&2; return 1; }
   }
