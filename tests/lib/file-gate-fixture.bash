@@ -89,9 +89,9 @@ fg_stamp() {
 }
 
 fg_deps() {
-  local draft="${2:-${DEVAGENT_DEVDOC_DIR:-}}/Captures/$1/draft.md" value="${3:-none}"
+  local draft="${2:-${DEVAGENT_DEVDOC_DIR:-}}/Captures/$1/draft.md"
   grep -q '^Blocked by: <none, or a list' "$draft" || { echo "fg_deps: no placeholder in $draft" >&2; return 1; }
-  awk -v value="$value" '/^Blocked by: <none, or a list/ { print "Blocked by: " value; next } { print }' "$draft" > "$draft.new" \
+  sed 's/^Blocked by: <none, or a list.*/Blocked by: none/' "$draft" > "$draft.new" \
     && mv "$draft.new" "$draft"
 }
 

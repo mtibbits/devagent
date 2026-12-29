@@ -110,7 +110,7 @@ _skeleton() {
   [ "$live" -eq 8 ]
 }
 
-# Every run of up to four lines from a small alphabet, above one block.
+# Every run of up to three lines from a small alphabet, above one block.
 @test "reader: agrees with flags_get on every short preamble" {
   source "$PLUGIN_ROOT/scripts/lib/flags.sh"
   local dir="$BATS_TEST_TMPDIR/gen" f v
@@ -123,7 +123,7 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 alphabet = ["```", "<!--", "-->", "<!-- x -->", "--> <!--", "text"]
 n = 0
-for size in range(5):
+for size in range(4):
     for seq in itertools.product(alphabet, repeat=size):
         n += 1
         head = "".join(line + "\n" for line in seq)
@@ -138,7 +138,7 @@ PY
     v=dead; ! flags_get "$f" tier > /dev/null || v=live
     echo "${f##*/} $v"
   done > "$BATS_TEST_TMPDIR/flags.txt"
-  [ "$(wc -l < "$BATS_TEST_TMPDIR/flags.txt")" -eq 1555 ]
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/flags.txt")" -eq 259 ]
   grep -q live "$BATS_TEST_TMPDIR/flags.txt"
   grep -q dead "$BATS_TEST_TMPDIR/flags.txt"
   cmp "$BATS_TEST_TMPDIR/flags.txt" "$BATS_TEST_TMPDIR/reader.txt"

@@ -103,12 +103,13 @@ def _stray(line: int, text: str) -> Refusal:
     return Refusal(line, "text that belongs to no key")
 
 
-def _scan(text: str) -> tuple[int, list[Value]] | None:
-    """The heading's line and the values of the live block, or None without one."""
+def _scan(text: str) -> tuple[int, dict[str, Value]] | None:
+    """The heading's line and the live block's values by key, or None without one."""
     heading = 0          # line of the live heading
     inblock = comment = fence = False
     hidden_c = hidden_f = 0   # a heading inside the open comment, the open fence
-    values: list[Value] = []
+    values: dict[str, Value] = {}
+    last = None
     for n, raw in enumerate(text.split("\n"), start=1):
         line = raw.rstrip("\r")
         if line.startswith("## Comments ("):
@@ -149,12 +150,11 @@ def _scan(text: str) -> tuple[int, list[Value]] | None:
         key = KEY_RE.fullmatch(line)
         if key:
             name = KEYS[key.group(1).lower()]
-            for v in values:
-                if v.key == name:
-                    raise Refusal(n, f"a second {name} line; the first is on line {v.line}")
-            values.append(Value(name, n, [key.group(2)]))
-        elif line[0] in " \t" and values and not BULLET_RE.match(body):
-            values[-1].parts.append(body)
+            if name in values:
+                raise Refusal(n, f"a second {name} line; the first is on line {values[name].line}")
+            last = values[name] = Value(name, n, [key.group(2)])
+        elif line[0] in " \t" and last and not BULLET_RE.match(body):
+            last.parts.append(body)
         else:
             raise _stray(n, body)
     hidden = hidden_c or hidden_f
@@ -276,14 +276,14 @@ def parse(text: str, backend: str = "", repo: str = "", slug: str = "") -> list[
     if found is None:
         return None
     heading, values = found
-    if not any(v.key == BLOCKED for v in values):
+    if BLOCKED not in values:
         raise Refusal(heading, "the ## Dependencies block has no Blocked by: line")
-    by_key = {v.key: _entries(v, backend, repo, slug) for v in values}
+    by_key = {key: _entries(v, backend, repo, slug) for key, v in values.items()}
     for k, entry in enumerate(by_key.get(NOT, []), start=1):
         for j, other in enumerate(by_key[BLOCKED], start=1):
             if entry.identity == other.identity:
                 raise Refusal(entry.line, f"{NOT} entry {k} is also entry {j} of {BLOCKED}")
-    return [e for v in values for e in by_key[v.key]]
+    return [e for entries in by_key.values() for e in entries]
 
 
 # --- the command line ----------------------------------------------------------------

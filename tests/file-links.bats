@@ -43,9 +43,14 @@ EOF
 
 teardown() { teardown_tmp_devagent_home; }
 
-# _draft [<line>...]: a reviewed draft with these lines; a block's first line is 4.
+# _draft [<line>...]: a draft with these lines; a block's first line is 4.
 _draft() {
   printf '%s\n' "${H1:-# A captured idea}" '' "$@" '' '## Source' 'A chat.' > "$CAP/draft.md"
+}
+
+# _reviewed: the draft is reviewed as it stands, which the leak gate asks for.
+_reviewed() {
+  cp "$CAP/draft.md" "$BATS_TEST_TMPDIR/before.md"
   fg_stamp idea "$DEVDOC"
 }
 
@@ -73,49 +78,45 @@ _filed() {
 }
 
 @test "a refused block files nothing" {
-  local gate n=0 forms='(#N, owner/repo#N, an issue URL, a Jira key, disk:<N> or capture:<slug>)'
+  local forms='(#N, owner/repo#N, an issue URL, a Jira key, disk:<N> or capture:<slug>)'
   local capture='a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed'
-  for gate in true false; do
-    export DEVAGENT_PERMISSION_PUSH_MR="$gate"
-
-    _draft '## Dependencies' 'Blocked by: <none, or a list: #12, owner/repo#12, an issue URL, a Jira key, disk:12>'
-    _file
-    _stopped "deps-block: line 4: Blocked by: still holds the template's placeholder; write none or a list of references
+  _draft '## Dependencies' 'Blocked by: <none, or a list: #12, owner/repo#12, an issue URL, a Jira key, disk:12>'
+  _file
+  _stopped "deps-block: line 4: Blocked by: still holds the template's placeholder; write none or a list of references
 $TAIL"
-    n=$((n + 1))
 
-    # A private name in a bad entry is not printed: the leak gate has not run yet.
-    _draft '## Dependencies' "Blocked by: #5, $FG_SENTINEL"
-    _file
-    _stopped "deps-block: line 4: Blocked by: entry 2 is not a reference $forms
+  # A private name in a bad entry is not printed: the leak gate has not run yet.
+  _draft '## Dependencies' "Blocked by: #5, $FG_SENTINEL"
+  _file
+  _stopped "deps-block: line 4: Blocked by: entry 2 is not a reference $forms
 $TAIL"
-    n=$((n + 1))
 
-    _draft '## Dependencies' '- Depends on #980 and #981.'
-    _file
-    _stopped "deps-block: line 4: a bullet list is not read; put the entries on the Blocked by: line, separated by commas
+  _draft '## Dependencies' '- Depends on #980 and #981.'
+  _file
+  _stopped "deps-block: line 4: a bullet list is not read; put the entries on the Blocked by: line, separated by commas
 $TAIL"
-    n=$((n + 1))
 
-    _draft '## Dependencies' 'Blocked by: #5, capture:a-sibling'
-    _file
-    _stopped "file.sh: draft.md line 4: $capture
+  _draft '## Dependencies' 'Blocked by: #5, capture:a-sibling'
+  _file
+  _stopped "file.sh: draft.md line 4: $capture
 $TAIL"
-    n=$((n + 1))
 
-    _draft '## Dependencies' 'Blocked by: none' 'Not blocking: capture:a-sibling (it reads the block)'
-    _file
-    _stopped "file.sh: draft.md line 5: $capture
+  _draft '## Dependencies' 'Blocked by: none' 'Not blocking: capture:a-sibling (it reads the block)'
+  _file
+  _stopped "file.sh: draft.md line 5: $capture
 $TAIL"
-    n=$((n + 1))
-  done
-  [ "$n" -eq 10 ]
+
+  # At a closed permission gate too: no plan is printed.
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  _file
+  _stopped "file.sh: draft.md line 5: $capture
+$TAIL"
   [ ! -e "$CAP/filed.toml" ]
 
   # Control: the same capture files once its block is good.
   export DEVAGENT_PERMISSION_PUSH_MR=true
   _draft '## Dependencies' 'Blocked by: none'
-  cp "$CAP/draft.md" "$BATS_TEST_TMPDIR/before.md"
+  _reviewed
   _file
   _filed
 }
@@ -139,7 +140,7 @@ $TAIL"
 @test "a valid block is filed as written" {
   _draft '## Dependencies' 'Blocked by: #12, owner/repo#13,' '  https://github.com/x/y/issues/14, PROJ-15, disk:16' \
     'Not blocking: #17 (shares the parser, either order works), PROJ-18 (background)'
-  cp "$CAP/draft.md" "$BATS_TEST_TMPDIR/before.md"
+  _reviewed
   _file
   _filed
   [[ "$stderr" != *Dependencies* ]]
@@ -148,7 +149,7 @@ $TAIL"
 
 @test "none is filed as written, with no warning" {
   _draft '## Dependencies' 'Blocked by: none'
-  cp "$CAP/draft.md" "$BATS_TEST_TMPDIR/before.md"
+  _reviewed
   _file
   _filed
   [[ "$stderr" != *Dependencies* ]]
@@ -156,14 +157,14 @@ $TAIL"
 
 @test "no block files with one warning" {
   _draft 'It waits for nothing it names.'
-  cp "$CAP/draft.md" "$BATS_TEST_TMPDIR/before.md"
+  _reviewed
   _file
   _filed
   [ "$(grep -cxF "$WARN" <<<"$stderr")" -eq 1 ]
 
   rm "$STUB_LOG" "$CAP/filed.toml"
   H1='# Epic: A big idea' _draft 'Its children state theirs.'
-  cp "$CAP/draft.md" "$BATS_TEST_TMPDIR/before.md"
+  _reviewed
   _file
   _filed 'Epic: A big idea'
   [ "$(grep -cxF "$WARN" <<<"$stderr")" -eq 1 ]

@@ -8,6 +8,7 @@
 # devdoc override still resolves and shadows all tiers (§12 registry migration).
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+. "${BATS_TEST_DIRNAME}/lib/rounds-docs.bash"   # _flat, _in
 
 REPO="${BATS_TEST_DIRNAME}/.."
 T="$REPO/templates"
@@ -95,26 +96,19 @@ FULL="$T/redteam_issue_full.md"
   rm -rf "$dd"
 }
 
-# _flat: stdin on one line, runs of spaces squeezed.
-_flat() { tr '\n' ' ' | tr -s ' '; }
-
 # #1105: the Dependencies block. Each phrase below carries one rule with its severity.
 @test "redteam: the structural dependency check is in shared only" {
-  local t p f n=0
+  local t f
   t="$(awk '/^## Dependencies block \(every tier\)$/{f=1; print; next} f && /^(## |---$)/{exit} f' "$SHARED" | _flat)"
   [ -n "$t" ] || { echo "no '## Dependencies block (every tier)' section" >&2; return 1; }
-  for p in 'present and well formed, else **Blocking**' \
-           'scripts/capture/deps.sh" check --slug <slug>` exits 0' \
-           'An epic needs none' \
-           'Until #1391, a `capture:` entry is **Blocking**' \
-           'named in the prose but missing from the block is **Recommended**' \
-           'Exception to rule 3, until #1391: an unfiled sibling capture' \
-           'A cycle among the captures of the run is **Blocking**' \
-           '**Recommended**: "sibling not found, cycle not checked"'; do
-    [[ "$t" == *"$p"* ]] || { echo "the section lacks: $p" >&2; return 1; }
-    n=$((n + 1))
-  done
-  [ "$n" -eq 8 ]
+  _in 'the section' "$t" 'present and well formed, else **Blocking**' \
+    'scripts/capture/deps.sh" check --slug <slug>` exits 0' \
+    'until #1391 it does not for a `capture:` entry' \
+    'An epic needs none' \
+    'named in the prose but missing from the block is **Recommended**' \
+    'except, until #1391, an unfiled sibling capture' \
+    'A cycle among the captures of the run is **Blocking**' \
+    '**Recommended**: "sibling not found, cycle not checked"'
   # It comes before the questions, and no tier part repeats it.
   [ "$(grep -nE '^## (Dependencies block|Adversarial Questions)' "$SHARED" | head -1 | cut -d: -f2-)" = '## Dependencies block (every tier)' ]
   for f in "$LIGHT" "$STANDARD" "$FULL"; do
@@ -124,14 +118,12 @@ _flat() { tr '\n' ' ' | tr -s ' '; }
 }
 
 @test "redteam: the tracker dependency check is in standard only" {
-  local t p f
+  local t f
   t="$(awk '/^### 4\. /{f=1; print; next} f && /^### /{exit} f' "$STANDARD" | _flat)"
-  for p in 'Each `Blocked by` entry exists and is open on its own tracker' \
-           'default filing target (`commands/file.md`)' \
-           'found closed, or found not to exist, is **Blocking**' \
-           'cannot look up' '**Recommended**: "not checked"' 'never assume it is open'; do
-    [[ "$t" == *"$p"* ]] || { echo "dimension 4 lacks: $p" >&2; return 1; }
-  done
+  _in 'dimension 4' "$t" 'Each `Blocked by` entry exists and is open on its own tracker' \
+    'default filing target (`commands/file.md`)' \
+    'found closed, or found not to exist, is **Blocking**' \
+    'cannot look up' '**Recommended**: "not checked"' 'never assume it is open'
   for f in "$SHARED" "$LIGHT" "$FULL"; do
     run grep -lE 'open on its own|default filing target|found not to exist' "$f"
     [ "$status" -eq 1 ] || { echo "$(basename "$f") repeats the tracker check" >&2; return 1; }

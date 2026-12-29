@@ -34,7 +34,7 @@ deps_check() {
       return 1
       ;;
   esac
-  while IFS=$'\t' read -r _ form _ line; do
+  while IFS=$'\t' read -r _ form _ line _; do
     [[ "${form}" != capture ]] || {
       DEPS_ROWS=""
       DEPS_ERR="${caller}: draft.md line ${line}: a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed"

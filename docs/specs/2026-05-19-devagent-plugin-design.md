@@ -157,7 +157,7 @@ devAgent/
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
 │   │                        #     denylist-status, denylist-paths (§9.1 "Leak gate"))
 │   ├── capture/             # capture.sh, reap.sh, file.sh, stamp-review.sh (#968); deps.sh — #1105
-│   │                        #   `check --slug <slug>`: the block check for the capture, scaffold and redissue texts
+│   │                        #   `check --slug <slug>`: file.sh's block check without the filing, for the capture skill and the red-team
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
