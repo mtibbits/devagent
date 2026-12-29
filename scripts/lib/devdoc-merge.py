@@ -30,7 +30,7 @@ Exit codes:
     0  every <out> was written
     1  a refusal: nothing was written, and stdout is exactly one line,
        `<repo path>: <detail>`
-    2  usage, a kind not merged yet, or any internal error (a merged text that
+    2  usage, or any internal error (a merged text that
        would not re-parse to the computed rows included), on stderr. The CLI
        catches every exception, so exit 1 is always a well-formed refusal.
 
@@ -75,13 +75,23 @@ every side it came from); an entry whose row is gone is kept (Issue-754). The
 merged WBS.md comes from the directory's wbs line, or its wbs-context line
 (`-`: absent in the merged tree, which refuses).
 
-Extension point: potholes (Task 4) is dispatched from _merge_line; it exits 2
-(NotMerged) until its task lands.
+Pothole registers (Task 4). A side is its preamble (the lines before the first
+`## `) and its sections, keyed by heading: each a heading, lead lines, `- `
+entries and tail lines; a non-entry line between entries, a heading twice, or
+one entry line twice in a section refuses. The preamble, leads and tails merge
+as whole values (one side's change taken; both changed differently refuses
+naming the section); sections are ordered by weave(). An entry is its line; a
+base entry missing on one side is the one new line there in its section whose
+citation tokens (cite_re, case-insensitive) are a superset of its own (U4),
+else deleted; zero, two or a shared candidate refuse. A change on one side is
+taken; deleted against changed refuses; changed on both sides merges word by
+word against the base (difflib, autojunk off), citation union written last.
 """
 
 from __future__ import annotations
 
 import contextlib
+import difflib
 import functools
 import importlib.util
 import io
@@ -113,10 +123,6 @@ class Refusal(Exception):
     def __init__(self, detail: str):
         super().__init__(detail)
         self.detail = detail
-
-
-class NotMerged(Exception):
-    """A case this merger does not handle yet: exit 2, never a guess."""
 
 
 class UsageError(Exception):
@@ -832,6 +838,268 @@ def merge_ownership(path: str, b, o, t, wbs_b: str | None, wbs_o: str | None,
     return E.Record(path, "ok", None, merged).text()
 
 
+# --------------------------------------------------------------- potholes
+
+class Section:
+    """One `## ` section of a pothole register side: its heading, its lead
+    lines (before the first entry), its `- ` entries and its tail lines
+    (after the last entry). A section with no entries keeps its closing blank
+    lines as its tail, so an entry added to it sits before them."""
+
+    __slots__ = ("heading", "lead", "entries", "tail")
+
+    def __init__(self, heading: str, lines: list[str], where: str):
+        self.heading = heading
+        first = next((i for i, s in enumerate(lines) if s.startswith("- ")), None)
+        if first is None:
+            k = len(lines)
+            while k and not lines[k - 1].strip():
+                k -= 1
+            self.lead, self.entries, self.tail = lines[:k], [], lines[k:]
+            return
+        last = max(i for i, s in enumerate(lines) if s.startswith("- "))
+        if any(not s.startswith("- ") for s in lines[first:last]):
+            raise Refusal(f"a line between entries of '{heading}' is not an entry")
+        self.lead, self.entries, self.tail = lines[:first], lines[first:last + 1], lines[last + 1:]
+        if len(set(self.entries)) != len(self.entries):
+            dup = next(s for s in self.entries if self.entries.count(s) > 1)
+            raise Refusal(f"the entry '{dup}' is twice in '{heading}' {where}")
+
+
+class Register:
+    """One side of a pothole register: the preamble (the lines before the
+    first `## `), then its sections by heading, in line order."""
+
+    def __init__(self, text: str, where: str):
+        self.where = where
+        lines = text.splitlines(keepends=True)
+        bodies = [wbs_parser._body(line) for line in lines]
+        terms, _ = wbs_parser._line_ends(lines, bodies)
+        self.eol = _dominant(terms)
+        self.open_end = bool(lines) and not terms[-1]
+        starts = [i for i, s in enumerate(bodies) if s.startswith("## ")]
+        self.preamble = bodies[: starts[0] if starts else len(bodies)]
+        self.sections: dict = {}
+        self.order: list[str] = []
+        for i, start in enumerate(starts):
+            heading = bodies[start]
+            if heading in self.sections:
+                raise Refusal(f"the section '{heading}' is twice {where}")
+            end = starts[i + 1] if i + 1 < len(starts) else len(bodies)
+            self.sections[heading] = Section(heading, bodies[start + 1 : end], where)
+            self.order.append(heading)
+
+
+def read_potholes(text: str | None, where: str) -> Register:
+    """One register side; an absent side (None) is an empty document."""
+    return Register(text or "", where)
+
+
+def _cite(line: str, cite_re) -> tuple[str, list[str]] | None:
+    """(body, tokens) of an entry line: the text before its citation tail and
+    the tail's tokens (potholes_cite_tokens' reading: the tail, from cite_re,
+    is `(<tok>; <tok>).`). None when the line has no well-formed tail."""
+    m = cite_re.search(line)
+    if m is None:
+        return None
+    inner = m.group(0).strip()[1:-2]
+    return line[: m.start()], inner.split("; ")
+
+
+def _fold(tokens) -> set:
+    return {t.lower() for t in tokens}
+
+
+def _tok_text(tokens: list[str]) -> str:
+    return "; ".join(tokens)
+
+
+_WORD_RE = re.compile(r"\s+|\w+|[^\w\s]")
+
+
+def _edits(base: list[str], side: list[str]) -> list[tuple[int, int, tuple]]:
+    """One side's edits against the base tokens: (i1, i2, replacement)."""
+    sm = difflib.SequenceMatcher(None, base, side, autojunk=False)
+    return [(i1, i2, tuple(side[j1:j2]))
+            for op, i1, i2, j1, j2 in sm.get_opcodes() if op != "equal"]
+
+
+def _overlap(a, b) -> bool:
+    (a1, a2, _), (b1, b2, _) = a, b
+    if a1 == a2 and b1 == b2:
+        return False                 # two insertions: both kept (same point: ours first)
+    if a1 == a2:
+        return b1 < a1 < b2          # an insertion inside the other's range
+    if b1 == b2:
+        return a1 < b1 < a2
+    return a1 < b2 and b1 < a2
+
+
+def _merge_words(base: str, ours: str, other: str, refusal) -> str:
+    """The three-way word-level merge of an entry body changed on both sides.
+    Tokens are `\\s+|\\w+|[^\\w\\s]`; each side's edits are SequenceMatcher
+    opcodes against the base (autojunk off: no token is ever junk). Edits that
+    do not overlap are all applied; two insertions at one point are kept, ours
+    then theirs, once when equal; an identical edit on both sides once; any
+    other overlap refuses."""
+    tb = _WORD_RE.findall(base)
+    eo = _edits(tb, _WORD_RE.findall(ours))
+    et = _edits(tb, _WORD_RE.findall(other))
+    edits = list(eo)
+    for e in et:
+        if e in eo:
+            continue                 # the same edit on both sides, applied once
+        if any(_overlap(e, f) for f in eo):
+            raise refusal()
+        edits.append(e)
+    # Ours before theirs at one insertion point: sort is stable on the key.
+    edits.sort(key=lambda e: (e[0], e[1] != e[0]))
+    out: list[str] = []
+    pos = 0
+    for i1, i2, repl in edits:
+        out.extend(tb[pos:i1])
+        out.extend(repl)
+        pos = max(pos, i2)
+    out.extend(tb[pos:])
+    return "".join(out)
+
+
+def _match(sec_b: list[str], sec: list[str], cite_re, theirs_where: str) -> dict:
+    """Each base entry's line on one side: itself when equal, else the one
+    line not in the base whose citation tokens are a superset of its own
+    (case-insensitive), else None (deleted). Two or more candidates, or one
+    line claimed by two base entries, refuse."""
+    base_set, side_set = set(sec_b), set(sec)
+    new = [s for s in sec if s not in base_set]
+    cites = {s: _cite(s, cite_re) for s in new}
+    found: dict = {}
+    claimed: dict = {}
+    for e in sec_b:
+        if e in side_set:
+            found[e] = e
+            continue
+        ce = _cite(e, cite_re)
+        if ce is None:
+            found[e] = None          # no citation: matched by equality only
+            continue
+        want = _fold(ce[1])
+        cands = [s for s in new if cites[s] is not None and want <= _fold(cites[s][1])]
+        if len(cands) > 1 or (cands and cands[0] in claimed):
+            raise Refusal(f"the entry cited ({_tok_text(ce[1])}) cannot be matched {theirs_where}")
+        found[e] = cands[0] if cands else None
+        if cands:
+            claimed[cands[0]] = e
+    return found
+
+
+def _merge_entry(e: str, vo: str, vt: str, cite_re, theirs: str) -> str:
+    cb, co, ct = _cite(e, cite_re), _cite(vo, cite_re), _cite(vt, cite_re)
+    tokens = cb[1]
+    body = _merge_words(cb[0], co[0], ct[0], lambda: Refusal(
+        f"the entry cited ({_tok_text(tokens)}) was rewritten differently on both sides"))
+    kept = [k for k in tokens if k.lower() in _fold(co[1]) and k.lower() in _fold(ct[1])]
+    cite: list[str] = []
+    for k in kept + co[1] + ct[1]:
+        if k.lower() not in _fold(cite):
+            cite.append(k)
+    return f"{body} ({_tok_text(cite)})."
+
+
+def _merge_section(h: str, sb, so, st, cite_re, theirs: str) -> list[str]:
+    """One section's lines (its heading first) when it is on both sides."""
+    empty = Section(h, [], "")
+    sb = sb or empty
+    lead = _whole(sb.lead, so.lead, st.lead, lambda: Refusal(
+        f"the lead lines of '{h}' differ on both sides"))
+    tail = _whole(sb.tail, so.tail, st.tail, lambda: Refusal(
+        f"the tail lines of '{h}' differ on both sides"))
+    fo = _match(sb.entries, so.entries, cite_re, "here")
+    ft = _match(sb.entries, st.entries, cite_re, f"on {theirs}")
+    value: dict = {}
+    for e in sb.entries:
+        vo, vt = fo[e], ft[e]
+        if vo == vt:
+            v = vo
+        elif vo == e:
+            v = vt
+        elif vt == e:
+            v = vo
+        elif vo is None or vt is None:
+            toks = _tok_text(_cite(e, cite_re)[1])
+            side = ("deleted here and changed on" if vo is None
+                    else "changed here and deleted on")
+            raise Refusal(f"the entry cited ({toks}) is {side} {theirs}")
+        else:
+            v = _merge_entry(e, vo, vt, cite_re, theirs)
+        if v is not None:
+            value[("b", e)] = v
+    merged_lines = set(value.values())
+
+    def seq(entries: list[str], found: dict) -> list:
+        back = {v: e for e, v in found.items() if v is not None}
+        return [("b", back[s]) if s in back else ("a", s) for s in entries]
+
+    qo, qt = seq(so.entries, fo), seq(st.entries, ft)
+    for _kind, s in qo + qt:
+        if _kind == "a" and s not in merged_lines:
+            value[("a", s)] = s      # an added line, each distinct line once
+    order = weave(set(value), [("b", e) for e in sb.entries], qo, qt)
+    return [h] + lead + [value[k] for k in order] + tail
+
+
+def merge_potholes(path: str, b: str | None, o: str | None, t: str | None,
+                   cite_re: str, theirs: str) -> str:
+    """The merged text of one pothole register. `cite_re` is potholes.sh's
+    POTHOLES_CITE_TAIL_RE (Issue-585: the grammar is spelled once). An absent
+    side (None) is an empty document.
+
+    The preamble and each section's lead and tail lines merge as whole values:
+    a change on one side is taken, different changes on both sides refuse
+    naming the section. Sections are keyed by heading and ordered by weave();
+    a section deleted on one side and unchanged on the other is dropped,
+    deleted against changed refuses. Entries: equal lines are one entry; a base
+    entry missing on one side is the one new line there citing a superset of
+    its tokens (U4: an amendment keeps every token), else deleted. A change on
+    one side is taken; changed on both sides merges word by word
+    (_merge_words), the citation the base tokens both kept, then ours' added,
+    then theirs', written last. Raises Refusal."""
+    rx = re.compile(cite_re)
+    O = read_potholes(o, "here")
+    T = read_potholes(t, f"on {theirs}")
+    B = read_potholes(b, "in the merge base")
+    if O.eol and T.eol and O.eol != T.eol:
+        raise Refusal(
+            f"line endings differ: {_eol_name(O.eol)} here, {_eol_name(T.eol)} on {theirs}"
+        )
+    eol = O.eol or T.eol or B.eol or "\n"
+    out = list(_whole(B.preamble, O.preamble, T.preamble, lambda: Refusal(
+        "the text before the first section differs on both sides")))
+    keys: set = set()
+    for h in set(O.order) | set(T.order):
+        sb, so, st = B.sections.get(h), O.sections.get(h), T.sections.get(h)
+        if so is not None and st is not None:
+            keys.add(h)
+            continue
+        side = so if so is not None else st
+        if sb is None:
+            keys.add(h)              # added on one side: kept
+        elif (side.lead, side.entries, side.tail) != (sb.lead, sb.entries, sb.tail):
+            where = ("deleted here and changed on" if so is None
+                     else "changed here and deleted on")
+            raise Refusal(f"the section '{h}' is {where} {theirs}")
+    for h in weave(keys, B.order, O.order, T.order):
+        sb, so, st = B.sections.get(h), O.sections.get(h), T.sections.get(h)
+        if so is None or st is None:
+            s = so or st
+            out += [h] + s.lead + s.entries + s.tail
+        else:
+            out += _merge_section(h, sb, so, st, rx, theirs)
+    text = "".join(line + eol for line in out)
+    if out and (O if o else T).open_end:
+        text = text[: -len(eol)]
+    return text
+
+
 # -------------------------------------------------------------------- CLI
 
 def _rel(field: str, base_dir: str, n: int, what: str) -> str:
@@ -915,7 +1183,12 @@ def _merge_line(entry: dict, theirs: str, cite_re: str, context: dict) -> str | 
     if kind == "wbs-context":
         context[folder] = (b, o, t, _read(entry["out"]))
         return None
-    raise NotMerged(f"{path}: {kind} entries are not merged yet (#1365)")
+    if o is None and t is None:
+        raise UsageError(
+            f"manifest line {entry['n']}: {path} is absent on both sides: "
+            "git's result stands, so the path is not merged"
+        )
+    return merge_potholes(path, b, o, t, cite_re, theirs)
 
 
 def _run(argv: list[str]) -> int:
@@ -943,7 +1216,7 @@ def _run(argv: list[str]) -> int:
 def main(argv: list[str]) -> int:
     try:
         return _run(argv)
-    except (UsageError, NotMerged) as e:
+    except UsageError as e:
         print(f"devdoc-merge: {e}", file=sys.stderr)
     except BaseException as e:  # every failure is exit 2: exit 1 is a refusal only
         print(f"devdoc-merge: internal error: {type(e).__name__}: {e}", file=sys.stderr)

@@ -9,6 +9,8 @@
 # the preamble, the sibling-order weave, depth, and absent sides.
 # Task 3 legs: ownership records (WBS-ownership.jsonl), read and written
 # through wbs-estimate.py's own reader and Record.text(); helpers below.
+# Task 4 legs: pothole registers (sections, entries, word-level merges);
+# helpers below.
 #
 # Helpers:
 #   _m <base> <ours> <theirs>   write the sides (printf %b; '-' = absent at its
@@ -610,7 +612,8 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   _two 'wbs\tproj/WBS.md\tb\to\tt\tout\nwbs\tproj/WBS.md\tb\to\tt\tout2\n' "$D/manifest" origin/main "$CITE"
   # An ownership line with no wbs or wbs-context line for its directory.
   _two 'ownership\tproj/WBS-ownership.jsonl\tb\to\tt\tout\n' "$D/manifest" origin/main "$CITE"
-  _two 'potholes\ttemplates/potholes.md\tb\to\tt\tout\n' "$D/manifest" origin/main "$CITE"
+  # A pothole register absent on both sides: git's result stands.
+  _two 'potholes\ttemplates/potholes.md\t-\t-\t-\tout\n' "$D/manifest" origin/main "$CITE"
   # A crash (here a blob that is not UTF-8) is exit 2 too: exit 1 is only a refusal.
   printf '\377\376- [ ] T\n' > "$D/t"
   _two 'wbs\tproj/WBS.md\tb\to\tt\tout\n' "$D/manifest" origin/main "$CITE"
@@ -848,4 +851,194 @@ _crs() {
   _run_o "ownership\tproj/WBS-ownership.jsonl\tob\t-\t-\tout\nwbs-context\tproj/WBS.md\twb\two\twt\tctx\n"
   [ "$status" -eq 2 ]
   [[ "$output" == *"git's result stands"* ]]
+}
+
+# ---------------------------------------------------------------- potholes
+# Task 4 legs: pothole registers (preamble, sections by heading, '- ' entries
+# matched by line or by a citation-token superset, word-level merge of an
+# entry changed on both sides, the citation written last). Helpers:
+#   _p <base> <ours> <theirs>   write the sides (printf %b; '-' = absent), run
+#                               a one-line 'potholes' manifest for
+#                               templates/potholes.md with theirs named
+#                               origin/main and the real POTHOLES_CITE_TAIL_RE;
+#                               sets rc and out
+#   _pins <file> <heading> <line> <out>
+#                               copy <file> with <line> after the last entry of
+#                               <heading> (awk; not the merger's reader)
+
+_p() {
+  rm -f "$D/b" "$D/o" "$D/t" "$D/out"
+  local b o t
+  b="$(_side "$1" b)"; o="$(_side "$2" o)"; t="$(_side "$3" t)"
+  printf 'potholes\ttemplates/potholes.md\t%s\t%s\t%s\tout\n' "$b" "$o" "$t" > "$D/manifest"
+  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
+  rc="$status"; out="$output"
+}
+
+_pins() {
+  H="$2" L="$3" awk '
+    /^## / { if (in_ && !done) { print ENVIRON["L"]; done = 1 } in_ = ($0 == ENVIRON["H"]) }
+    in_ && !done && last && !/^- / { print ENVIRON["L"]; done = 1 }
+    { print; last = /^- / }
+    END { if (in_ && !done) print ENVIRON["L"] }' "$1" > "$4"
+}
+
+PB='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n\n## B\n- b1 (Issue-3).\n'
+
+@test "#1365 potholes: entries added on both sides at the end of one section all kept once" {
+  local o='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n- n1 (Issue-4).\n- same (Issue-6).\n\n## B\n- b1 (Issue-3).\n'
+  local t='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n- same (Issue-6).\n- n2 (Issue-5).\n\n## B\n- b1 (Issue-3).\n'
+  _p "$PB" "$o" "$t"
+  _is "$rc:$out" "0:"
+  printf '%b' '<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n- n1 (Issue-4).\n- same (Issue-6).\n- n2 (Issue-5).\n\n## B\n- b1 (Issue-3).\n' > "$D/want"
+  cmp "$D/want" "$D/out"
+  # Theirs first: the same entries, base plus 3, no blank line between them.
+  _p "$PB" "$t" "$o"
+  _is "$rc:$out" "0:"
+  _is "$(awk '/^## /{s=$0} s=="## A" && /^- /{c++} END{print c}' "$D/out")" 5
+  _is "$(awk '/^## A$/{s=1; next} /^## /{s=0} s && /^- /{e=1} s && e && /^$/{getline n; if (n ~ /^- /) print "gap"}' "$D/out")" ""
+  _is "$(grep -c '^- same (Issue-6)\.$' "$D/out")" 1
+}
+
+@test "#1365 potholes: entry extended on both sides holds both additions, citations last" {
+  local h='# R\n\n## A\n'
+  _p "$h- X (devagent Issue-1).\n" "$h- X; also Y (devagent Issue-1; devagent Issue-2).\n" \
+     "$h- X; also Z (devagent Issue-1; devagent Issue-3).\n"
+  _is "$rc:$out" "0:"
+  _is "$(tail -n 1 "$D/out")" '- X; also Y; also Z (devagent Issue-1; devagent Issue-2; devagent Issue-3).'
+  # Edits at different points all apply; a token spelled in another case is
+  # one token (the base's spelling kept).
+  _p "$h- Alpha beta gamma (devagent Issue-1).\n" \
+     "$h- Alpha BETA gamma (Devagent Issue-1; devagent Issue-2).\n" \
+     "$h- Alpha beta gamma, delta (devagent Issue-1; devagent Issue-3).\n"
+  _is "$rc:$out" "0:"
+  _is "$(tail -n 1 "$D/out")" '- Alpha BETA gamma, delta (devagent Issue-1; devagent Issue-2; devagent Issue-3).'
+  # The same addition on both sides is made once; the citation unions.
+  _p "$h- X (Issue-1).\n" "$h- X, Y (Issue-1; Issue-2).\n" "$h- X, Y (Issue-1; Issue-3).\n"
+  _is "$(tail -n 1 "$D/out")" '- X, Y (Issue-1; Issue-2; Issue-3).'
+  # A long body (autojunk off: no repeated token is junk) merges by word.
+  local mid; mid="$(printf 'a %.0s' $(seq 120))"
+  _p "$h- p ${mid}q (Issue-1).\n" "$h- P ${mid}q (Issue-1; Issue-2).\n" "$h- p ${mid}Q (Issue-1; Issue-3).\n"
+  _is "$rc:$out" "0:"
+  _is "$(tail -n 1 "$D/out")" "- P ${mid}Q (Issue-1; Issue-2; Issue-3)."
+}
+
+@test "#1365 potholes: overlapping rewrites refuse naming the citation" {
+  local h='# R\n\n## A\n'
+  _p "$h- Use foo here (Issue-1).\n" "$h- Use bar here (Issue-1; Issue-2).\n" "$h- Use baz here (Issue-1; Issue-3).\n"
+  _is "$rc:$out" "1:templates/potholes.md: the entry cited (Issue-1) was rewritten differently on both sides"
+  [ ! -e "$D/out" ]
+  # An insertion inside the other side's rewritten range overlaps too.
+  _p "$h- Use foo bar here (Issue-1).\n" "$h- Use qux here (Issue-1; Issue-2).\n" "$h- Use foo new bar here (Issue-1; Issue-3).\n"
+  _is "$rc:$out" "1:templates/potholes.md: the entry cited (Issue-1) was rewritten differently on both sides"
+  [ ! -e "$D/out" ]
+}
+
+@test "#1365 potholes: extended on one side, retired on the other refuses" {
+  local b='# R\n\n## A\n- X (Issue-1).\n- W (Issue-2).\n\n## Retired (mechanised)\n'
+  local ext='# R\n\n## A\n- X; also Y (Issue-1; Issue-3).\n- W (Issue-2).\n\n## Retired (mechanised)\n'
+  local ret='# R\n\n## A\n- W (Issue-2).\n\n## Retired (mechanised)\n- [Issue-1] X — mechanised by Issue-9 (Issue-1).\n'
+  _p "$b" "$ext" "$ret"
+  _is "$rc:$out" "1:templates/potholes.md: the entry cited (Issue-1) is changed here and deleted on origin/main"
+  [ ! -e "$D/out" ]
+  _p "$b" "$ret" "$ext"
+  _is "$rc:$out" "1:templates/potholes.md: the entry cited (Issue-1) is deleted here and changed on origin/main"
+  # Control: retired on one side, untouched on the other, is retired.
+  _p "$b" "$b" "$ret"
+  _is "$rc:$out" "0:"
+  printf '%b' "$ret" > "$D/want"
+  cmp "$D/want" "$D/out"
+}
+
+@test "#1365 potholes: ambiguous amendment match refuses" {
+  local h='# R\n\n## A\n'
+  # Two new lines both cite a superset of the base entry's tokens.
+  _p "$h- X (Issue-1).\n" "$h- X a (Issue-1; Issue-2).\n- X b (Issue-1; Issue-3).\n" "$h- X, c (Issue-1; Issue-4).\n"
+  _is "$rc:$out" "1:templates/potholes.md: the entry cited (Issue-1) cannot be matched here"
+  [ ! -e "$D/out" ]
+  # One new line claimed by two base entries.
+  _p "$h- X (Issue-1).\n- Y (Issue-2).\n" "$h- X (Issue-1).\n- Y (Issue-2).\n" "$h- X and Y (Issue-1; Issue-2).\n"
+  _is "$rc:$out" "1:templates/potholes.md: the entry cited (Issue-2) cannot be matched on origin/main"
+  [ ! -e "$D/out" ]
+  # Control: the match is case-insensitive and needs only a superset.
+  _p "$h- X (devagent Issue-1).\n- Q (Issue-7).\n" "$h- X more (DEVAGENT Issue-1; devagent Issue-2).\n- Q (Issue-7).\n" "$h- X (devagent Issue-1).\n"
+  _is "$rc:$out" "0:"
+  printf '%b' "$h- X more (DEVAGENT Issue-1; devagent Issue-2).\n" > "$D/want"
+  cmp "$D/want" "$D/out"
+}
+
+@test "#1365 potholes: a section added on one side is kept" {
+  local o='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n\n## B\n- b1 (Issue-3).\n\n## C\n- c1 (Issue-5).\n'
+  local t='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n- a3 (Issue-4).\n\n## B\n- b1 (Issue-3).\n'
+  _p "$PB" "$o" "$t"
+  _is "$rc:$out" "0:"
+  printf '%b' '<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n- a3 (Issue-4).\n\n## B\n- b1 (Issue-3).\n\n## C\n- c1 (Issue-5).\n' > "$D/want"
+  cmp "$D/want" "$D/out"
+  # Added on both sides under one heading: one section, both entries.
+  local o2='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n\n## B\n- b1 (Issue-3).\n\n## C\n- c2 (Issue-6).\n'
+  _p "$PB" "$o" "$o2"
+  _is "$rc:$out" "0:"
+  _is "$(tail -n 3 "$D/out")" "$(printf '## C\n- c1 (Issue-5).\n- c2 (Issue-6).')"
+  # Deleted on one side, untouched on the other: dropped; changed: refuses.
+  local nob='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issue-2).\n\n'
+  _p "$PB" "$nob" "$PB"
+  _is "$rc:$out" "0:"
+  printf '%b' "$nob" > "$D/want"
+  cmp "$D/want" "$D/out"
+  _p "$PB" "$nob" "$PB- b2 (Issue-8).\n"
+  _is "$rc:$out" "1:templates/potholes.md: the section '## B' is deleted here and changed on origin/main"
+  # A file absent on one side is an empty document: its sections are added.
+  _p - - "$PB"
+  _is "$rc:$out" "0:"
+  printf '%b' "$PB" > "$D/want"
+  cmp "$D/want" "$D/out"
+}
+
+@test "#1365 potholes: interior non-entry line refuses" {
+  _p "$PB" '<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n\n- a2 (Issue-2).\n\n## B\n- b1 (Issue-3).\n' "$PB"
+  _is "$rc:$out" "1:templates/potholes.md: a line between entries of '## A' is not an entry"
+  [ ! -e "$D/out" ]
+  # A heading twice on one side, and one entry line twice in a section, refuse.
+  _p "$PB" "$PB" "$PB\n## A\n- a9 (Issue-9).\n"
+  _is "$rc:$out" "1:templates/potholes.md: the section '## A' is twice on origin/main"
+  _p "$PB" "$PB- b1 (Issue-3).\n" "$PB"
+  _is "$rc:$out" "1:templates/potholes.md: the entry '- b1 (Issue-3).' is twice in '## B' here"
+  [ ! -e "$D/out" ]
+}
+
+@test "#1365 potholes: non-entry text changed on one side is taken; on both sides refuses naming the section" {
+  local b='<!-- r -->\n\n## A\nlead\n- a1 (Issue-1).\n\n## B\n- b1 (Issue-3).\n'
+  local o='<!-- r, ours -->\n\n## A\nlead\n- a1 (Issue-1).\n\n## B\n- b1 (Issue-3).\nb tail\n'
+  local t='<!-- r -->\n\n## A\nnew lead\n- a1 (Issue-1).\n- a2 (Issue-2).\n\n## B\n- b1 (Issue-3).\n'
+  _p "$b" "$o" "$t"
+  _is "$rc:$out" "0:"
+  printf '%b' '<!-- r, ours -->\n\n## A\nnew lead\n- a1 (Issue-1).\n- a2 (Issue-2).\n\n## B\n- b1 (Issue-3).\nb tail\n' > "$D/want"
+  cmp "$D/want" "$D/out"
+  _p "$b" "$o" '<!-- r, theirs -->\n\n## A\nlead\n- a1 (Issue-1).\n\n## B\n- b1 (Issue-3).\n'
+  _is "$rc:$out" "1:templates/potholes.md: the text before the first section differs on both sides"
+  _p "$b" '<!-- r -->\n\n## A\nours lead\n- a1 (Issue-1).\n\n## B\n- b1 (Issue-3).\n' "$t"
+  _is "$rc:$out" "1:templates/potholes.md: the lead lines of '## A' differ on both sides"
+  _p "$b" "$o" '<!-- r -->\n\n## A\nlead\n- a1 (Issue-1).\n\n## B\n- b1 (Issue-3).\nother tail\n'
+  _is "$rc:$out" "1:templates/potholes.md: the tail lines of '## B' differ on both sides"
+  [ ! -e "$D/out" ]
+}
+
+@test "#1365 potholes: the seed register merges unchanged, and with an entry added on each side" {
+  local seed="$REPO/templates/potholes.md"
+  local first last
+  first="$(grep -m1 '^## ' "$seed")"; last="$(grep '^## ' "$seed" | sed -n 2p)"
+  cp "$seed" "$D/seed"
+  printf 'potholes\ttemplates/potholes.md\tseed\tseed\tseed\tout\n' > "$D/manifest"
+  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
+  _is "$status:$output" "0:"
+  cmp "$seed" "$D/out"
+  _pins "$seed" "$first" '- New ours (Issue-99991).' "$D/so"
+  _pins "$seed" "$last" '- New theirs (Issue-99992).' "$D/st"
+  _pins "$D/so" "$last" '- New theirs (Issue-99992).' "$D/want"
+  ! cmp -s "$D/so" "$seed"
+  ! cmp -s "$D/st" "$seed"
+  printf 'potholes\ttemplates/potholes.md\tseed\tso\tst\tout\n' > "$D/manifest"
+  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
+  _is "$status:$output" "0:"
+  cmp "$D/want" "$D/out"
 }
