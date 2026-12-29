@@ -40,7 +40,8 @@ Args: `[issue|epic] <free-form text>`
    **Fill the Dependencies block**, then **Propose model tiers** (both below);
    redo both when a revise changes the scope. In a standalone capture, where
    the operator fills the body in later, do them once the body is written,
-   before `/devagent:redissue`. An epic draft gets neither.
+   before `/devagent:redissue`.
+   An epic draft gets no tier proposal and no block.
 
 5. Report each created `Captures/<slug>/draft.md` path to the operator
    and suggest the next step (`/devagent:redissue <slug>` or, for
