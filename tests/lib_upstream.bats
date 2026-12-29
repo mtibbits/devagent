@@ -465,3 +465,40 @@ _argv660() {   # a git that records its argv ELEMENT-delimited (register Issue-5
     [[ "$UPSTREAM_TIP_WHY" == *"unknown option"* ]]
     [[ "$UPSTREAM_TIP_WHY" != *$'\n'* ]]
 }
+
+@test "#843 upstream_fetch: a hung fetch is cut off, status failed, warn names the timeout" {
+    _origin660
+    _hang660
+    local t0=$SECONDS
+    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 upstream_fetch "$REPO" origin 2>"$DEVAGENT_TMP/err"
+    [ $((SECONDS - t0)) -lt 15 ]
+    [ "$UPSTREAM_FETCH_STATUS" = failed ]
+    run cat "$DEVAGENT_TMP/err"
+    [[ "$output" == *"upstream_fetch: fetch of 'origin' failed (timed out after 2s; DEVAGENT_FETCH_TIMEOUT); behind-counts may be stale"* ]]
+}
+
+@test "#843 upstream_fetch without timeout(1): failed, names the tool, never fetches" {
+    _origin660
+    _argv660
+    load 'lib/doctor-harness'
+    curated_path_without timeout
+    if command -v timeout; then false; fi
+    DEVAGENT_GIT="$DEVAGENT_STUB_BIN/git-argv660" upstream_fetch "$REPO" origin 2>"$DEVAGENT_TMP/err"
+    [ "$UPSTREAM_FETCH_STATUS" = failed ]
+    devagent_assert_logged "[remote][get-url][origin]"     # the recording git WAS used
+    devagent_refute_logged "[fetch]"
+    run cat "$DEVAGENT_TMP/err"
+    [[ "$output" == *"fetch of 'origin' failed (timeout(1) not on PATH, so the fetch cannot be bounded)"* ]]
+}
+
+@test "#843 upstream_fetch dies on a bad knob before any fetch; with no remote it does not" {
+    _origin660
+    _argv660
+    DEVAGENT_GIT="$DEVAGENT_STUB_BIN/git-argv660" DEVAGENT_FETCH_TIMEOUT=abc run upstream_fetch "$REPO" origin
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"DEVAGENT_FETCH_TIMEOUT"* ]]
+    devagent_refute_logged "[fetch]"
+    DEVAGENT_FETCH_TIMEOUT=abc run upstream_fetch "$REPO" no-such-remote
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}

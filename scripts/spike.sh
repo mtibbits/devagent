@@ -32,6 +32,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/log.sh"
 # shellcheck source=lib/conn-diag.sh
 . "$DEVAGENT_ROOT/scripts/lib/conn-diag.sh"
+# shellcheck source=lib/upstream.sh
+. "$DEVAGENT_ROOT/scripts/lib/upstream.sh"
 # shellcheck source=lib/baseline.sh
 . "$DEVAGENT_ROOT/scripts/lib/baseline.sh"
 # shellcheck source=/dev/null
@@ -172,6 +174,8 @@ create)
 
     trap - EXIT INT TERM HUP
     printf '%s\n' "$spike_path"
+    [ -z "$BASELINE_NOT_REFRESHED" ] \
+        || warn "to use newer commits, re-run this step once '${BASELINE_REF%%/*}' answers"     # #843: create reclaims this tree
     printf 'spike: worktree ready at %s (baseline %s, branch %s)\n' "$spike_path" "$BASELINE_REF" "$spike_branch" >&2
     ;;
 

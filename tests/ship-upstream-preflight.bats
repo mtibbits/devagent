@@ -170,3 +170,22 @@ _volk_shape() {
     [ "$status" -eq 0 ]
     devagent_assert_logged "issue/github transition gnuradio/volk 1 on_ship --project testproj"
 }
+
+@test "#843 a hung pre-flight fetch does not hang ship" {
+    ( cd "$SOURCE_DIR" && git checkout -q -b feat/1-x main \
+      && printf 'issue\n' > a.txt && git add a.txt \
+      && git -c user.email=i@e -c user.name=I commit -q -m "issue a.txt" )
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" branch "feat/1-x"
+    printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" fetch "*) exec sleep 30 ;; esac' 'exec git "$@"' \
+        > "$DEVAGENT_TMP/hang-git"
+    chmod +x "$DEVAGENT_TMP/hang-git"
+    local t0=$SECONDS
+    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 \
+        run "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    local took=$((SECONDS - t0))
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"fetch of 'origin' failed (timed out after 2s"* ]]
+    [[ "$output" == *"fetch of 'fork' failed (timed out after 2s"* ]]
+    [ "$took" -lt 15 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}

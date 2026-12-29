@@ -4,6 +4,7 @@
 # and BOTH the worktree and its temp branch must be gone after teardown, including
 # on the failure path.
 load 'helpers/common'
+bats_require_minimum_version 1.5.0   # run --separate-stderr (#843)
 
 setup() { devagent_test_setup; }
 teardown() { devagent_test_teardown; }
@@ -247,4 +248,37 @@ PY2
     run grep -q "spike_worktree_path *= *\"$(_wt_root)/issue-1-spike\"" \
         "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
     [ "$status" -ne 0 ]
+}
+
+# ---- #843: the baseline fetch is bounded ----
+@test "#843 a hung baseline fetch leaves no worktree" {
+    git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/does-not-exist.git"
+    printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != fetch ] || exec sleep 30' 'exec git "$@"' > "$DEVAGENT_TMP/hang-git"
+    chmod +x "$DEVAGENT_TMP/hang-git"
+    local t0=$SECONDS
+    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 \
+        run "$DEVAGENT_ROOT/scripts/spike.sh" create "$TEST_PROJECT" Issue-1
+    [ $((SECONDS - t0)) -lt 15 ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"the fetch timed out after 2s"* ]]
+    [ ! -e "$(_wt_root)/issue-1-spike" ]
+    [ -z "$(git -C "$SOURCE_DIR" branch --list 'spike/*')" ]
+    run grep "spike_worktree_path *= *\"[^\"]" "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    [ "$status" -ne 0 ]
+}
+
+@test "#843 a dead remote with origin/main in the clone: the spike is cut there, with a warning" {
+    git init -q --bare "$DEVAGENT_TMP/live.git"
+    git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/live.git"
+    git -C "$SOURCE_DIR" push -q origin main
+    local held; held="$(git -C "$SOURCE_DIR" rev-parse origin/main)"
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m "local only"
+    git -C "$SOURCE_DIR" remote set-url origin "$DEVAGENT_TMP/does-not-exist.git"
+    run --separate-stderr "$DEVAGENT_ROOT/scripts/spike.sh" create "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "${lines[-1]}" = "$(_wt_root)/issue-1-spike" ]           # stdout still ends with the path
+    [[ "$output" != *"could not refresh"* ]]
+    [ "$(git -C "${lines[-1]}" rev-parse HEAD)" = "$held" ]
+    [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' ("*"using the last-known commit ${held:0:7} "* ]]
+    [[ "$stderr" == *"to use newer commits, re-run this step once 'origin' answers"* ]]
 }

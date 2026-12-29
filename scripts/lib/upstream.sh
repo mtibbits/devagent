@@ -18,29 +18,35 @@ upstream_remote_configured() {
     "$DEVAGENT_GIT" -C "$1" remote get-url "$2" >/dev/null 2>&1
 }
 
-# upstream_fetch <work_dir> <remote> — best-effort; never fatal. Silent no-op
-# when <remote> is empty or not configured (only warn when a *configured*
-# remote's fetch actually fails). #590: records which branch it took in
-# UPSTREAM_FETCH_STATUS — "skipped" (no/unconfigured remote), "ok", or
-# "failed" — so an artifact can say whether its counts follow a fresh fetch
-# or the last-known remote state (setter-global: survives no `$(...)`). The
-# fetch runs with GIT_TERMINAL_PROMPT=0: git's OWN credential prompt (HTTP
-# auth) FAILS (→ "failed" + warn) instead of hanging an unattended step. Not
-# covered: an ssh passphrase/host-key prompt, an askpass helper, or a remote
-# that black-holes the connection — bounded calls are upstream_branch_tip's (#660).
+# upstream_fetch <work_dir> <remote> — best-effort; never fatal, but for a bad
+# DEVAGENT_FETCH_TIMEOUT (fetch_timeout_resolve). Silent no-op when <remote> is empty or
+# not configured (only warn when a *configured* remote's fetch actually fails). #590:
+# records which branch it took in UPSTREAM_FETCH_STATUS — "skipped" (no/unconfigured
+# remote), "ok", or "failed" — so an artifact can say whether its counts follow a fresh
+# fetch or the last-known remote state (setter-global: survives no `$(...)`). #843: the
+# fetch cannot prompt and is bounded, so an ssh passphrase or host-key prompt, an askpass
+# helper or a black-holed connection fails too; with no timeout(1) it is not run ("failed").
+# The warn says why, with git's own text.
 # shellcheck disable=SC2034  # UPSTREAM_FETCH_STATUS is the return channel — read by rederive.sh (#590)
 upstream_fetch() {
-    local work_dir="$1" remote="${2:-}"
+    local work_dir="$1" remote="${2:-}" rc=0 why
     UPSTREAM_FETCH_STATUS="skipped"
     [ -n "$remote" ] || return 0
     upstream_remote_configured "$work_dir" "$remote" || return 0
-    if GIT_TERMINAL_PROMPT=0 "$DEVAGENT_GIT" -C "$work_dir" fetch --quiet "$remote" 2>/dev/null; then
-        UPSTREAM_FETCH_STATUS="ok"
+    fetch_timeout_resolve
+    UPSTREAM_FETCH_STATUS="failed"
+    if ! command -v timeout >/dev/null 2>&1; then
+        why="timeout(1) not on PATH, so the fetch cannot be bounded"
     else
-        UPSTREAM_FETCH_STATUS="failed"
-        warn "upstream_fetch: fetch of '$remote' failed; behind-counts may be stale"
+        net_capture _upstream_bounded "$work_dir" "$FETCH_TIMEOUT_SECS" fetch --quiet "$remote" </dev/null || rc=$?
+        git_err_line "$NET_ERR"
+        case "$rc" in
+            0)       UPSTREAM_FETCH_STATUS="ok"; return 0 ;;
+            124|137) why="timed out after ${FETCH_TIMEOUT_SECS}s; DEVAGENT_FETCH_TIMEOUT" ;;
+            *)       why="git fetch exited $rc${GIT_ERR_LINE:+: $GIT_ERR_LINE}" ;;
+        esac
     fi
-    return 0
+    warn "upstream_fetch: fetch of '$remote' failed ($why); behind-counts may be stale"
 }
 
 # bounded_call <secs> <cmd> [args...]   (#660, #782)

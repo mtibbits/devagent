@@ -89,7 +89,11 @@ fi
 # Red marks its own row [!] by name (the current step may be an earlier row); a hold exits
 # ci-hold (#1086), so a launcher can tell it from a failure and next.sh's #558 advance
 # guard never sees an unmarked exit 0. next.sh passes a step's status on.
-. "$DEVAGENT_ROOT/scripts/lib/ci.sh"
+. "$DEVAGENT_ROOT/scripts/lib/ci.sh"     # sources upstream.sh
+# #843: the #26 preflight's fetch reads DEVAGENT_FETCH_TIMEOUT; when it will run, a bad
+# value stops the step here, before the CI read.
+up_ref="$(config_get_project_field "$project" default_baseline 2>/dev/null || true)"
+if [ -n "$up_ref" ] && upstream_remote_configured "$source_dir" "${up_ref%%/*}"; then fetch_timeout_resolve; fi
 mr_url="$(state_ctx_get "$project" mr_url "$issue_arg" 2>/dev/null || true)"
 if [ -n "$mr_url" ]; then
     ci_gate_resolve "$project"
@@ -137,8 +141,6 @@ fi
 
 # --- #26 Defect B: a stale all_prs base bundles the upstream delta into the
 # squash commit. FF is impossible (squash-divergent), so detect and refuse. ---
-. "$DEVAGENT_ROOT/scripts/lib/upstream.sh"
-up_ref="$(config_get_project_field "$project" default_baseline 2>/dev/null || true)"
 if [ -n "$up_ref" ]; then
     up_remote="${up_ref%%/*}"
     upstream_fetch "$source_dir" "$up_remote"
