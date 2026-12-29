@@ -48,33 +48,34 @@ Every run that reads the PR also prints the `CI …:` line and logs it under
 
 ## Decision order (first match wins)
 
-`<rule>` is the number below, or `read` for a read that decided nothing.
-Rules 1-8 apply whatever `merge_mr` says; rules 9-19 only when the step would
+`<rule>` is the number below, `read` for a read that decided nothing, or `gate`.
+Rules 1-8 and `gate` apply whatever `merge_mr` says; rules 9-19 only when the step would
 merge; rules 20-21 are operator-only stops; each row states where it sits in the order.
 
 | # | condition | mark — text |
 |---|---|---|
 | 1 | ship `[-]` | `[-]`, log `skipped: ship was skipped (no PR)` |
-| 2 | no `mr_url` | `merge_mr = true`: `[!]` `no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark`; otherwise `[?]` `no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark` |
-| read | the PR read failed, timed out or was incomplete | `[?]` `could not read PR <url>: <error>`; no STUCK. Rule 14's behind read (#1077) that failed, timed out or gave a reply it does not recognise: `[?]` `could not read whether the PR is behind <base>: <error>`; no STUCK, and never a merge. A github backend script without the verb: `<error>` is `github has no mr-behind; merge the PR by hand` (rule 3 then sees the merge) |
-| 3 | PR merged | `[x]`, log `PR <url> merged (merge commit <oid or ->)`, then `on_merge` |
+| 2 | no `mr_url` | `merge_mr = true`: `[!]` `no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark`; otherwise `[?]` `no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark`. An open gate adds a suffix ("Merge gates") |
+| read | the PR read failed, timed out or was incomplete | `[?]` `could not read PR <url>: <error>`; no STUCK. Rule 14's behind read (#1077) that failed, timed out or gave a reply it does not recognise: `[?]` `could not read whether the PR is behind <base>: <error>`; no STUCK, and never a merge. A github backend script without the verb: `<error>` is `github has no mr-behind; merge the PR by hand` (rule 3 then sees the merge). Without `mr-view`, an open gate adds a suffix ("Merge gates") |
+| 3 | PR merged | `[x]`, log `PR <url> merged (merge commit <oid or ->)`, then `on_merge`. With a merge gate open or unreadable (#911) the log line ends ` with <rule gate's reason>`, e.g. ` with merge gate open: <text>`, so the record says what merged unverified |
 | 4 | PR closed unmerged | `[!]` `PR closed unmerged. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark` |
 | 5 | draft PR | `[?]` `draft PR` |
 | 6 | base is not the default base (`default_baseline` without its remote, else `main`) | `[?]` `stacked on <base>`. The step does not retarget; retarget the PR on the forge |
-| 7 | a dependency is not satisfied | `[?]` `waiting for <dep> (<found>)[; <dep> (<found>)…]`; a failed dependency read: `[?]` `could not read <dep> <PR state\|linked PRs\|tracker state>: <error>`; a tracker with no `state-class`: `[?]` `cannot read <dep> tracker state on <backend>; merge order is yours: record its PR as [context.<dep>].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark` |
+| 7 | a dependency is not satisfied | `[?]` `waiting for <dep> (<found>)[; <dep> (<found>)…]`; a failed dependency read: `[?]` `could not read <dep> <PR state\|linked PRs\|tracker state>: <error>`; a tracker with no `state-class`: `[?]` `cannot read <dep> tracker state on <backend>; merge order is yours: record its PR as [context.<dep>].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark`. An open gate adds a suffix ("Merge gates") |
+| gate | `mr.md` has an open or unreadable line under `## Merge gates` (#911; "Merge gates" below) | `[?]`, never a stop, and in place of rule 8's reason under `merge_mr` false. The reason is each part that applies, in this order, joined `; `: `merge gate open: <text>[; <text>…]`; `merge gate unreadable: <line>[; <line>…] (expected "- open: <text>", "- met: <text> — <evidence>" or "- waived: <text> — <reason>", with an em dash)`, at most 5 lines and then ` (+<n> more)`, a long line cut and ended `…`; `merge gate unreadable: unclosed comment or fence`; `merge gate unreadable: cannot read mr.md`. With `merge_mr = true` and auto-merge on, the step first makes rule 9's repo check (a failure stops there, as rule 9), then disables auto-merge and adds ` (auto-merge disabled)`, or ` (could not disable auto-merge: <error>; disable it on the forge)`. With `merge_mr = true` and the PR in a merge queue it then adds ` (PR is in a merge queue; remove it on the forge)`; it does not remove it. The step prints where the gates are, who may flip them, and the line where a comment or fence left open starts, before the waiting line. It sits ahead of rule 21's scan, so the line carries no `; required checks at …` |
 | 8 | `merge_mr` not `true` | `[?]` `waiting for merge (<CI result>, <mergeable>/<mergeStateStatus>)`. With `required_checks` set (#1097) the line ends `; required checks at <sha7>: <name>: <state>[; <name>: <state>…]`: every required check in config order, at the PR head, `<state>` as "Config and knobs" lists them. Then `; self-certifying: <result>`, rule 21's scan: `none`, the paths (as rule 21 lists them, then ` (acknowledged)` once the operator has acknowledged them for this head), or `unknown (<why>)`; besides rule 21's reasons, `<why>` is `no verified head recorded` or, because the result would describe another commit, `PR head <sha7> is not the verified head <sha7>` |
 | 9 | the PR is not on ship's target repo (`code_source.upstream`, or `code_source.fork` under `fork_first`; case-insensitive) | `[!]` `PR is not on <target>; it is on <repo>. Fix mr_url or code_source, then run /devagent:unstuck`. No target configured: `[!]` `no code_source.upstream configured for '<project>'; set it, then run /devagent:unstuck` |
 | 10 | no `verified_head` | `[!]` `no verified head for this PR; run /devagent:preship` |
 | 11 | PR head is not `verified_head` | `[!]` `PR head <sha7> was not verified; run /devagent:preship on it (or push the verified head <verified sha7>)`. With auto-merge on, it first disables it and adds ` (auto-merge disabled)`, or ` (could not disable auto-merge: <error>; disable it on the forge)` |
 | 12 | auto-merge on, or the PR is in a merge queue | `[?]` `merge accepted; waiting (<CI result>, <mergeable>/<mergeStateStatus>)`, ending with rule 8's `; required checks at …; self-certifying: …` when `required_checks` is set; no second merge call. The PR is left to the forge only when no later rule still has to decide; whether it is behind its base is not asked (#1077), so the forge can merge a PR that rule 14 would stop. It is not left when the head was recorded by `forward` (as rule 17 reads `verified_by`) and CI is not green (#1125): `<why>` is `head <sha7> was recorded by forward and merges only on green CI (<CI result>)`, and the stops below are rule 17. Otherwise it is not left when a required check is not `success` (#1097): `<why>` is `head <sha7> merges only when every required check is successful`, and the stops below are rule 15. Otherwise it is not left when the PR's diff is self-certifying and not acknowledged for this head, or cannot be read (#1097, rule 21): `<why>` is `head <sha7> merges only when an operator has acknowledged its self-certifying diff`, or `head <sha7> merges only when its self-certifying diff can be read`, and the stops below are rule 21. With auto-merge on, the step disables it, prints `mergemr: auto-merge disabled: <why>`, logs the same text, and the rules below decide. A failed disable is `[!]` `<why>; could not disable auto-merge: <error>; disable it on the forge, then run /devagent:unstuck`. In a merge queue it is `[!]` `<why>, but the PR is in a merge queue; remove it from the queue on the forge, then run /devagent:unstuck`. Both stops end with rule 8's `; required checks at …; self-certifying: …` when `required_checks` is set |
 | 13 | `mergeable` or `mergeStateStatus` is `UNKNOWN` | `[?]` `mergeability not computed yet` |
-| 14 | `CONFLICTING`, or the PR head does not contain the default branch's current tip (#1077) | A conflict: `[!]`, naming git's own conflicted paths (`git merge-tree` of `verified_head` and the base tip, after one bounded fetch of `default_baseline`; `<paths>` sorted, joined `, `). With `merge_forward` `verify = "ci"`, every conflicted path in `append_only`, merged by git as text and only insertions on both sides (each conflict hunk's base section empty), no merge driver on any path of git's merged tree (as `forward` checks), and no merge gate in `mr.md`: `conflict only in <paths>; merge it forward keeping both sides' lines, run rebaseline.sh, push, then run preship-verified-head.sh forward`. Otherwise `conflict with <base> in <paths>; merge it forward, run rebaseline.sh, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship`. When the paths cannot be known: `conflict with <base> (conflicted paths unknown: <why>); <the same remedy>`, `<why>` one of `could not fetch '<remote>' (<reason>)`, `cannot resolve <base_ref>`, `git merge-tree exited <rc>`, `cannot resolve the issue tree: <reason>`, `a conflicted path contains a newline`, `git reports a conflict but names no conflicted path`. When git finds none: `conflict with <base> (git finds no conflict between <verified sha7> and <tip sha7>); <the same remedy>`. A head behind its base, decided next and before the CI verdict, because green checks on an older base say nothing about the merge: `[!]` `<base> moved to <sha7>, which head <sha7> does not contain (behind by <n>); merge it forward, run rebaseline.sh, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship`. One `mr-behind` call answers it (GitHub compares `verified_head` with the base branch in the PR's own repository); 0 goes on. It is asked only when the step would merge, so not of a PR that rule 12 leaves to the forge. The text always names the full remedy, but with `verify = "ci"` a merge-forward that `preship-verified-head.sh forward` accepts clears this stop too, and the head then merges only on green CI (rule 17). On a repository with a required merge queue, a PR that is not in the queue yet is asked as well, so one that is behind stops here, before the merge call that would queue it |
+| 14 | `CONFLICTING`, or the PR head does not contain the default branch's current tip (#1077) | A conflict: `[!]`, naming git's own conflicted paths (`git merge-tree` of `verified_head` and the base tip, after one bounded fetch of `default_baseline`; `<paths>` sorted, joined `, `). With `merge_forward` `verify = "ci"`, every conflicted path in `append_only`, merged by git as text and only insertions on both sides (each conflict hunk's base section empty), no merge driver on any path of git's merged tree (as `forward` checks), and no merge gate in `mr.md` (defined under `merge_forward` below): `conflict only in <paths>; merge it forward keeping both sides' lines, run rebaseline.sh, push, then run preship-verified-head.sh forward`. Otherwise `conflict with <base> in <paths>; merge it forward, run rebaseline.sh, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship`. When the paths cannot be known: `conflict with <base> (conflicted paths unknown: <why>); <the same remedy>`, `<why>` one of `could not fetch '<remote>' (<reason>)`, `cannot resolve <base_ref>`, `git merge-tree exited <rc>`, `cannot resolve the issue tree: <reason>`, `a conflicted path contains a newline`, `git reports a conflict but names no conflicted path`. When git finds none: `conflict with <base> (git finds no conflict between <verified sha7> and <tip sha7>); <the same remedy>`. A head behind its base, decided next and before the CI verdict, because green checks on an older base say nothing about the merge: `[!]` `<base> moved to <sha7>, which head <sha7> does not contain (behind by <n>); merge it forward, run rebaseline.sh, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship`. One `mr-behind` call answers it (GitHub compares `verified_head` with the base branch in the PR's own repository); 0 goes on. It is asked only when the step would merge, so not of a PR that rule 12 leaves to the forge. The text always names the full remedy, but with `verify = "ci"` a merge-forward that `preship-verified-head.sh forward` accepts clears this stop too, and the head then merges only on green CI (rule 17). On a repository with a required merge queue, a PR that is not in the queue yet is asked as well, so one that is behind stops here, before the merge call that would queue it |
 | 15 | CI red (red wins over pending); a required check that ended without success, or is still not reported after the grace | `[!]` `<CI FAILED line>; fix it, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship`. A required check (#1097) that ended without success, even while other checks are pending (a failed one is red CI and stops with the line above): `[!]` `required check not successful on head <sha7>: <name> (<how it ended>)[; <name> (<how it ended>)…][; not reported: <name>[; <name>…]]; re-run the job on the forge and run /devagent:unstuck, or fix it, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship`. A required check still not reported after the grace, decided after rule 17's forward stop and before its no-checks arm, so `merge_checks = "if-present"` never merges past it: `[!]` `required check not reported on head <sha7> after <n>s: <name>[; <name>…]; start it on the forge and run /devagent:unstuck, or push a head that runs it, then run /devagent:preship`. Last, after rule 18 and before rule 21, the merge's precondition is checked once more: any required check that is not `success` there stops `[!]` `required check not successful on head <sha7>: <name>: <state>[; <name>: <state>…]; <the same remedy as the first required-check stop>`. The arms above already stop or wait on every such state, so this text shows only if one of them stops deciding |
 | 16 | CI pending or unknown, no checks inside the grace, or a required check not reported inside the grace | `[?]` the `CI …:` line (a pending required check is a pending check); no checks yet: `checks not reported yet (grace <n>s)`; CI otherwise done and a required check not reported yet: `required check not reported yet: <name>[; <name>…] (grace <n>s)` |
 | 17 | a head recorded by `forward` (#1125) that is not green, or no checks after the grace | `verified_by` is `forward` (or unreadable, or neither `preship` nor empty) and CI is not green: `[!]` `head <sha7> was recorded by forward and merges only on green CI (<CI result>); to verify it in full, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship`. Otherwise (a required check not reported has stopped at rule 15 by now) no checks after the grace: `merge_checks = "required"`: `[!]` `no CI checks on head commit; set merge_checks = "if-present" to merge without CI, then run /devagent:unstuck`; `"if-present"`: continue |
 | 18 | `mergeStateStatus` not `CLEAN` or `HAS_HOOKS` (e.g. `BLOCKED`; a head that is `BEHIND` has normally stopped at rule 14) | `[!]` `blocked by a forge rule (<status>); resolve it on the forge, then run /devagent:unstuck` |
 | 19 | merge | see below |
-| 20 | `required_checks` set (#1097) and the code backend cannot report checks | `[!]` `CI NOT CHECKED: <why>; required check <name>[, <name>…] cannot be read on this code backend; check it by hand, merge the PR by hand, then run /devagent:unstuck`, whatever `merge_mr` says. Where the step cannot read the PR's state either (a github backend without `mr-view`; another backend without `mr-state`) no later run can see the hand merge, and the text ends `…, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark`. It sits where the PR is read: on a github backend whose script has no `mr-view` (exit 78 or 2), in place of the `read` wait and so ahead of rule 3; on any other backend, in place of rule 8's `[?]` for an open PR or of the `cannot read PR state` `[?]`, as "Other code backends" says. `<why>` is `<backend> has no <verb>` (`mr-view`, `mr-checks` or `mr-state`) or `local code backend` |
+| 20 | `required_checks` set (#1097) and the code backend cannot report checks | `[!]` `CI NOT CHECKED: <why>; required check <name>[, <name>…] cannot be read on this code backend; check it by hand, merge the PR by hand, then run /devagent:unstuck`, whatever `merge_mr` says. Where the step cannot read the PR's state either (a github backend without `mr-view`; another backend without `mr-state`) no later run can see the hand merge, and the text ends `…, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark`. It sits where the PR is read: on a github backend whose script has no `mr-view` (exit 78 or 2), in place of the `read` wait and so ahead of rule 3; on any other backend, in place of rule 8's `[?]` for an open PR or of the `cannot read PR state` `[?]`, as "Other code backends" says. `<why>` is `<backend> has no <verb>` (`mr-view`, `mr-checks` or `mr-state`) or `local code backend`. An open gate adds a suffix ("Merge gates") |
 | 21 | `required_checks` set (#1097) and the PR's diff is self-certifying, as "Self-certifying diffs" defines it, and not acknowledged for this head | `[!]` `self-certifying diff: <paths> changed in <base sha7>..<head sha7>, so this PR can change what its required checks measure. Operator only (reviewed workflow change only): record the review in <issue-dir>/.devagent-selfcert-ack as commands/mergemr.md "Escapes" describes, then /devagent:unstuck`; `<paths>` sorted, joined `, `, the first 10 and then ` (+<n> more)`. It sits after rule 18 and before rule 19, so only when the step would merge: CI is green and no forge rule blocks, and one acknowledgment covers one green head. Under `merge_mr` false nothing stops: rule 8's line names the paths. Acknowledged for this head, the step prints `mergemr: self-certifying diff acknowledged at <sha7>: <paths> — <reason>`, logs it once per recorded head, and goes on to rule 19. When the diff cannot be read: `[!]` `self-certifying diff unknown: <why>; fix that, then run /devagent:unstuck`, `<why>` one of `no baseline_sha recorded`, `<sha7> is not a commit in <tree>`, `git diff exited <rc>`, `<path> at <sha7> cannot be read in <tree> (git cat-file exited <rc>)` (or `git ls-tree exited <rc>`) for a changed `*.bats` file whose tag lines could not be compared, `required_checks_paths entry '<entry>' names no path at <base sha7> or <head sha7>; fix the key, or merge the base forward` |
 
 A `/devagent:preship` pass after ship records the new head and clears a rule
@@ -106,6 +107,68 @@ any other `issue_source`:
 
 A dependency is readable only with a GitHub tracker or a recorded `mr_url`;
 on any other tracker (no `state-class`) the step waits and names the remedy.
+
+## Merge gates (rule gate)
+
+A merge gate (#911) is a check that only the operator can make, such as a click
+through an editor UI or a run on the owner's hardware, and that is still owed
+before the merge. It is one line under `## Merge gates` in the issue's own
+`mr.md`, the copy ship sent as the PR body, so flipping it needs no forge edit:
+
+```
+## Merge gates
+- open: right-click a tree row → the new command prints its report
+- met: headed run on the owner's machine — ran 2026-11-04, output as expected
+- waived: Linux smoke — no Linux host; tracked in #NNN
+```
+
+An agent never flips a Merge gate to met or waived; only the operator does.
+Nor does an agent remove or reword an open line: mergemr logs a flipped line,
+but a removed one leaves no record.
+
+- One gate per line, starting in column 0 and never wrapped. ` — ` (an em dash
+  with a blank on each side) separates the gate from its evidence or reason,
+  which may not be empty.
+- draftmr writes the `open:` lines, and preship fails an owed check that has
+  none. The operator does or decides the check, then edits the line. The next
+  run merges once no line is open.
+- Parsing fails closed. In the section every other non-blank line is
+  unreadable and holds the merge: a `met:` without evidence, a hyphen for the
+  em dash, a misspelt state, prose, a deeper heading. So does an HTML comment
+  or a code fence still open at the end of `mr.md`, with or without the section.
+- HTML comments and fenced code blocks are skipped, headings included. The
+  heading is matched loosely: level 2 to 6, any case, `gate` or `gates`, any
+  text after it; every such section is read, up to the next heading of its
+  level or above. A setext heading (underlined with `---`) is not read. No
+  `mr.md`, or no section, means no gates: an `- open:` line anywhere else in
+  the body holds nothing.
+- A `<!--` inside a code span on one line opens no comment. One that does not
+  close on its own line opens a comment only at the start of a line, at most
+  three blanks in; elsewhere Markdown shows it as text, and so does this step.
+  Rare forms are still misread, such as a code span that runs over several
+  lines, or a fence indented four blanks or more in a list whose content is
+  indented less. Do not start a line with `<!--` in either.
+- In the reasons and the log, a run of blanks or tabs is one blank and a
+  control character is `?`. A blank at the start of an unreadable line is shown
+  as `␣`: the gate must start in column 0.
+- Where only a merge by hand is left (rules 2, 7 and 20, and the two waits
+  below), the text ends `; before you merge, settle: <rule gate's reason>` while
+  a gate is open or unreadable. The waits are `cannot read PR state on
+  <backend>` and, on a github backend without the verb, `could not read PR
+  <url>: github has no mr-view; merge the PR by hand, then mark this step [x]
+  with /devagent:checklist-mark` (with no gate it ends at `mr-view`).
+- When a comment or fence is unclosed, the step also prints `the comment or
+  fence left open starts at line <n> of that file`.
+- mergetoall (step 19) does not read the gates: it merges the branch into the
+  local all-PRs branch while one is open.
+- A gate is not tied to a head SHA: a push after it is met does not reopen it.
+  If a later change invalidates the check, reopen the line by hand.
+- Each `met:` and `waived:` line is logged once per revision, as
+  `merge gate met: <text> — <evidence>` or `merge gate waived: <text> — <reason>`.
+- "The head will move" is not a hold. Work planned between ship and merge needs
+  its own `open:` line, written by draftmr or added by hand.
+- Prose that mentions a merge gate does not hold the merge; only a line in the
+  section does. It does force a full preship: see `merge_forward` below.
 
 ## Self-certifying diffs (rule 21)
 
@@ -175,12 +238,14 @@ non-idempotent custom issue backend may see the transition twice.
 
 Merging is GitHub only. On any other `code_source.backend`, after rules 1
 and 2 and whatever `merge_mr` says, one `mr-state` read decides: merged is
-`[x]` (log `PR <url> merged (merge commit -)`) and `on_merge`; closed is
-rule 4; draft is `[?]` (rule 5) `draft PR`; open is `[?]` (rule 8) `waiting
+`[x]` (log `PR <url> merged (merge commit -)`, ending as rule 3's does when a
+merge gate is open) and `on_merge`; closed is rule 4; draft is `[?]` (rule 5)
+`draft PR`; open is `[?]` (rule `gate`) while a merge gate is open, ahead of
+rule 20 below, and otherwise `[?]` (rule 8) `waiting
 for merge (merge step supports github only)`; a backend without the verb (exit 78 or 2) is `[?]` `cannot
 read PR state on <backend>; merge by hand, then mark this step [x] with
-/devagent:checklist-mark`; any other failure is `[?]` (read) `could not
-read PR <url>: <error>`.
+/devagent:checklist-mark`, with a suffix while a gate is open ("Merge gates");
+any other failure is `[?]` (read) `could not read PR <url>: <error>`.
 
 With `required_checks` set (#1097) the step does not leave such a PR waiting
 for a hand merge while nothing can say its required checks succeeded. Merged,
@@ -269,9 +334,12 @@ and mark this step [x] with /devagent:checklist-mark`.
   "preship" (got '<v>'); fix [project.<name>.merge_forward] verify`. "On the
   base" means `default_baseline`'s ref: a project whose `default_baseline` does
   not track the PR's base should not set `verify = "ci"`. "A merge gate in
-  `mr.md`" means any line of the issue's `mr.md` that contains `merge gate`, in
-  any case; name head-tied evidence (for example a Git Bash run at a given SHA)
-  with that phrase so `forward` refuses it. #911 replaces this predicate.
+  `mr.md`" means any line of the issue's `mr.md` that contains
+  `merge gate`, in any case, outside HTML comments and code fences. A
+  `## Merge gates` section counts through its heading, even when every gate is
+  met. In an unclosed comment or fence the phrase still counts. Name head-tied
+  evidence (for example a Git Bash run at a given SHA) with that phrase so
+  `forward` refuses it.
 
 The step also dies, with nothing marked, on `mergemr: no mergemr row in
 <checklist>` (a checklist without the row; migrate it with

@@ -63,8 +63,8 @@ HEAD, and only warns when `head:` is no longer HEAD. The `cmake` family still me
 
 Under the `cmake` family the step **fails loud** (#117): if any sanitizer leg
 (ASan/UBSan/TSan) fails at configure, build, or ctest, all three legs still run
-(aggregate evidence) and then step 13 exits nonzero — the checklist step stays
-unmarked and an `--auto` chain halts — with the error naming each failing leg,
+(aggregate evidence) and then step 13 exits nonzero — the checklist step is not
+marked done and an `--auto` chain halts — with the error naming each failing leg,
 its failing phase, and its artifact file. A source tree with no `CMakeLists.txt`
 loud-skips the sanitizer legs (warns and exits clean; set `analyze = "none"`
 or `"shellcheck"` for a non-CMake project).
@@ -76,16 +76,29 @@ tool failed reads `error: <tool> exit=<rc>: <reason>` (JSON `failed: true`), nev
 <!-- Pinned by test_683_docs_name_the_marker (tests/test_static_analysis_skip.py). -->
 
 The `shellcheck` family needs `shellcheck` on PATH: without it the step stops
-(`shellcheck not found on PATH`) before writing an artifact and stays unmarked.
+(`shellcheck not found on PATH`) before writing an artifact and is not marked done.
 Under the `shellcheck` family the step **fails loud** (#675) when shellcheck itself
 fails. Every scan records its status in the artifact as
 `shellcheck: exit=<rc>`. Any status other than 0 (clean) or 1 (findings), or a
 failed `cd` into the measured tree (recorded as
 `shellcheck: not run (cd into the measured tree failed)`), writes shellcheck's output and
 stderr verbatim with no finding counts; step 13 then exits nonzero, naming the
-status and the artifact, and stays unmarked. New findings never fail the step
-(report-not-fail). On a shared checkout a vanished or unreadable file is routinely
-another session's uncommitted script: re-run once it settles. `analyze = "none"`
-skips the analyzer for a project.
+status and the artifact. Any other failure once the artifact is begun, a signal
+that can be caught included, is recorded in it as `shellcheck: aborted (<stage>)`, and
+the error names the artifact (#692). That line makes the scan unfinished, even when the
+failure came while the finding counts were being written and some stand above it; a
+SIGKILL leaves no marker line. New findings never fail the step (report-not-fail). On a
+shared checkout a vanished or unreadable file is routinely another session's
+uncommitted script: re-run once it settles. `analyze = "none"` skips the analyzer for a
+project. It also turns preship's refusal of a failed shellcheck artifact left from
+before into a warning (#692).
+
+Under both families a failed run reopens the step (#692): its row goes back to `[ ]`,
+an `[x]` from an earlier run included, and one `failed:` line is logged. A `[!]` row
+stays for `/devagent:unstuck`. An interrupt that also stops `analyze.sh` (Ctrl-C)
+leaves the row as it was: run the step again. Preship refuses an unfinished shellcheck
+scan while that family is configured, whatever an older artifact or the row says. An
+`analyze` key that is set and cannot be read (a table, say) stops the step before any
+analyzer runs.
 
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/analyze.sh" $ARGUMENTS`

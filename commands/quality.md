@@ -64,17 +64,23 @@ before you ask, stop on a Stop entry, or act on an answer.
    in a standing `leave-out` answer (`## Questions`), ask "Uncommitted changes
    at entry" now, before anything is read for review or changed.
 
-   **Zero-diff gate.** Verify the working tree is on the issue's branch,
-   then check for any change since the baseline SHA. Resolve
-   `baseline_sha` from `~/.claude/devagent/state/<project>.toml` and
-   `source_dir` from config, then:
+   **Zero-diff gate.** Verify the tree is on the issue's branch, then check
+   for any change since the baseline SHA. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`,
+   `<Issue-N>` being the issue directory's name. Its `tree=` is `<dir>`, and its
+   `branch=` and `baseline_sha=` lines are the issue's own values. A non-zero
+   exit is a Stop. An empty `branch=` or `baseline_sha=` is a Stop. Then:
 
    ```bash
-   git -C "$source_dir" rev-list HEAD "^$baseline_sha" 2>/dev/null
-   git -C "$source_dir" status --porcelain
+   git -C "<dir>" branch --show-current
+   git -C "<dir>" rev-list HEAD "^<baseline_sha>"
+   git -C "<dir>" status --porcelain
    ```
 
-   If both are empty — no commits ahead of baseline and no
+   The first must print the `branch=` value; another branch is a Stop. When any
+   of the three exits non-zero, that is a Stop too, never a zero diff.
+
+   If the last two are both empty — no commits ahead of baseline and no
    working-tree changes (an artifact-only issue) — there is nothing to
    review. Auto-mark this step `[-]` by name, log, and skip the rest of this
    workflow WITHOUT asking the operator. This mirrors the script-level
@@ -86,7 +92,8 @@ before you ask, stop on a Stop entry, or act on an answer.
    ```
 
    Otherwise, continue to the simplify pass.
-5. Invoke the `simplify` skill on the changed diff. Put this reporting
+5. Invoke the `simplify` skill on the changed diff, `<baseline_sha>..HEAD` in
+   `<dir>`, and name both in its arguments. Put this reporting
    rule in its arguments, for every reviewer it dispatches: "Return at most
    8 findings, one line each: file:line, the problem, the fix. Quote no
    code." Each reviewer's reply lands in this session and is re-read on every
@@ -194,6 +201,10 @@ added; else run items 5 to 7 again.
 - Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
   trust or quarantine code is the first paragraph's, not this entry's. Stop as
   operator-questions.md says.
+- Stop: the issue has no recorded branch or baseline, or its tree is on another
+  branch (item 4): do what the `fix:` lines of the call say, or check the
+  issue's branch out in that tree. An empty value with exit 0 means the branch
+  step is not done: run `/devagent:branch`. Stop as operator-questions.md says.
 - Ask: simplify reports a change that reaches a file outside the diff ("A
   change outside the diff").
 
@@ -209,7 +220,8 @@ it `[-]` and log the note.
 
 ## Commit your fixes
 
-If this step changed any tracked file or created one, commit the fixes by path:
+If this step changed any tracked file or created one, commit the fixes by path,
+in item 4's `<dir>`:
 `git add -- <new files>` for the files a fix created, then
 `git commit -s -- <paths>` with every path the fixes touched; never `git add -A`
 and never a commit without paths, which would sweep in a file the operator had

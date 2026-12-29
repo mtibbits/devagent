@@ -33,7 +33,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
      blocking; Important and Minor findings never trip.
    - `<NOTE-FORM>`: `<B> blocking`.
    - `<USUAL-LINE>`: item 7's line, one per run.
-   - `<DISPATCH>`: items 2 to 4 for a full run; item 4a for a re-check.
+   - `<DISPATCH>`: items 2 to 4 for a full run; items 2, 3 and 4a for a re-check.
    - `<FIX-ITEMS>`: items 6, 6a and 6b.
    - `<CLEAN-ITEMS>`: none.
    - `<AT-ONCE>`: none.
@@ -47,11 +47,16 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> wait`
      and marks the step. Exit 1 or 2 of either call: print stderr, STOP; 9, 10
      or 11: the quarantine rule above.
-2. Verify mr.md exists (proves draftmr ran) and branch is set.
+2. Verify mr.md exists (proves draftmr ran). Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue directory's name): its `branch=` and
+   `baseline_sha=` lines must not be empty, and `tree=` is the directory every
+   diff of this step is read in. After `rebaseline.sh` (6a), run it again.
 3. Resolve coding_standards artifact per spec §12 and pass its path
    to the wrapped skill as context.
 4. Invoke `superpowers:requesting-code-review` with the diff scope
-   = `baseline_sha..HEAD` on the issue's branch. This wrapper already
+   = `baseline_sha..HEAD` on the issue's branch, in item 2's `tree=`
+   directory, which the prompt gives as a path. This wrapper already
    dispatches a fresh-context subagent; per #151, resolve the model
    override first —
    `tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 15 "$ISSUE_DIR" || true)"`
@@ -106,7 +111,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    (`Unknown skill: superpowers:requesting-code-review`, #541), run the
    review exactly as this wrapper already specifies — dispatch the
    fresh-context reviewer (`subagent_type: devagent:branch-reviewer`, tier as
-   above) over `baseline_sha..HEAD` with the
+   above) over `baseline_sha..HEAD` in item 2's `tree=` directory, with the
    coding-standards context and the Report contract block above appended
    to its prompt — without the upstream skill's framing. Print the nudge
    line verbatim and continue:
@@ -115,7 +120,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    Agent tool directly, `subagent_type: devagent:branch-reviewer`, with the
    tier of item 4 as its `model` (or none, to inherit), and without the
    upstream skill or its template, whose text asks for a full review. The
-   prompt names, as paths and a range: the coding-standards artifact of item 3,
+   prompt names, as paths and a range: item 2's `tree=` directory, which the
+   range is read in, the coding-standards artifact of item 3,
    the previous report, the fix range `<prev_head>..HEAD` and the merge commits
    in it, every answered at-once record R5 names, and the line
    `mode: recheck`; then the Report contract block of item 4, appended
@@ -149,8 +155,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    after an adoption (#1315).
    Never adopt a garbled report as a review (the #315 lesson).
 6. **Commit applied fixes (#148).** If addressing review findings
-   modified (or added) any tracked file in the project source repo —
-   the issue branch — `git add` the files and `git commit -s` them
+   modified (or added) any tracked file on the issue branch, `git add` the
+   files and `git commit -s` them in item 2's `tree=` directory
    BEFORE marking the step. A new signed-off commit, not an amend:
    the review-fix delta stays auditable. All source-repo work is
    committed as of step 12; from this step on,
@@ -203,6 +209,10 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 ## Halt and ask if
 
 - mr.md does not exist (draftmr step skipped).
+- `issue-context.sh <project> <Issue-N>` exits non-zero, or prints an empty
+  `branch=` or `baseline_sha=` (item 2): print its stderr and stop; dispatch
+  nothing. An empty value with exit 0 means the branch step is not done:
+  run `/devagent:branch`.
 - Blocking findings never halt by themselves: they are fixed and re-checked
   in rounds. The step holds only by the holds of docs/fix-recheck-rounds.md:
   the cap or no change (the cap question), a finding that only an AC or scope

@@ -143,12 +143,23 @@ before you ask, stop on a Stop entry, or act on an answer.
    around, or carried forward explicitly (never silently dropped).
 
    **Pothole register — consider known potholes before drafting (#286).**
-   Resolve `potholes` via the §12 walk (project paths → `<devdoc>/templates/`
-   → plugin default) and read it:
+   Resolve item 4's tier before you read. When a planner will be dispatched, go
+   straight to item 3: the contract's rule 8 gives the read to the planner. If the
+   draft later falls back to inline, do this read first and write the line for
+   your own read. Otherwise resolve `potholes` via the §12 walk (project paths →
+   `<devdoc>/templates/` → plugin default):
 
    ```bash
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project "$project" show potholes
    ```
+
+   Read all of it. Run the command above on its own. When its output is too large
+   for a command result, the result shows only a preview and names the file that
+   holds the whole output: read that file with the Read tool and
+   `allow_large: true`. If that is refused or comes back short, read consecutive
+   pages with `offset` and `limit`, each starting at the line after the last one,
+   to the final line. Never cut lines short, sample the file, or search it instead
+   of reading it.
 
    The output is the UNION of the register's layers (#611: the plugin seed +
    the shared workflow register + this project's own register, `# layer:`
@@ -161,13 +172,25 @@ before you ask, stop on a Stop entry, or act on an answer.
    trigger, one line: trigger → the mitigation the plan adopts → the task that
    carries it, and (b) the triggers reviewed and deemed N/A as ONE line of
    their source ids. The register is already on disk; do not restate its
-   entries (Issue-660's section ran 22 KB). ADVISORY to the plan — enforcement is the improve-step tripwire
+   entries (Issue-660's section ran 22 KB). The section starts with one line,
+   at the start of its line, in one of two forms (#1355):
+   `Pothole register: read whole, <N> entries` or
+   `Pothole register: not read whole: <reason>`.
+   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
+   showed all of it, the number of its lines that start `- `. If you could not
+   read all of it, write the second form with the reason, head the list of
+   matches `Matches (incomplete):`, and finish the plan. The improve step's own
+   whole read is the backstop.
+   ADVISORY to the plan — enforcement is the improve-step tripwire
    (core-improve): a trigger that matches but is absent from, or wrongly N/A in,
-   `## Potholes considered` is a finding. Cost: one file read + a short section.
+   `## Potholes considered` is a finding. Cost: one whole read of the register +
+   a short section.
 3. **Check for pending review comments (Phase 6 revision flow).**
-   Look up `pending_comments_file` in
-   `~/.claude/devagent/state/<project>.toml`. If set and the file
-   exists, read it and include its content as additional user-intent
+   Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is `$ISSUE_ID`). A non-zero exit is a Stop (`## Halt and ask
+   if`): with no answer, comments may be pending. When its
+   `pending_comments_file=` line is not empty and the file exists, read it and include its content as additional user-intent
    context alongside `$NOTE`, framed as "Reviewer feedback from the
    previous revision that the new plan must address:". Likewise, while
    a `redraft:` Log entry follows improve's last `round:` entry (improve's
@@ -252,10 +275,12 @@ before you ask, stop on a Stop entry, or act on an answer.
    `scripts/commit.sh` for the commit-message prefix. The type
    **must** be a key present in `branch_prefix_map` or `branch.sh`
    will die at runtime.
-7. Clear `pending_comments_file` from state after the plan is
-   written, so subsequent steps in the same revision don't re-surface
+7. Clear the issue's pending comments after the plan is written:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --clear-comments`,
+   so subsequent steps in the same revision don't re-surface
    the comments. (The original `revisions/r<N>/comments.md` file is
-   left in place — it's the durable record.)
+   left in place — it's the durable record.) A non-zero exit is a Stop
+   (`## Halt and ask if`).
 8. On completion, append a log entry:
 
    ```bash

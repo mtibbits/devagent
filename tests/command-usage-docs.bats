@@ -978,3 +978,41 @@ _q1334() { _flat < "$C/questions.md"; }
   run grep -F 'Not yet checked' "$REPO/docs/answer-from-phone.md"
   [ "$status" -eq 1 ]
 }
+
+# --- #1086: step 19 on a closed MR, on a CI hold and at a phase break ---------
+_hold_code() { ( . "$REPO/scripts/lib/refusals.sh"; trust_exit_code ci-hold ); }
+# _mta_ci: mergetoall.md's "Requires green CI" section on one line.
+_mta_ci() { sed -n '/^## Requires green CI/,/^## If the permission gate/p' "$C/mergetoall.md" | _flat; }
+
+@test "#1086 mergetoall.md states the merged and closed cases" {
+  local s t; s="$(_mta_ci)"
+  for t in '**Merged MR**: prints no CI line' '**Closed, unmerged MR**: prints no CI line' \
+           'marks row 19 `[!]`' '/devagent:checklist-mark' '/devagent:unstuck' 'mergemr stops on the same closed PR'; do
+    grep -qF -- "$t" <<< "$s" || { echo "lacks: $t" >&2; false; }
+  done
+}
+
+@test "#1086 the docs state step 19's hold code and block-mode exception" {
+  local code s72 s73 green block t
+  code="$(_hold_code)"
+  [[ "$code" =~ ^[0-9]+$ ]]
+  grep -qF 'exits `ci-hold` ('"$code)" <<< "$(_mta_ci)"
+  s72="$(_spec_sec 7.2)"
+  green="$(sed -n '/^- \*\*`mergetoall` requires green/,/^- \*\*Block mode/p' <<< "$s72" | _flat)"
+  block="$(sed -n '/^- \*\*Block mode/,/^- \*\*`ci_gate/p' <<< "$s72" | _flat)"
+  s73="$(_spec_sec 7.3 | _flat)"
+  grep -qF '`ci-hold`' <<< "$green"
+  for t in 'step 19 (mergetoall)' 'the bullet above' '`ci-hold`'; do
+    grep -qF "$t" <<< "$block" || { echo "Block mode lacks: $t" >&2; false; }
+  done
+  grep -qF '`ci-hold`' <<< "$s73"
+}
+
+@test "#1086 the changelog names the new exit code" {
+  local code cl
+  code="$(_hold_code)"
+  [[ "$code" =~ ^[0-9]+$ ]]
+  cl="$(changelog_text "$REPO")"
+  [ "$(grep -cE '^- \*\*(Changed|Fixed): .*\(#1086\)\.\*\*' <<< "$cl")" -eq 3 ]
+  grep -E '^- \*\*Changed: .*\(#1086\)\.\*\*' <<< "$cl" | grep -qF '`ci-hold` ('"$code)"
+}

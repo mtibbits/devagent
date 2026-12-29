@@ -75,7 +75,7 @@ parses it (#1240), so keep to this grammar.
 
 **Headings.** `## <n>. <name>`, then `: ` or ` — `, then `PASS`, `FAIL` or `N/A`:
 `## 3. Push preview: FAIL` or `## 3. Push preview — FAIL`. After the status, at
-most one parenthetical (`PASS (4 PASS, 0 FAIL)`), nothing else. Sections 1 to 5,
+most one parenthetical (`PASS (4 PASS, 0 FAIL)`), nothing else. Sections 1 to 6,
 once each; rule 1a is part of section 1, with no `## 1a.` heading.
 N/A never contradicts PASS; a FAIL verdict needs a FAIL section.
 
@@ -128,12 +128,13 @@ fix files: scripts/lib/example.sh
 ## 3. Push preview: PASS
 ## 4. Evidence cross-check: PASS
 ## 5. Spec-touch: PASS (no spec-relevant surface)
+## 6. Owed checks gated: PASS
 Pinned head: 0123456789abcdef0123456789abcdef01234567
 Tree at end: clean
 Verdict: PASS
 ````
 
-## The five verifications
+## The six verifications
 
 1. **Acceptance criteria executed.** Each criterion from `issue.md` is RUN
    against the branch — command plus output per criterion, pass/fail. A criterion
@@ -200,14 +201,16 @@ Verdict: PASS
    block warns and passes (back-compat), unless the checking config declares
    `evidence_platforms` and a suite-count artifact exists: then it fails, as does a
    block without the `platform:` line (#654). A step-13 artifact stamped with another
-   branch fails with or without a block (#689). The PASS line ends with the rung
+   branch fails with or without a block (#689), and so does a newest shellcheck artifact
+   that is not a completed scan, while that family is configured (#692). The PASS line ends with the rung
    verdicts: `[tree=checked|attested: ...|unstamped]`,
    `[upstream=checked|no-origin|unpushed|attested: ...]`, then
    `[platform=undeclared: ...|checked: ...|attested: ...|unstamped]` (#654).
    Each Evidence `analyzer:` line must equal a counted line of a newest step-13
    artifact, once (#677). A counted line the block leaves out prints
    `Evidence analyzer line omitted`: not a failure, but quote it in preship.md.
-   So is a `step-13 artifact ... measured head` warning (#689): quote it too.
+   So is a `step-13 artifact ... measured head` warning (#689): quote it too. Quote
+   `is not a completed scan` as well, whether it is a failure or a set-aside warning (#692).
    A suite-line mismatch names `evidence-stamp.sh` as its remedy. Never run
    `evidence-stamp.sh`: it rewrites the block this check verifies, so running it here
    would turn the check green on its own output (#894). Report the FAIL instead.
@@ -248,6 +251,28 @@ Verdict: PASS
    corresponding spec change (the one-generation spec-lag class — flag it before
    ship rather than paying another catch-up batch). A diff touching no
    spec-relevant surface answers the question trivially and PASSes.
+6. **Owed checks gated (#911).** A check that only the operator can run, still
+   owed before the merge, needs a line under `## Merge gates` in `mr.md`: mergemr
+   waits on that line, and on nothing else. List the lines as mergemr reads them,
+   and quote the output:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/merge-gates.sh" "<issue-dir>/mr.md"
+   ```
+
+   Any non-zero exit is a FAIL, and so is any `unreadable` record: mergemr would
+   hold on it after ship. Then read for owed checks:
+   - Owed: a criterion only the operator can run (verification 1 records it N/A
+     and names its gate); a check that `mr.md` or the latest review or redmr
+     report says has not been run and that the workflow cannot run.
+   - Not owed: a criterion that needs a merge, or one rule 1a defers to CI.
+
+   An owed check with no `open`, `met` or `waived` line is a FAIL. Write this
+   message, one per check, whatever the review or redmr verdict was:
+   `owed check has no merge gate: add "- open: <what must be done>" under "## Merge gates" in mr.md`
+   An open gate passes: preship runs before ship, when gates are expected to be
+   open. You never edit one.
+   An agent never flips a Merge gate to met or waived; only the operator does.
 
 ## Delta mode
 
@@ -309,6 +334,7 @@ fix files: scripts/lib/example.sh
 ## 3. Push preview: PASS
 ## 4. Evidence cross-check: PASS
 ## 5. Spec-touch: PASS
+## 6. Owed checks gated: PASS
 Pinned head: 89abcdef0123456789abcdef0123456789abcdef
 Tree at end: clean
 Verdict: PASS

@@ -122,6 +122,23 @@ config_get_project_field() {
   fi
 }
 
+# config_analyze_family <project> — #692: the project's step-13 analyzer family, for
+# analyze.sh and preship-evidence.sh, so the two cannot answer it differently. Prints
+# the `analyze` value as it stands (an unknown one too: the caller judges it), or
+# `cmake` when the key is absent or empty (#55). rc 1 with no output when the key is
+# there and cannot be read (a table), or the config cannot: never a guess. list-keys
+# rc 1 is what says absent.
+config_analyze_family() {
+  local val rc=0
+  if val="$(config_get_project_field "$1" analyze 2>/dev/null)"; then
+    printf '%s\n' "${val:-cmake}"
+    return 0
+  fi
+  config_list_keys "$(config_path)" "project.$1.analyze" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || return 1
+  echo cmake
+}
+
 # config_get_project_field_each <field> — #664: what config_get_project_field
 # <name> <field> yields for EVERY configured project, in one python3 spawn
 # (_toml.py get-each) where today's loop made one per project. SETTER-GLOBALS:

@@ -902,9 +902,25 @@ _pass() {
   [ ! -s "$QB_DIR/calls" ]
 }
 
+@test "human pass: events with no created record are not judged (#1048)" {
+  _sow
+  _released
+  # Control: with the created record the same release is a PASS.
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  qf_history none
+  SOW_RELEASE_TIME=stale SOW_RELEASE_ACTOR=stale
+  QS_STATE=released _pass
+  [ "$SOW_READ" = ok ]
+  [ "$QUARANTINE_HUMAN_PASS" = 0 ] || { echo "PASS without a created record" >&2; return 1; }
+  [ "$SOW_PASS_WHY" = unchecked ]
+  [ -z "$SOW_RELEASE_TIME" ] && [ -z "$SOW_RELEASE_ACTOR" ]
+}
+
 @test "human pass: its events are its own read" {
   qf_history none   # the second half asserts an empty guard memo
   _sow
+  qf_rec 2026-01-01T00:00:00Z '?' 3003 user created
   source "$PLUGIN_ROOT/scripts/lib/state.sh"
   source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
   # The guard's read (call 1) shows a release; this pull's own read (call 2)

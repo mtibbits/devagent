@@ -8,6 +8,15 @@
 
 ## Testing
 <!-- How did you verify this? For performance changes, include benchmark output if available. -->
+<!-- Merge gates: a check that only the operator can make and that is owed before the
+     merge holds the merge as a line in a section of its own, after this one. Omit the
+     section when nothing is owed. One line each, never wrapped. An agent writes open:
+     lines only; the operator flips them.
+       ## Merge gates
+       - open: <what must be done or decided>
+       - met: <what was done> — <evidence>
+       - waived: <what was not done> — <reason>
+-->
 
 
 ## Evidence
@@ -37,7 +46,7 @@
      The analyzer: lines (#677) are the step-13 analyzer stamps. From the newest
      analysis/*.txt per name whose basename matches
      ^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$
-     take every column-0 analyzer: line of shellcheck/static and line 2 of
+     take the column-0 analyzer: lines above scope: in shellcheck, all in static, and line 2 of
      asan/ubsan/tsan if it starts analyzer:, copied whole after platform:, one each:
        analyzer: <tool> <version>   (or: analyzer: <tool> (version unknown))
      platform: is the suite run, not the analyzer's. An omitted line warns, an

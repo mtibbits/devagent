@@ -9,7 +9,16 @@
 # One home each for the config reader, the merge-driver scan, git's merge and its
 # conflicted paths, list membership and the merge-gate predicate
 # (preship-verified-head.sh forward, mergemr.sh rule 14, doctor.sh). Requires io.sh
-# (die) and config.sh sourced first, and DEVAGENT_GIT set; it sources nothing.
+# (die) and config.sh sourced first, and DEVAGENT_GIT set; it sources only merge-gates.sh.
+
+# #1199: the fork-free form of devdoc-repo.sh.
+if [[ ${BASH_SOURCE[0]} == */*[!/] && ${BASH_SOURCE[0]} != *\\* ]]; then
+  # shellcheck source=/dev/null
+  . "${BASH_SOURCE[0]%/*}/merge-gates.sh"
+else
+  # shellcheck source=/dev/null
+  . "$(dirname "${BASH_SOURCE[0]}")/merge-gates.sh"
+fi
 
 # merge_forward_entry_valid <e>: rc 0 iff <e> is an exact repo-relative file path —
 # non-empty, no leading /, no drive letter, none of * ? [, and no empty, . or ..
@@ -193,17 +202,10 @@ merge_forward_listed() {
 }
 
 # merge_forward_gate <issue_dir>: sets MF_GATE_LINE (the 1-based line number). rc 0 when
-# a line of <issue_dir>/mr.md mentions a merge gate, 1 when none does, 2 when it cannot
-# tell (mr.md missing, or grep exited >= 2). This is the one home #911 replaces.
+# a line of <issue_dir>/mr.md mentions a merge gate outside HTML comments and code
+# fences, 1 when none does, 2 when it cannot tell (mr.md missing or unreadable). #911
+# narrowed it; the scan is merge_gates_mention (lib/merge-gates.sh).
 # shellcheck disable=SC2034  # MF_GATE_LINE is the return channel
 merge_forward_gate() {
-  local f="$1/mr.md" out="" rc=0
-  MF_GATE_LINE=""
-  [[ -f "$f" ]] || return 2
-  out="$(LC_ALL=C grep -n -i -m1 -F 'merge gate' "$f")" || rc=$?
-  case "$rc" in
-    0) MF_GATE_LINE="${out%%:*}"; return 0 ;;
-    1) return 1 ;;
-    *) return 2 ;;
-  esac
+  MF_GATE_LINE="$(merge_gates_mention "$1/mr.md")" || return $?
 }

@@ -6,6 +6,9 @@
 # (self-marks the step [-] with a logged reason — the acceptance criterion is
 # that a non-C project never needs a manual skip).
 # No sub-step tracking in the checklist (spec §18).
+# A family that exits non-zero reopens the step (#692): its row goes back to [ ], so an
+# [x] from an earlier run does not stand over a failed one. A [!] row stays [!], because
+# unstuck.sh needs it to clear STUCK. The exit status is the family's own.
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -52,18 +55,19 @@ self_num="$(checklist_step_num_by_name "$issue_dir/checklist.md" analyze)" || di
 
 # #55: analyzer family. Absent or explicitly empty ⇒ cmake (byte-compatible
 # with pre-knob behavior); anything else unknown dies before any analyzer,
-# state write, or checklist mark.
-mode="$(config_get_project_field "$project" analyze 2>/dev/null || true)"
-[ -n "$mode" ] || mode="cmake"
+# state write, or checklist mark, and so does a key that cannot be read (#692).
+mode="$(config_analyze_family "$project")" \
+    || die "cannot read the analyze key of [project.$project] in $(config_path) (legal: cmake | shellcheck | none)"
 
+rc=0
 case "$mode" in
 cmake)
-    "$DEVAGENT_ANALYZE_STATIC"     "$project" "$issue_arg"
-    "$DEVAGENT_ANALYZE_SANITIZERS" "$project" "$issue_arg"
+    { "$DEVAGENT_ANALYZE_STATIC" "$project" "$issue_arg" \
+        && "$DEVAGENT_ANALYZE_SANITIZERS" "$project" "$issue_arg"; } || rc=$?
     log_line="static + sanitizers complete"
     ;;
 shellcheck)
-    "$DEVAGENT_ANALYZE_SHELLCHECK" "$project" "$issue_arg"
+    "$DEVAGENT_ANALYZE_SHELLCHECK" "$project" "$issue_arg" || rc=$?
     log_line="shellcheck (diff-scoped) complete; sanitizers skipped: none exist for bash (bats suite is the dynamic coverage)"
     ;;
 none)
@@ -77,6 +81,25 @@ none)
     die "unknown analyze value '$mode' for project '$project' (legal: cmake | shellcheck | none)"
     ;;
 esac
+
+# #692: the failed run. last_step is left alone. Each write runs in a subshell, because
+# its die would otherwise replace the family's exit status.
+if [ "$rc" -ne 0 ]; then
+    if [ "$(checklist_step_state_by_name "$issue_dir/checklist.md" analyze || true)" = "!" ]; then
+        outcome="stays [!]"
+    elif (
+        checklist_mark_by_name "$issue_dir/checklist.md" analyze " "
+    ); then
+        outcome="is pending [ ]"
+    else
+        warn "step $self_num (analyze) could not be reopened in $issue_dir/checklist.md: its mark does not describe this failed run (#692)"
+        exit "$rc"
+    fi
+    ( log_append "$issue_dir" analyze "failed: the $mode family exited $rc; this step $outcome${NOTE:+ — $NOTE}" ) \
+        || warn "the failed run could not be logged in $issue_dir/checklist.md (#692)"
+    info "step $self_num (analyze) $outcome: the $mode family exited $rc"
+    exit "$rc"
+fi
 
 state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "analyze"
 checklist_mark_by_name "$issue_dir/checklist.md" analyze x

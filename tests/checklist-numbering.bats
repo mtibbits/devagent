@@ -222,26 +222,27 @@ CL
 
 @test "numbering: each terminal path self-marks once, by its own step name (#885)" {
     # One checklist_mark_by_name per terminal path (success [x] or auto-skip [-]),
+    # and analyze has a third: the reset to " " when its family failed (#692),
     # each naming the script's OWN step; commit's two success tails share
     # finish_step, so its count is the [x] epilogue plus the [-] skip. mergemr's
     # three are its [-] skip, its one [x] (_done) and its one "?" wait (_wait).
     # branch's create and its two reuse tails (#1076, #944) share _finish, so its count is one.
-    declare -A EXPECT=( [pull]=1 [branch]=1 [commit]=2 [analyze]=2 \
+    declare -A EXPECT=( [pull]=1 [branch]=1 [commit]=2 [analyze]=3 \
                         [ship]=2 [mergetoall]=3 [mergemr]=3 [cleanup]=1 )
     local f hit n total=0
     for f in "${!EXPECT[@]}"; do
         n=0
         while IFS= read -r hit; do
             n=$((n + 1))
-            [[ "$hit" =~ ^checklist_mark_by_name\ \"\$issue_dir/checklist\.md\"\ ([a-z]+)\ ([x-]|\"\?\")$ ]] \
+            [[ "$hit" =~ ^checklist_mark_by_name\ \"\$issue_dir/checklist\.md\"\ ([a-z]+)\ ([x-]|\"\?\"|\"\ \")$ ]] \
                 || _die "$f.sh: malformed self-mark: $hit"
             [ "${BASH_REMATCH[1]}" = "$f" ] || _die "$f.sh: self-mark names '${BASH_REMATCH[1]}', not '$f': $hit"
-        done < <(grep -oE 'checklist_mark_by_name "\$issue_dir/checklist\.md" [^ ]+ [^ ]+$' \
+        done < <(grep -oE 'checklist_mark_by_name "\$issue_dir/checklist\.md" [^ ]+ ([^ ]+|" ")$' \
                      "$PLUGIN_ROOT/scripts/$f.sh" || true)
         [ "$n" -eq "${EXPECT[$f]}" ] || _die "$f.sh: expected ${EXPECT[$f]} self-marks, found $n"
         total=$((total + n))
     done
-    [ "$total" -eq 15 ] || _die "expected 15 script self-marks, found $total"
+    [ "$total" -eq 16 ] || _die "expected 16 script self-marks, found $total"
     # mergetoall's red-CI [!] and every mergemr stop go through checklist-stuck by name too.
     grep -qF 'checklist-stuck.sh" --name mergetoall ' "$PLUGIN_ROOT/scripts/mergetoall.sh" \
         || _die "mergetoall.sh: red-CI stuck mark is not by name"

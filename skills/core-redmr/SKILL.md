@@ -46,9 +46,12 @@ everything from disk and state:
    default `templates/redteam_mr.md`) and prints the resolved source path plus
    its content. Read it and run every check it specifies. Halt-and-report if it
    cannot be resolved; never attack with less and stay silent about it.
-4. Get the code under attack: `branch` and `baseline_sha` from state, then work
-   the literal diff spec `<baseline_sha>..HEAD` in the project's `source_dir`.
-   Attack the diff itself, never a description of it.
+4. Get the code under attack. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue dir's basename), then work the literal diff spec
+   `<baseline_sha>..HEAD` with `git -C "<tree>"`, both values from its lines.
+   When it exits non-zero, or `baseline_sha=` is empty, halt and report: never
+   attack another tree. Attack the diff itself, never a description of it.
 5. **A re-check.** When the invoking session says `mode: recheck`, it also
    names the previous report, the fix range `<prev_head>..HEAD` and any
    answered operator records: follow your system prompt's `## Re-check`, not a

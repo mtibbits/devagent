@@ -261,6 +261,11 @@ devagent_config_set_bool() { _devagent_toml set-bool "$1" "$2" "$3"; }
 devagent_config_set_int()  { _devagent_toml set-int  "$1" "$2" "$3"; }   # bare integer, e.g. suite_jobs (#593)
 devagent_config_unset()    { _devagent_toml unset    "$1" "$2"; }
 
+_set_analyze() {  # $1 = knob value; inserted INSIDE [project.X] (an append would
+                  # land in [..issue_workflow] and silently test the cmake path)
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.analyze" "$1"
+}
+
 # --- #335: checklist step helpers --------------------------------------------
 # checklist.md is not a toml, so sed is allowed internally (outside the AC
 # canary); the grep guard supplies the fail-loud property a bare `sed -i` lacks.

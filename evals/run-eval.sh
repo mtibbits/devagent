@@ -88,11 +88,13 @@ printf '%s' "$input_lines"
 if [ "$has_diff" -eq 1 ]; then
   echo "IMPORTANT: treat '$fixture_abs/diff.patch' as the ENTIRE 'baseline..HEAD'"
   echo "diff. Do NOT run git — there is no branch; the patch file IS the change."
+  echo "Do not run issue-context.sh either: the fixture stands for its tree and baseline."
 fi
 if [ "$skill" = "core-preship" ]; then
   echo "Score verifications 1-3 only (acceptance criteria, findings-applied-&-"
-  echo "committed, push-preview). SKIP verification 4 (preship-evidence.sh) and 5"
-  echo "(spec-touch): this fixture has no suite-count artifact or spec tree."
+  echo "committed, push-preview). SKIP verification 4 (preship-evidence.sh), 5"
+  echo "(spec-touch) and 6 (owed checks gated): this fixture has no suite-count"
+  echo "artifact or spec tree, and its recorded baseline predates 6."
 fi
 echo
 echo "Produce the skill's judgment (verdict + findings) exactly as the skill"

@@ -86,8 +86,9 @@ fi
 # --- #782: requires green CI. After the auto-skips (a skip reads nothing) and before
 # the #26 preflight and the permission gate (a non-green read fetches nothing and
 # prompts nothing, so DA_YES cannot bypass it). No mr_url → no MR → no CI to gate (D2).
-# Red marks its own row [!] by name (the current step may be an earlier row); hold exits 1 so
-# next.sh's #558 advance guard never sees an unmarked exit 0.
+# Red marks its own row [!] by name (the current step may be an earlier row); a hold exits
+# ci-hold (#1086), so a launcher can tell it from a failure and next.sh's #558 advance
+# guard never sees an unmarked exit 0. next.sh passes a step's status on.
 . "$DEVAGENT_ROOT/scripts/lib/ci.sh"
 mr_url="$(state_ctx_get "$project" mr_url "$issue_arg" 2>/dev/null || true)"
 if [ -n "$mr_url" ]; then
@@ -95,14 +96,30 @@ if [ -n "$mr_url" ]; then
     if [ "$CI_GATE" != off ]; then
         ci_read "$project" "$issue_arg" "$mr_url"
         ci_report "$issue_dir"
+        # #1086: ci_verdict reads a closed MR as nothing to gate, which holds for next's
+        # report but not here: its PR was rejected. Before the head comparison below, so
+        # a stale branch does not hide the reason. mergemr rule 4 is step 20's own stop.
+        if [ "$CI_RESULT" = closed ]; then
+            # A re-run after the squash: the merge stands, so the row keeps its [x].
+            if [ "$(checklist_step_state_by_name "$issue_dir/checklist.md" mergetoall || true)" = x ]; then
+                echo "mergetoall: PR closed unmerged; step 19 is already done, so this run merged and marked nothing" >&2
+                exit 1
+            fi
+            closed_why="PR closed unmerged; nothing was merged into $all_prs. If you reopen it, run /devagent:unstuck and re-run this step. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark"
+            echo "mergetoall: $closed_why" >&2
+            bash "$DEVAGENT_ROOT/scripts/checklist-stuck.sh" --name mergetoall "$issue_dir" "$closed_why" || true
+            exit 1
+        fi
         ci_verdict
         case "$CI_VERDICT" in
             red)
                 bash "$DEVAGENT_ROOT/scripts/checklist-stuck.sh" --name mergetoall "$issue_dir" "$CI_LINE" || true
                 exit 1 ;;
             hold)
+                # Launchers match this line whole: keep it as it is.
                 echo "mergetoall: not merging until CI is green; nothing was marked" >&2
-                exit 1 ;;
+                hold_code="$(trust_exit_code ci-hold)" || die "the exit table has no ci-hold row"
+                exit "$hold_code" ;;
             proceed) ;;
             *) die "mergetoall: unexpected CI verdict '$CI_VERDICT'; nothing was marked" ;;
         esac

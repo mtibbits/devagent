@@ -23,14 +23,15 @@ Questions, holds, answers and Stops follow
 before you ask, stop on a Stop entry, or act on an answer.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
-2. Verify state file has a `baseline_sha` (needed to diff actual
-   against plan). If absent, it is a Stop (`## Halt and ask if`): the
-   operator runs branch first —
+2. Verify the issue has a baseline (needed to diff actual against plan). Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue directory's name). A non-zero exit or an empty
+   `baseline_sha=` line is a Stop (`## Halt and ask if`) —
    UNLESS the issue's ACTIVE revision block (the last `## Revision N`;
    earlier blocks may predate a #537 retier) does not contain the branch
    step (step 8), as in the research and oneshot checklists.
    A prerequisite whose producing step is absent from the issue's checklist is N/A, not a halt:
-   skip this check and proceed without a diff baseline.
+   skip this check, the call included, and proceed without a diff baseline.
 3. **Oneshot verify beat — classify the repo footprint (#595).** When
    `checklist.md`'s `Template:` header is `oneshot`, run the boundary check.
    `$project` is the project resolved in item 1; `$ISSUE_ID` is the issue
@@ -111,8 +112,8 @@ them all.
 
 ## Halt and ask if
 
-- Stop: the state file lacks `baseline_sha` **and** the branch step (8) is present in the
-  issue's checklist (run `/devagent:branch`). If the checklist omits branch
+- Stop: item 2's call exits non-zero or prints no baseline **and** the branch step (8) is present in the
+  issue's checklist (do what its `fix:` lines say, or run `/devagent:branch`). If the checklist omits branch
   (research), the baseline is N/A — do not halt. Stop as operator-questions.md
   says.
 - Stop: imPlan.md lacks `## Definition of done` section **and** the draft step (2)

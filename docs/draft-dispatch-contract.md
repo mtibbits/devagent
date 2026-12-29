@@ -92,18 +92,21 @@ conversation".
    rounds) — distilled from `$NOTE`, the conversation's constraints,
    and any scope answers. The dispatch prompt carries NO
    conversation transcript; its content is: the absolute paths of
-   `issue.md` and `intent.md`, the project source repo directory,
+   `issue.md` and `intent.md`, the issue's tree (the `tree=` line of
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`,
+   `<Issue-N>` being the issue directory's basename),
    `$NOTE` verbatim, the output path `<issue-dir>/imPlan.md`, the
    contract duties the planner must honor (provenance header grammar,
-   the question-return protocol, the house plan shape, and the draft
+   the question-return protocol, the house plan shape, the draft
    command's Plan budget, which overrides writing-plans' complete-code
-   rule) — and, when
-   `pending_comments_file` is set in state, that file's path as a
+   rule, and rule 8's whole register read) — and, when that call's
+   `pending_comments_file=` line is not empty, that file's path as a
    REQUIRED input (the Phase-6 revision flow; a re-draft that omits
    it silently drops reviewer feedback). After improve's re-draft (while a `redraft:` Log entry follows improve's
    last `round:` entry, in every dispatch round, not only the first; spec
    §5.2), the report of the run that line names, `analysis/<date>-improve-run<R>.md`, is a REQUIRED input
-   too: its findings are why the plan is drafted again.
+   too: its findings are why the plan is drafted again. When the call exits
+   non-zero, do not dispatch: print its stderr and stop.
 3. **Question-return protocol (ask-don't-guess, dispatched).** A
    dispatched planner cannot ask the operator anything. If packaged
    intent leaves a load-bearing gap, the planner writes the plan with
@@ -148,3 +151,22 @@ conversation".
 7. **Generalization note.** The other thinking-class steps (9/10/11/14)
    can adopt this contract later; draft is the payoff case and the
    only carrier today.
+8. **The whole register.** The planner resolves the pothole register itself, with
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show potholes`.
+   `${CLAUDE_PLUGIN_ROOT}` is the directory that holds this file's `docs/`: write
+   its path out. Read all of it. Run the command above on its own. When its
+   output is too large for a command result, the result shows only a preview and
+   names the file that holds the whole output: read that file with the Read tool
+   and `allow_large: true`. If that is refused or comes back short, read consecutive
+   pages with `offset` and `limit`, each starting at the line after the last one,
+   to the final line. Never cut lines short, sample the file, or search it instead
+   of reading it.
+   The plan's `## Potholes considered` starts with one line, at the start of its
+   line, in one of two forms (#1355):
+   `Pothole register: read whole, <N> entries` or
+   `Pothole register: not read whole: <reason>`.
+   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
+   showed all of it, the number of its lines that start `- `. If you could not
+   read all of it, write the second form with the reason, head the list of
+   matches `Matches (incomplete):`, and finish the plan. The improve step's own
+   whole read is the backstop.

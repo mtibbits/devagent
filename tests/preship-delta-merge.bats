@@ -162,6 +162,15 @@ bats_require_minimum_version 1.5.0
     _delta 13
 }
 
+@test "#911 mode full: the change list holds scripts/lib/merge-gates.sh" {
+    _passed
+    [ -f "$DEVAGENT_ROOT/scripts/lib/merge-gates.sh" ]
+    _fix scripts/lib/merge-gates.sh
+    _pvh pin
+    _mode
+    _full "the change list holds scripts/lib/merge-gates.sh"
+}
+
 @test "#1241 mode full: git <subcommand> exited <rc>" {
     _passed
     _fix src/fix.sh

@@ -70,7 +70,9 @@ No answer lets this step claim something untrue.
    1. The tree is `<dir>` in the output of
       `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --tree`,
       the issue's recorded worktree: the main checkout shows no commit of an
-      issue that is worked in a worktree. The commits are
+      issue that is worked in a worktree. `<baseline_sha>` is the `baseline_sha=` line of
+      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+      (`<Issue-N>` is the issue directory's name). The commits are
       `git -C "<dir>" log --no-merges --abbrev=12 --format='%h %s' <baseline_sha>..HEAD`.
       Uncommitted work counts too, because a tier with no implement row
       (docs-only) reaches document before commit:

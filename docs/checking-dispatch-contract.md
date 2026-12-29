@@ -21,7 +21,7 @@ Per-step deltas each wrapper supplies (nothing else varies):
 | `<SKILL>` | rc-2 fork-prompt skill — `core-improve` / `core-redmr` / `core-preship` |
 | `<INPUTS>` | rung-3 path-packaging list (the artifacts the prompt names) |
 | `<TEMPLATE-RES>` | rung-3 self-resolution clause (potholes / `redteam_mr` / none) |
-| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class improve --kind <kind>`, with `--prev` for a re-check / `--class redmr --kind <kind>`, with `--prev` for a re-check / `--class preship`) |
+| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class improve --kind <kind>`, with `--prev` for a re-check and never `--adopted`: rung 6 adopts a new report / `--class redmr --kind <kind>`, with `--prev` for a re-check / `--class preship`) |
 | `<REJECT-SLUG>` | rung-6 rejected-artifact filename slug (`improve` / `redmr` / `preship`) |
 
 **Runs and re-checks (improve and redmr, spec §5.2).** A run is one checker report
@@ -93,8 +93,9 @@ pass (docs/fix-recheck-rounds.md, The wave).
    parameter — it is not a legal value and fails validation.
 
 3. **Package inputs as paths, not conversation.** The dispatch prompt contains
-   only: the project name, the project source repo directory, the output
-   artifact path, the `model:` value to stamp, and this step's inputs —
+   only: the project name, the issue's tree (the `tree=` line of
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`),
+   the output artifact path, the `model:` value to stamp, and this step's inputs —
    `<INPUTS>`. `<TEMPLATE-RES>` Do NOT paste your recollection of
    the change, prior findings, or summaries into the prompt — deriving
    everything from disk is exactly what the dispatch exists to enforce (a
@@ -104,6 +105,11 @@ pass (docs/fix-recheck-rounds.md, The wave).
    the fix range `<prev_head>..HEAD` the same way. A delta preship (a project
    with `[project.<name>.preship] delta = true`) names `.preship-delta` and
    the bound report as paths and pastes neither.
+   `<Issue-N>` is the issue directory's basename, and `<baseline_sha>` in
+   `<INPUTS>` is that call's `baseline_sha=` line. Run the call afresh for each
+   dispatch, because a rebaseline moves the value. When it exits non-zero, or
+   `<INPUTS>` has a diff spec and `baseline_sha=` is empty, dispatch nothing,
+   print its stderr and stop the step.
 
 4. **Mandatory artifact header.** First lines: `context: subagent` (always —
    a fork IS a subagent context; `context: inline` only on the degraded path

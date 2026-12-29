@@ -30,6 +30,20 @@ before you ask, stop on a Stop entry, or act on an answer.
    prerequisite whose producing step is absent from the issue's checklist or
    legitimately self-skipped is **N/A**: skip this check and proceed, do not
    halt. Otherwise a missing `analysis/` is a Stop (`## Halt and ask if`).
+
+   Then check that the scan finished (#692). It is a Stop when the project's
+   family is `shellcheck` and the newest shellcheck artifact is not a completed
+   scan, whatever mark step 13 carries, a `[-]` set by hand included; never take
+   counts from an earlier-dated artifact. The family is `analyze` in the
+   project's table of `config.toml`; absent means `cmake`, and a value that is no
+   known family, or that cannot be read, counts as `shellcheck` here, as preship
+   refuses it too. A completed scan has
+   `shellcheck: exit=0` or `shellcheck: exit=1` as its first line that starts
+   `shellcheck:`, and a line that starts `NEW findings:` after it; with no
+   `shellcheck:` line, a `NEW findings:` line follows the `scope:` line. A later
+   line that starts `shellcheck: aborted (` means it did not complete. Under any
+   other known family, quote no shellcheck counts and do not halt. This comes before
+   both questions, so it holds for `keep` too.
 3. Verify actualWork.md exists. If not, it is a Stop (`## Halt and ask if`).
 4. Invoke `core-draft-mr`. The skill reads a recorded answer, settles both
    questions before `mr.md` is written, acts, logs the acted-on entry, and
@@ -104,7 +118,7 @@ there is no artifact and nothing to ask.
     ## Options
 
     - `rewrite` (recommended) Save it beside as mr-replaced.md, then write a new body.
-    - `keep` Use the body that is there and renew only its Evidence block, after a fresh run of the suite. A stale count in it stops the step.
+    - `keep` Use the body that is there and renew its Evidence block, after a fresh run of the suite; missing Merge gate lines are added. A stale count in it stops the step.
     - `stop` Mark draftmr stuck and leave the body as it is.
 
     ## Evidence
@@ -124,8 +138,9 @@ write a new body, with no question.
   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --save-replaced --file mr.md`,
   which prints the copy's path. Any other exit than 0 is a Stop (`## Halt and
   ask if`), never an unsaved overwrite. Log the acted-on entry, then do the
-  skill's items 1 to 7.
-- `keep`: items 1 to 5 are skipped, and the body is not written again. The
+  skill's items 1 to 7, item 4a's copy of the gate lines first.
+- `keep`: items 1 to 5 are skipped, except that item 4a's missing `open:` lines
+  are added, and the body is not written again. The
   answer stands only under the same `Note:` line, as draft's `keep` does, and
   only while `claims-check.sh` exits 0: when a `keep` was already acted on and
   the check exits 3, ask again, with the stale lines in the Impediment. The
@@ -141,14 +156,17 @@ write a new body, with no question.
      way the step asks again. Exit 1 or 2: the script-exit Stop.
   3. Of item 6, run the suite call. In the Evidence block that is there,
      replace the `born-red:` line and the `analyzer:` lines with the ones item
-     6 derives now (the old ones are removed, never added to); then the stamp
+     6 derives now (the old ones are removed, never added to). Add the
+     `open:` lines that item 4a finds missing, under a new `## Merge gates`
+     heading between Testing and Evidence when the body has none; then the stamp
      call, and item 7. A body with no Evidence block stays as it is, with the
-     stamper's warning. With `list-in-mr`, the findings list is the one other
-     addition.
+     stamper's warning. With `list-in-mr`, the findings list is added
+     too. Nothing else in the body changes.
   4. Run `claims-check.sh` again, with the same exits: only now can it compare
      a suite total with the run.
   5. The step's own log line says what happened:
-     `mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
+     `mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`. When
+     step 3 added gate lines, log a second line, `merge gates added: <n>`.
 - `stop`: as the reference says.
 
 ## Halt and ask if
@@ -158,6 +176,11 @@ write a new body, with no question.
   `/devagent:analyze`). If the checklist
   omits analyze (docs-only) or step 13 self-skipped (`analyze = "none"`, #55),
   analyze is N/A — do not halt. Stop as operator-questions.md says.
+- Stop: the configured family is `shellcheck` and the newest shellcheck
+  artifact is not a completed scan (#692): step 13 failed, whatever its
+  checklist mark says. Re-run `/devagent:analyze`; never take counts from an
+  earlier-dated artifact. Under any other known family, quote no
+  shellcheck counts and do not halt. Stop as operator-questions.md says.
 - Stop: actualWork.md is missing (run `/devagent:document`). Stop as
   operator-questions.md says.
 - Stop: a Workflow item stops on a script's exit; its stderr is the reason. A

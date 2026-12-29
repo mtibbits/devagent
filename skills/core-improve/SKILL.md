@@ -54,9 +54,25 @@ everything from disk and state:
    That prints the UNION of the register's layers (#611: plugin seed + the
    shared workflow register + this project's register, `# layer:` markers when
    more than one is present; a `## ` heading may appear once per layer — treat
-   every copy as one section). Halt-and-report in your artifact if it cannot
-   be resolved; reading the plugin seed alone is checking with less — never do
-   it silently.
+   every copy as one section).
+
+   Read all of it. Run the command above on its own. When its output is too large
+   for a command result, the result shows only a preview and names the file that
+   holds the whole output: read that file with the Read tool and
+   `allow_large: true`. If that is refused or comes back short, read consecutive
+   pages with `offset` and `limit`, each starting at the line after the last one,
+   to the final line. Never cut lines short, sample the file, or search it instead
+   of reading it.
+
+   Then write one line right after the count line under `## Summary`, not on a
+   re-check: `Pothole register: read whole, <N> entries` or
+   `Pothole register: not read whole: <reason>`. `<N>` is what
+   `grep -c '^- ' <that file>` prints, or, when the result showed all of it, the
+   number of its lines that start `- `. If the command fails, or you did
+   not read every line, write the second form with the reason and stop the
+   tripwire there: judge no trigger and report no pothole finding from the part
+   you read. Reading the plugin seed alone is checking with less — never do it
+   silently.
 4. **Spike tripwire (#536) — only on a `spike: required` issue** (checklist row 3 is
    not `[-]`; unflagged issues that merely declare unknowns do NOT fire this):
    - a declared `## Load-bearing unknowns` entry with NO matching verdict in
@@ -66,8 +82,11 @@ everything from disk and state:
      (the plan still rides a bet measurement broke).
    The `U<N> (Task <M>)` back-reference is what makes "task depends on unknown"
    mechanically evaluable — without it this item would be unevaluable, i.e. dead.
-5. Verify the plan's claims against the project source repo at HEAD — read the
-   files the plan says it will touch; check them cold.
+5. Verify the plan's claims against the issue's tree at HEAD, the `tree=` line of
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue dir's basename) — read the files the plan says it will
+   touch; check them cold. Empty `branch=` and `baseline_sha=` lines are normal
+   before the branch step; when the call exits non-zero, halt and report.
 6. Write nothing. Produce the three finding categories + the pothole tripwire
    per your system prompt and RETURN the complete artifact body as your final
    message. The invoking session writes it to

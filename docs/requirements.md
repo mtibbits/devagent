@@ -300,7 +300,9 @@ tracker.
 - FR-17: The draft step writes the implementation plan `imPlan.md`, with
   preconditions that dispose of every stale input, declared load-bearing
   unknowns, the matching potholes and any pending reviewer feedback, and
-  records the issue's type and short title for the branch and commit.
+  records the issue's type and short title for the branch and commit. The
+  planner reads the whole pothole register and the plan says whether it did;
+  after a partial read the matches are marked incomplete (#1355).
   {refines: SR-1}
 - FR-18: When a thinking-class model tier is configured, devagent hands the
   operator's intent to a dispatched planner through `intent.md`, answers its
@@ -326,7 +328,9 @@ tracker.
   rounds: the plan is fixed and checked again, for three rounds plus the
   operator's grants; the step asks the operator at the cap, when a fix
   changes nothing, and at once for a finding that needs an AC or scope
-  change (#929). {refines: SR-15}
+  change (#929). A first run that did not read the whole pothole register is
+  stopped before it is recorded, and the run that replaces it is a first run
+  again (#1355). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and asks before it prunes the
   plan to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
@@ -376,7 +380,9 @@ tracker.
   new findings without failing on them. {refines: SR-3}
 - FR-32: The analyze step fails, and stays unmarked, when an analyzer or a
   sanitizer leg fails, is truncated or overruns its time budget; it never
-  records such a run as zero findings. It names each tool's version in its
+  records such a run as zero findings. A failed re-run clears an earlier
+  completion mark, and preship refuses an unfinished shellcheck scan while
+  that family is configured. It names each tool's version in its
   output, and skips itself with a logged reason for a project whose analyzer
   family is none. {refines: SR-18}
 
@@ -385,7 +391,9 @@ tracker.
 - FR-33: The draftmr step writes the MR body from the MR template, and a
   script stamps its evidence block (suite, files, platform) from a fresh
   test-suite record; it refuses to stamp evidence that does not describe
-  HEAD. {refines: SR-18}
+  HEAD. It writes an open merge-gate line for each check owed before the
+  merge that only the operator can make, a merge condition set in the plan
+  or in the operator's recorded answers included. {refines: SR-18}
 - FR-34: The review step runs a code review of the branch diff in a fresh
   context and saves the report under a header naming its context and model.
   A blocking finding is fixed on the branch and re-checked in rounds before
@@ -407,15 +415,18 @@ tracker.
   heads each checking step's report with its provenance (subagent or inline,
   and the model), rejects a garbled report, re-dispatches once, and then
   marks the step stuck. An improve report is linted for its count line and,
-  on a re-check, its ledger of the previous bugs, in either context (#929).
+  on a re-check, its ledger of the previous bugs, in either context (#929);
+  a first run's report also for the line that says whether the pothole
+  register was read whole (#1355).
   A review report is linted for its `<B> blocking` count line and a redmr
   report for its Summary count line and tagged findings, each with its
   re-check ledger, in either context (#930).
   {refines: SR-15}
 - FR-38: The preship step pins the branch head and checks in a fresh
   context that the committed branch meets every acceptance criterion,
-  contains every blocking finding's fix, and carries a spec change for each
-  spec-relevant surface it touches. A pass records the verified head; a
+  contains every blocking finding's fix, carries a spec change for each
+  spec-relevant surface it touches, and has a merge-gate line for each
+  operator check still owed. A pass records the verified head; a
   failure marks the step stuck. A project may opt in to re-recording the
   head without a fresh check after a merge-forward that only re-applies
   git's own merge of the base, plus keeping both sides of a conflict in a
@@ -458,11 +469,13 @@ tracker.
   project's local all-PRs branch. When an MR is recorded and the project's
   CI gate is not off, it proceeds only on green CI, or on no checks after a
   grace period, and only when the local branch is the head CI checked; red
-  CI marks it stuck with the failing line. Its optional push of that branch
+  CI marks it stuck with the failing line, and so does an MR that was closed
+  unmerged, with the reason. While CI is unfinished or unreadable it marks
+  nothing and exits with a code of its own. Its optional push of that branch
   has a time limit, and an expired push counts as a failed one: a warning.
   It does not close the PR. {refines: SR-1}
-- FR-44: The mergemr step merges the PR only when the project's merge gate
-  is exactly `true` and only at the head preship verified, or at a head
+- FR-44: The mergemr step merges the PR only when the project's merge
+  permission is exactly `true` and only at the head preship verified, or at a head
   re-recorded after such a merge-forward, the latter only on green CI. When
   the PR conflicts with its base, it names the conflicted paths and the
   cheaper remedy when that remedy applies. It does not merge a head it
@@ -471,7 +484,8 @@ tracker.
   already handed to the forge's auto-merge or merge queue is left to the
   forge. Otherwise it marks its row waiting until the PR is merged elsewhere,
   decides at once, never polls, and waits while a recorded dependency is
-  unmerged.
+  unmerged. It also waits while a merge gate in the MR body is open or cannot
+  be read, and then turns off an auto-merge already armed on the forge.
   {refines: SR-1}
 - FR-45: A squash merge carries the PR's closing references and its
   commits' sign-off and co-author lines. {refines: SR-1}
@@ -1016,6 +1030,10 @@ Partly delivered. A requirement here that is not built yet starts with
   commit, tree and branch it measured in its artifact. It refuses to run from another
   checkout of the project, and preship refuses an artifact taken on another branch,
   with or without an Evidence block. {refines: SR-18}
+- FR-153: Every model-run step takes the issue's tree, branch, baseline and pending
+  review comments from one read-only command, which refuses a recorded worktree
+  that is gone and a finished branch step with no recorded baseline; a step stops
+  on its refusal and never skips. {refines: SR-18}
 - FR-135: (Planned.) Every project-resolving entry point rejects a project name that is
   not configured before it writes any state, refuses a stale project value
   left in the session environment, and resolves the right project from a
@@ -1202,7 +1220,8 @@ Partly delivered. A requirement here that is not built yet starts with
 - EI-19: Session pins: devagent reads a per-session active-project pin and
   active-issue pin that take precedence over the shared pointer.
 - EI-20: Refusal exit codes: devagent's trust, quarantine and leak-gate
-  refusals use stable exit codes that a polling caller keys on.
+  refusals use stable exit codes that a polling caller keys on. A step held on
+  the MR's CI has a code in the same table.
 - EI-21: Issue-body workflow flags and labels: devagent reads the tier,
   research, spike and model-steering keys from an issue body's
   `## Workflow flags` block, and model steering from the issue's labels.

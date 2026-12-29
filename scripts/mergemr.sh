@@ -13,7 +13,9 @@
 # whatever merge_mr says. A diff (baseline_sha..verified_head) that can change what
 # those checks measure (a workflow file, a required_checks_paths path, a Git Bash tag
 # line: lib/selfcert.sh) stops just before the merge call until the operator
-# acknowledges it for that head (rule 21); rules 8 and 12 report it.
+# acknowledges it for that head (rule 21); rules 8 and 12 report it. An open or
+# unreadable line under `## Merge gates` in <issue-dir>/mr.md, a check only the operator
+# can make, makes it wait (rule `gate`, #911, between 7 and 8), whatever merge_mr says.
 #
 # It marks its own row BY NAME and ends one of four ways:
 #   [x] merged, [-] ship was skipped   exit 0 (also writes last_step/last_step_name)
@@ -54,6 +56,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/merge-forward.sh"   # #1125: rule 14's light remedy, rule 17
 # shellcheck source=/dev/null
 . "$DEVAGENT_ROOT/scripts/lib/selfcert.sh"        # #1097: rule 21's scan and acknowledgment
+# shellcheck source=/dev/null
+. "$DEVAGENT_ROOT/scripts/lib/merge-gates.sh"     # #911: rule gate
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
@@ -170,9 +174,11 @@ _on_merge() {
         " — no merge marker written; a direct /devagent:mergemr run or the next sync retries it"
 }
 
-# _merged <log message>: [x], on_merge, the next-step hint; exit 0.
+# _merged <log message>: [x], on_merge, the next-step hint; exit 0. A gate that still
+# held (#911) is named in the log line: the PR merged elsewhere, unverified.
 _merged() {
-    _done "$1"
+    _gate_log
+    _done "$1${MG_REASON:+ with $MG_REASON}"
     _on_merge
     checklist_print_next_hint "$cl" "$project" "$issue_arg"
     exit 0
@@ -282,18 +288,46 @@ _selfcert_scan() {
     esac
 }
 
-# _logged_since_head <message>: rc 0 when a `mergemr:` log line written since the head
-# was last recorded (the `verified_head` line preship's record and forward log) is
-# <message>. It reads every such line, not the last one, which a later wait or stop
-# displaces.
-_logged_since_head() {
-    _MSG="$1" awk '
+# _logged_since <reset> <message>: rc 0 when a `mergemr:` log line written after the last
+# Log entry whose `<step>: <text>` starts with the regex <reset> is <message>. It reads
+# every such line, not the last one, which a later wait or stop displaces.
+_logged_since() {
+    _RESET="^- [0-9-]+ [0-9:]+  $1" _MSG="$2" awk '
         /^## Log/ { p = 1; next } /^## / { p = 0 } !p { next }
         { sub(/\r$/, "") }
-        /^- [0-9-]+ [0-9:]+  (preship|forward): verified_head / { hit = 0; next }
+        $0 ~ ENVIRON["_RESET"] { hit = 0; next }
         { line = $0 }
         sub(/^- [0-9-]+ [0-9:]+  mergemr: /, "", line) && line == ENVIRON["_MSG"] { hit = 1 }
         END { exit !hit }' "$cl"
+}
+# _log_once <reset> <message>: log <message> unless _logged_since finds it.
+_log_once() { _logged_since "$1" "$2" || log_append "$issue_dir" mergemr "$2"; }
+
+# _gate_log (#911): log each met and waived gate once per revision.
+_gate_log() {
+    local g
+    for g in "${MG_DONE[@]+"${MG_DONE[@]}"}"; do
+        _log_once 'revise: ' "merge gate $g"
+    done
+}
+# _gate_rule (#911): under /devagent:next nobody reads commands/mergemr.md, so the
+# operator-only rule is printed with every text that names a gate; it is not logged.
+_gate_rule() {
+    echo "mergemr: gates are in $issue_dir/mr.md. An agent never flips a Merge gate to met or waived; only the operator does. Nor does an agent remove or reword an open line."
+    [ -z "$MG_OPENED" ] || echo "mergemr: the comment or fence left open starts at line $MG_OPENED of that file."
+}
+# _gate_wait <suffix> (#911): the gate's [?].
+_gate_wait() {
+    _gate_rule
+    _wait gate "$MG_REASON$1"
+}
+# _by_hand (#911): run it before a text that sends the operator to merge by hand, ahead of
+# rule gate. Sets by_hand, that text's suffix: what still holds the merge, or empty.
+_by_hand() {
+    by_hand=""
+    [ -n "$MG_REASON" ] || return 0
+    _gate_rule
+    by_hand="; before you merge, settle: $MG_REASON"
 }
 
 # _stop_unchecked <why> (#1097), rule 20: the project requires checks and this code
@@ -306,7 +340,8 @@ _stop_unchecked() {
     local names how="then run /devagent:unstuck"
     [ "${2:-}" != mark ] || how+=" and mark this step [x] with /devagent:checklist-mark"
     names="$(printf ', %s' "${REQUIRED_CHECKS[@]}")"
-    _stop 20 "CI NOT CHECKED: $1; required check ${names#, } cannot be read on this code backend; check it by hand, merge the PR by hand, $how"
+    _by_hand
+    _stop 20 "CI NOT CHECKED: $1; required check ${names#, } cannot be read on this code backend; check it by hand, merge the PR by hand, $how$by_hand"
 }
 
 R4_TEXT="PR closed unmerged. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark"
@@ -326,13 +361,18 @@ if [ "$ship_g" = - ]; then                                                   # r
     exit 0
 fi
 
+# The gates (#911): one read of a local file, for every path below. Sets MG_REASON
+# (empty: nothing holds the merge), MG_DONE and MG_OPENED.
+merge_gates_read "$issue_dir/mr.md"
+
 mr_url="$(state_ctx_get "$project" mr_url "$issue_arg" 2>/dev/null || true)"
 mr_url="${mr_url//$'\r'/}"
 if [ -z "$mr_url" ]; then                                                    # rule 2
+    _by_hand
     if [ "$merge_ok" = 1 ]; then
-        _stop 2 "no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark"
+        _stop 2 "no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark$by_hand"
     fi
-    _wait 2 "no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark"
+    _wait 2 "no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark$by_hand"
 fi
 
 # ---- other backends: one mr-state read, whatever merge_mr says -----------------------
@@ -353,7 +393,8 @@ if [ "$backend" != github ]; then
         0) ;;
         78|2)
             [ "${#REQUIRED_CHECKS[@]}" -eq 0 ] || _stop_unchecked "${backend:-(none)} has no mr-state" mark
-            _wait read "cannot read PR state on ${backend:-(none)}; merge by hand, then mark this step [x] with /devagent:checklist-mark" ;;
+            _by_hand
+            _wait read "cannot read PR state on ${backend:-(none)}; merge by hand, then mark this step [x] with /devagent:checklist-mark$by_hand" ;;
         *) _wait read "could not read PR $mr_url: $_CALL_ERR" ;;
     esac
     case "$_ST" in
@@ -361,6 +402,8 @@ if [ "$backend" != github ]; then
         closed) _stop 4 "$R4_TEXT" ;;
         draft)  _wait 5 "draft PR" ;;
         open)
+            _gate_log
+            [ -z "$MG_REASON" ] || _gate_wait ""                                 # rule gate
             [ "${#REQUIRED_CHECKS[@]}" -gt 0 ] || _wait 8 "waiting for merge (merge step supports github only)"
             ci_read "$project" "$issue_arg" "$mr_url"
             case "$CI_RESULT" in
@@ -383,7 +426,13 @@ if [ "$MV_OK" != 1 ]; then
     if [ "$CI_RESULT" = notchecked ] && [ "${#REQUIRED_CHECKS[@]}" -gt 0 ]; then
         _stop_unchecked "$_CI_REASON" mark
     fi
-    _wait read "could not read PR $mr_url: ${MV_ERR:-${_CI_REASON:-unknown error}}"
+    # Without the verb no later run can read the PR: only a merge by hand is left.
+    by_hand=""
+    if [ "$CI_RESULT" = notchecked ]; then
+        _by_hand
+        [ -z "$by_hand" ] || by_hand="; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark$by_hand"
+    fi
+    _wait read "could not read PR $mr_url: ${MV_ERR:-${_CI_REASON:-unknown error}}$by_hand"
 fi
 ci_report "$issue_dir"
 _rc_eval
@@ -452,7 +501,9 @@ _deps_check() {
         _call DEVAGENT_MERGEMR_READ_SECS 20 "$(transition_backend_sh "${r_be[$dep]}")" state-class "${r_repo[$dep]}" "${r_num[$dep]}"
         case "$_CALL_RC" in
             0) ;;
-            78|2) _wait 7 "cannot read $dep tracker state on ${r_be[$dep]}; merge order is yours: record its PR as [context.$dep].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark" ;;
+            78|2)
+                _by_hand
+                _wait 7 "cannot read $dep tracker state on ${r_be[$dep]}; merge order is yours: record its PR as [context.$dep].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark$by_hand" ;;
             *) _wait 7 "could not read $dep tracker state: $_CALL_ERR" ;;
         esac
         IFS=$'\t' read -r cls why <<<"$_CALL_OUT"
@@ -474,6 +525,47 @@ _deps_check() {
 }
 _deps_check
 
+# rule 9, the trust boundary: the PR must be on ship's target repo (config_code_target_repo,
+# ship's own rule), compared case-insensitively. An empty target is a config fault.
+# Run where a merge would come next, and by rule gate before it writes to the forge. Sets
+# pr_repo.
+_r9() {
+    _rest="${mr_url#*://}"; _rest="${_rest#*/}"
+    IFS=/ read -r _owner _name _ <<<"$_rest"
+    pr_repo="$_owner/$_name"
+    config_code_target_repo "$project"
+    if [ -z "$CODE_TARGET_REPO" ]; then
+        _stop 9 "no code_source.upstream configured for '$project'; set it, then run /devagent:unstuck"
+    fi
+    if [ "${pr_repo,,}" != "${CODE_TARGET_REPO,,}" ]; then
+        _stop 9 "PR is not on $CODE_TARGET_REPO; it is on $pr_repo. Fix mr_url or code_source, then run /devagent:unstuck"
+    fi
+}
+
+# _disable_note: turn an armed auto-merge off; _note says how that went, as the suffix of
+# rule 11's stop and of rule gate's wait.
+_disable_note() {
+    _call DEVAGENT_MERGEMR_MERGE_SECS 30 "$code_sh" merge-mr "$mr_url" --disable-auto
+    if [ "$_CALL_RC" -eq 0 ]; then _note=" (auto-merge disabled)"
+    else _note=" (could not disable auto-merge: $_CALL_ERR; disable it on the forge)"
+    fi
+}
+
+# rule gate (#911): an owed check, or a gates section that cannot be read, holds the
+# merge, whatever merge_mr says. Ahead of the scan below, so a run that ends here pays
+# no git call; the scan's result comes back on the first run after the gate closes. An
+# armed auto-merge would merge past the [?], so a step that may merge turns it off, on
+# ship's own repo only. A merge queue cannot be left from here: the reason names it.
+_gate_log
+if [ -n "$MG_REASON" ]; then
+    _note=""
+    if [ "$merge_ok" = 1 ]; then
+        if [ "$MV_AUTOMERGE" = on ]; then _r9; _disable_note; fi
+        [ "$MV_QUEUE" != true ] || _note+=" (PR is in a merge queue; remove it on the forge)"
+    fi
+    _gate_wait "$_note"
+fi
+
 # The self-certification scan (#1097), whatever merge_mr says: rule 8's [?] reports it,
 # rule 12 and rule 21 act on it. Here rather than beside _rc_eval, so a PR that ends at
 # rules 3-7 (merged, closed, a draft, stacked, waiting for a dependency) pays no git
@@ -484,18 +576,7 @@ _selfcert_scan
 
 # ---- rules 9-18, then 21: only when the step would merge ------------------------------
 
-# rule 9, the trust boundary: the PR must be on ship's target repo (config_code_target_repo,
-# ship's own rule), compared case-insensitively. An empty target is a config fault.
-_rest="${mr_url#*://}"; _rest="${_rest#*/}"
-IFS=/ read -r _owner _name _ <<<"$_rest"
-pr_repo="$_owner/$_name"
-config_code_target_repo "$project"
-if [ -z "$CODE_TARGET_REPO" ]; then
-    _stop 9 "no code_source.upstream configured for '$project'; set it, then run /devagent:unstuck"
-fi
-if [ "${pr_repo,,}" != "${CODE_TARGET_REPO,,}" ]; then
-    _stop 9 "PR is not on $CODE_TARGET_REPO; it is on $pr_repo. Fix mr_url or code_source, then run /devagent:unstuck"
-fi
+_r9                                                                            # rule 9
 
 _read_verified_head
 [ -n "$verified_head" ] || _stop 10 "no verified head for this PR; run /devagent:preship"   # rule 10
@@ -504,12 +585,7 @@ if [ "$CI_HEAD" != "$verified_head" ]; then                                   # 
     # An auto-merge enabled earlier survives a push (A0.4): turn it off, or GitHub could
     # merge the unverified head on its own.
     _note=""
-    if [ "$MV_AUTOMERGE" = on ]; then
-        _call DEVAGENT_MERGEMR_MERGE_SECS 30 "$code_sh" merge-mr "$mr_url" --disable-auto
-        if [ "$_CALL_RC" -eq 0 ]; then _note=" (auto-merge disabled)"
-        else _note=" (could not disable auto-merge: $_CALL_ERR; disable it on the forge)"
-        fi
-    fi
+    [ "$MV_AUTOMERGE" != on ] || _disable_note
     _stop 11 "PR head ${CI_HEAD:0:7} was not verified; run /devagent:preship on it (or push the verified head ${verified_head:0:7})$_note"
 fi
 
@@ -705,7 +781,8 @@ case "$SELFCERT_STATE" in
     acked)
         _ack_msg="self-certifying diff acknowledged at ${verified_head:0:7}: $SELFCERT_LIST — $SELFCERT_ACK_REASON"
         echo "mergemr: $_ack_msg"
-        _logged_since_head "$_ack_msg" || log_append "$issue_dir" mergemr "$_ack_msg" ;;
+        # The reset is the line preship's record and forward log when they record a head.
+        _log_once '(preship|forward): verified_head ' "$_ack_msg" ;;
 esac
 
 # ---- rule 19: the merge -------------------------------------------------------------------

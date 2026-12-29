@@ -694,3 +694,16 @@ _chain() { _fresh preship_report_chain "$@"; }
   _chain "$d" review
   [ "$output" = "analysis/2026-12-17-review-r2.md" ]
 }
+
+@test "#911 parse: a section 6 PASS is read; a section 6 FAIL under a PASS verdict is unknown" {
+  local f="$BATS_TEST_TMPDIR/six.md"
+  sed 's/^Pinned head: /## 6. Owed checks gated: PASS\n&/' "$FX/colon-pass.md" > "$f"
+  parse "$f"
+  has "verdict pass"
+  has "section 6 PASS $(off "$f" '^## 6\. ') $(off "$f" '^Pinned head: ')"
+  sed -i 's/^## 6\. .*/## 6. Owed checks gated: FAIL/' "$f"
+  parse "$f"
+  has "verdict unknown"
+  has "why verdict contradicts statuses"
+  has "failed 6"
+}

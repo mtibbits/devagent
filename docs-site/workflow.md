@@ -39,13 +39,13 @@ Rows in execution order.
 | 11 | `document` | Build | Record what was actually built versus planned | Writing down what was built, and where it differs from the plan, keeps the record honest. |
 | 12 | `commit` | Build | Commit with DCO sign-off using the commit template | A signed-off commit in a fixed format ties the change to its issue and its author. |
 | 13 | `analyze` | Build | Run the project's analyzer family against the changed lines | Static checks on the changed lines catch mistakes that people and tests miss. |
-| 14 | `draftmr` | Verify | Draft the merge-request body | The merge request says what changed and why, so reviewers do not have to rebuild the story. |
+| 14 | `draftmr` | Verify | Draft the merge-request body, with an open merge-gate line for each check only the operator can make | The merge request says what changed and why, so reviewers do not have to rebuild the story. |
 | 15 | `review` | Verify | Run code review on the branch; its findings wait for redmr's joint fix pass (the wave), so `--through review` stops at a waiting review by design; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A code review reads the whole change against the plan before anyone else has to. |
 | 16 | `redmr` | Verify | Red-team adversarial review of the MR before shipping, on the head review read; one joint pass fixes both reports, and a committed pass is re-checked; a review re-check re-opens step 15; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A hostile reader tries to break the change before a real reviewer or user does. |
-| 17 | `preship` | Verify | Fresh-context verification that the committed branch satisfies the acceptance criteria, after a main-session preflight checks the suite evidence and the MR body's claims; each run records its verdict with the head it read and keeps the earlier report, and records the head only when that run's own report passes; a project that opts in re-verifies a head that moved after a pass by its delta, carrying over the earlier results the change did not touch, and a script refuses a carry it cannot confirm | A fresh reader checks the committed branch against the issue's goals, so nothing ships on the author's word alone. |
+| 17 | `preship` | Verify | Fresh-context verification that the committed branch satisfies the acceptance criteria, after a main-session preflight checks the suite evidence and the MR body's claims; each run records its verdict with the head it read and keeps the earlier report, and records the head only when that run's own report passes; an operator check still owed with no merge-gate line fails it; a project that opts in re-verifies a head that moved after a pass by its delta, carrying over the earlier results the change did not touch, and a script refuses a carry it cannot confirm | A fresh reader checks the committed branch against the issue's goals, so nothing ships on the author's word alone. |
 | 18 | `ship` | Ship | Push the branch, open the MR and commit the issue's devDoc folder | The merge request opens only once the fresh preship check has finished or been deliberately skipped, so reviewers see finished work. |
-| 19 | `mergetoall` | Ship | _(optional, off by default; on when the project configures `all_prs_branch`)_ Squash-merge the branch into the local all-PRs branch; requires green CI on the MR | Merging every open change into one local branch shows early whether they work together. |
-| 20 | `mergemr` | Ship | Merge the PR at the verified head (preship's, or forward's on green CI) when `merge_mr = true`; otherwise wait `[?]` until it is merged | When devAgent merges, it merges only at the verified head: the checked version, or a merge-forward of it that keeps the diff and passes CI. |
+| 19 | `mergetoall` | Ship | _(optional, off by default; on when the project configures `all_prs_branch`)_ Squash-merge the branch into the local all-PRs branch; requires green CI on the MR, and stops if the MR was closed unmerged | Merging every open change into one local branch shows early whether they work together. |
+| 20 | `mergemr` | Ship | Merge the PR at the verified head (preship's, or forward's on green CI) when `merge_mr = true`; otherwise wait `[?]` until it is merged; wait `[?]` too while a merge gate in `mr.md` is open | When devAgent merges, it merges only at the verified head: the checked version, or a merge-forward of it that keeps the diff and passes CI. |
 | 21 | `updatewbs` | Learn | Update the work-breakdown structure | Updating the plan of work keeps the list of what is left true after each merge. |
 | 22 | `impact` | Learn | Measure and record the real-world impact of the merged change | Measuring what the merged change really did shows whether it solved the problem. |
 | 23 | `lessonslearned` | Learn | Extract reusable lessons from the completed issue | Writing down what went wrong feeds the next plan, so the same mistake is not made twice. |
@@ -141,6 +141,10 @@ otherwise it marks its row `[?]` until the PR is merged elsewhere. When it
 would merge, it stops `[!]` if that head does not contain the default branch's
 current tip: its checks ran on an older base, so merge the base forward and verify the new head
 (rule 14 in `commands/mergemr.md`).
+A line `- open: <check>` under `## Merge gates` in the issue's `mr.md` holds the
+merge at `[?]`: it is a check only the operator can make. The operator does it,
+then changes the line to `- met: <check> — <evidence>`, or to
+`- waived: <check> — <reason>`, and the next run goes on.
 `/devagent:next` re-checks a `[?]` mergemr row on every run; while the PR is
 still open it prints
 `WAITING at step 20 (mergemr): the PR is not merged yet; …`

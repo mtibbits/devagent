@@ -29,6 +29,8 @@ re-typed.
   - `<issue-dir>/issue.md` (for the problem statement and original
     motivation).
   - `<issue-dir>/imPlan.md` (for what was promised).
+  - `<issue-dir>/intent.md`, when it exists, for its `## Answers` (a merge
+    condition the operator set, item 4a).
   - `<issue-dir>/actualWork.md` (for what was delivered + deviations).
   - `<issue-dir>/analysis/*.txt` (for static-analyzer / sanitizer
     summary). Its `analyzer: <tool> <version>` lines (#657, #676) are tool
@@ -78,7 +80,11 @@ untrue.
    - Tests added (from actualWork).
    - Analyzer results (one line per tool with finding counts from
      `analysis/*.txt`; counts only: the `analyzer:` version stamp goes in
-     the Evidence block, step 6).
+     the Evidence block, step 6). It is a Stop when the project's `analyze`
+     family is `shellcheck` and the newest shellcheck artifact is not a completed
+     scan (#692; `commands/draftmr.md`, Workflow item 2, has the rule): never take
+     counts from an earlier-dated artifact. Under any other known family,
+     quote no shellcheck counts and do not halt.
    - Benchmarks if performance issue (path to the project's
      evidence-plot output if it has one).
    - **Counts are claims (#1122).** preship's preflight runs
@@ -94,6 +100,39 @@ untrue.
      counts as `(N new)`, never `— N tests`, which reads as the file's
      total. Keep current totals out of code spans: a quoted total is not
      checked.
+4a. **Write the Merge gates section** (#911), `## Merge gates`, between
+   `## Testing` and `## Evidence`: one line for each check or decision that only
+   the operator can make and that is owed before the merge. mergemr waits while
+   a line is open. The format is in `commands/mergemr.md`, "Merge gates": one
+   gate per line, at column 0, never wrapped. Write `open:` lines only.
+   An agent never flips a Merge gate to met or waived; only the operator does.
+   In this order:
+   1. **Carry forward.** Before `mr.md` is overwritten, in a revision and on
+      `rewrite` alike, list the gate lines of the body being replaced:
+
+      ```bash
+      bash "${CLAUDE_PLUGIN_ROOT}/scripts/merge-gates.sh" "<issue-dir>/mr.md"
+      ```
+
+      Exit 0: each output line starts with a line number of `mr.md`. Copy the
+      raw lines at those numbers, in any state, unchanged and in order. Copy an
+      `unreadable` line as it stands too, and name it in this step's final
+      message. Exit 4, no such file: nothing to carry. Any other exit is the
+      script-exit Stop; its repair is to close the comment or fence left open in
+      `mr.md`, because a gate below it would be lost.
+   2. **Checks not run.** Add `- open: <what must be done or decided>` for each
+      check that the Testing section or `actualWork.md` says has not been run
+      and that the workflow cannot run itself.
+   3. **Plan-level gates.** Add one for each condition that `imPlan.md` or an
+      answer in `intent.md` puts before the merge: "merge only after …", "the
+      operator confirms … before mergemr", a task scheduled between ship and
+      merge. One line per condition. A later answer replaces an earlier one.
+      "The head will move" is not a hold: write the line even when the plan
+      expects a later commit to stop mergemr.
+   4. **No line** for a check that already has one, in any state; for a check
+      that can only run after the merge (it belongs to impact); or for what
+      mergemr checks itself (green CI at the verified head, a recorded
+      dependency). With nothing owed, write no section.
 5. **Fill Checklist section** (DCO, surgical-diff confirmation, etc.)
    from the template. Pre-check items that are verifiable from
    artifacts; leave others unchecked.
@@ -130,7 +169,8 @@ untrue.
    An mr.md with no Evidence block is left alone, with a warning (the checker warns and
    passes it for back-compat, unless the checking config declares `evidence_platforms`,
    which requires the block: #654; it still fails on a step-13 artifact taken on another
-   branch: #689).
+   branch: #689, and on an unfinished shellcheck scan while that family is configured:
+   #692).
 
    What the stamper writes, from the newest `analysis/<date>-suite-count.txt`: a
    `suite:` line naming ONLY the frameworks the artifact reports present (#466). A
@@ -163,15 +203,18 @@ untrue.
    line starting `file_modes: no-op;`, where chmod was a no-op) records `modes=no-op`
    in it, from the same probe, so nothing needs quoting in prose.
    It also writes `files: <n> changed`
-   (n = `git diff --name-only <baseline_sha>..HEAD | wc -l`). preship's verification
+   (n = `git diff --name-only <baseline_sha>..HEAD | wc -l`), counted in the issue's
+   tree. A check by hand takes the tree and the baseline from
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`. preship's verification
    #4 (#359) hard-checks all three against the artifact + git.
 
    Then copy the step-13 analyzer stamps (#677). A step-13 artifact is an
    `analysis/*.txt` whose basename matches
    `^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$` exactly (a
    probe such as `<date>-t598-shellcheck.txt` is not one). Use the newest per name:
-   that name's greatest date. Its counted lines are every column-0 `analyzer:` line of
-   a `shellcheck` or `static` artifact, and only line 2 of an `asan`, `ubsan` or `tsan`
+   that name's greatest date. Its counted lines are the column-0 `analyzer:` lines above
+   the first `scope:` line of a `shellcheck` artifact (an unfinished scan has none:
+   #692), all of them in a `static` one, and only line 2 of an `asan`, `ubsan` or `tsan`
    one, if it starts `analyzer:` (an unstamped sanitizer artifact has none). Copy each
    counted line into the Evidence block whole, without its trailing CR, after
    `platform:`, in name order
@@ -191,6 +234,11 @@ untrue.
 
 - Stop: `mr_template.md` resolves from no registry layer. Stop as
   operator-questions.md says.
+- Stop: the configured family is `shellcheck` and the newest shellcheck
+  artifact is not a completed scan (#692): step 13 failed, whatever its
+  checklist mark says. Re-run `/devagent:analyze`; never take counts from an
+  earlier-dated artifact. Under any other known family, quote no
+  shellcheck counts and do not halt. Stop as operator-questions.md says.
 - Stop: an item stops on a script's exit, after the remedy that a stamper
   refusal prints has been tried; its stderr is the reason. Stop as
   operator-questions.md says.
@@ -217,7 +265,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" draftmr "mr.m
 ```
 
 After `keep` nothing was drafted: the text is
-`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
+`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`. When item 4a
+added lines to the kept body, log a second line, `merge gates added: <n>`.
 
 ## Templates referenced
 

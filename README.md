@@ -140,7 +140,9 @@ bullets to that file.
 true`, and only at the head the last passing `preship` verified; otherwise it
 marks its row `[?]` until the PR is merged elsewhere. When it would merge, it
 stops if that head does not contain the default branch's current tip, since
-its checks ran on an older base: merge the base forward and verify again. `/devagent:next`
+its checks ran on an older base: merge the base forward and verify again. It also
+waits `[?]` while `mr.md` has an open line under `## Merge gates`, a check only the
+operator can make and mark `met` or `waived`. `/devagent:next`
 re-checks a `[?]` mergemr row on every run and, while the PR is open, prints a
 `WAITING` line and stops; nothing polls, and cleanup waits for the row
 (`/devagent:mergemr` lists the escapes).
@@ -201,12 +203,14 @@ All commands live under the `/devagent:` namespace.
 ### Checklist primitives
 Low-level building blocks the workflow commands use; you rarely call them
 directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
-`checklist-log`, `checklist-stuck`, `checklist-unstuck`. Three scripts with no
+`checklist-log`, `checklist-stuck`, `checklist-unstuck`. Four scripts with no
 slash command sit beside them: `scripts/checklist-round.sh`, the round counter
 of the fix-and-recheck loops (#1297); `scripts/redraft.sh`, improve's
 re-draft and its saved copies (#929), which also adopts improve's, review's
-and redmr's run reports (#930); and `scripts/review-wave.sh`, which says how
-review and redmr share one review wave (#669).
+and redmr's run reports (#930); `scripts/review-wave.sh`, which says how
+review and redmr share one review wave (#669); and `scripts/issue-context.sh`,
+which prints one issue's tree, branch, baseline and pending review comments
+(#751).
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
@@ -573,9 +577,9 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (
 | `comment-list` | `<repo> <num>`                                  | markdown to stdout  |
 | `state-list`   | `<repo>`                                        | `<id>\t<class>` lines (optional; read by `wbs update`; absent = exit 78, or 2 for an unknown verb) |
 | `issue-list`   | `<repo>`                                        | one JSON record per issue (optional; read by `wbs init --from-tracker` and `--merge`; absent = exit 78, or 2) |
-| `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`; absent = exit 78, or 2) |
+| `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`, and by `pull` under a trust policy, which refuses with exit 9 without it; absent = exit 78, or 2) |
 | `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` for a dependency; absent = exit 78, or 2) |
-| `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`; absent = exit 78, or 2; spec §9.3.1) |
+| `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`, which exit 10 when no record is a `created` one; absent = exit 78, or 2; spec §9.3.1) |
 | `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |
 | `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
 | `issue-fields` | `<repo> <num>`                                  | one JSON object: the raw title and body, and the header's state, author, labels, URL and created date (optional; read by `pull` under a trust policy in place of `fetch`; 1 = a failed read; absent = exit 78, or 2) |
@@ -782,8 +786,9 @@ passes preship on GNU userlands only once #849 lands.
 The Evidence block also carries the analyzer stamps (#677). `/devagent:draftmr` copies
 every counted `analyzer:` line of the newest step-13 artifacts (the newest
 `analysis/<date>-<shellcheck|static|asan|ubsan|tsan>.txt` per name) into the block
-whole, after `platform:`. Counted means each column-0 `analyzer:` line of a shellcheck
-or static artifact, and only line 2 of a sanitizer artifact, if it starts `analyzer:`.
+whole, after `platform:`. Counted means each column-0 `analyzer:` line above `scope:` in a
+shellcheck artifact, each one in a static artifact, and only line 2 of a sanitizer
+artifact, if it starts `analyzer:`.
 Preship fails an Evidence `analyzer:` line that no counted line backs, and one that
 stands twice. It warns, naming the line, about a counted line the block leaves out, and
 that warning never changes the exit status. The `platform:` line describes the suite run
@@ -794,6 +799,12 @@ artifact.
 A shellcheck artifact's header also names the commit, tree and branch it measured
 (#689). Preship fails one taken on another branch or on a detached HEAD, whether or not
 the MR has an Evidence block, and only warns when its commit is no longer HEAD.
+
+Preship also fails, with or without an Evidence block, when the newest shellcheck
+artifact is not a completed scan, because the scan failed or was cut short (#692). An
+older clean artifact does not stand in for it. Re-run `/devagent:analyze`; a failed run
+puts step 13 back to `[ ]`. When the project's `analyze` family is `none` or `cmake`, such
+an artifact is only a leftover, and preship sets it aside with a warning.
 
 With an `evidence_platforms` declaration, the platform check fails:
 - an artifact from an undeclared platform (`PLATFORM UNATTESTED`);

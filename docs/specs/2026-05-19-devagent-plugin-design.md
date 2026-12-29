@@ -180,6 +180,7 @@ devAgent/
 │   │   mergemr.sh, rebaseline.sh, preship-verified-head.sh (#885; forward: #1125; verdict, verdict-show: #1240),
 │   │   required-checks.sh (#1097) — a project's required_checks, one per line,
 │   │   preship-deferred.sh (#1097) — the static half of a CI-deferred criterion (preship rule 1a),
+│   │   merge-gates.sh (#911; lib/merge-gates.sh) — the merge gates of an mr.md, as mergemr reads them, read-only,
 │   │   claims-check.sh (#1122) — the read-only claims half of the preship preflight,
 │   │   preship-preflight.sh (#1122) — every call the preflight makes,
 │   │   changelog.py (#1127) — repository maintenance, not a command: check, preview, release,
@@ -191,6 +192,7 @@ devAgent/
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
+│   │   issue-context.sh (#751) — one issue's tree, branch, baseline and pending comments, for every model-run step (§7.5), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
 │   │   size-bins.sh (#937; lib/size-bins.py) — the four line bins: classify paths, total a per-file listing, check <devdoc>/size-bins.toml, read-only,
@@ -200,7 +202,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file; #1315: --dispatching, --held (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file; #1315: --dispatching, --held (§5.2); --clear-comments (#751)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -387,7 +389,8 @@ is git's own merge of `verified_head` and the base commit `T` the last merge bro
 by keeping both sides' lines as two contiguous runs (the branch's lines staying under
 `## [Unreleased]` when that is the file's first `## ` heading). It refuses on any other
 shape, a merge driver (`git check-attr merge`), a merge gate named in `mr.md` (any line
-containing `merge gate`, in any case; #911 replaces this predicate), or a `baseline_sha`
+containing `merge gate`, in any case, outside HTML comments and code fences; #911
+narrowed this predicate), or a `baseline_sha`
 other than `T`. "The base" is `default_baseline`'s ref, so a project whose
 `default_baseline` does not track the PR's base should not set `verify = "ci"`. A bad
 value dies naming the key in `mergemr.sh` (at start, whatever `merge_mr` says) and in
@@ -557,9 +560,14 @@ ever need it. Order is not preserved; v1 does not depend on order.
 
 Per-issue context (#98, #240): the keys `branch`, `baseline_sha`,
 `worktree_path`, `spike_worktree_path`, `mr_url`, `revision`, `pending_comments_file`,
-`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at` and #1240's preship record below belong
-to the active issue, not the project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:147`). Two #885 keys live only in
-`[context.<issue>]`, written by `scripts/preship-verified-head.sh`: `preship_pin_head` (the
+`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at`, `verified_head`, `verified_by`,
+`preship_pin_head` and #1240's preship record below belong
+to the active issue, not the project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:147`). Park, resume,
+pull and cleanup save, restore and reset them together, and `tests/issue-key-coverage.bats` fails
+when a script writes a per-issue key they do not handle (#1363). An issue parked by a version that
+did not save the verified head or the pin resumes with them empty, so with `merge_mr = true` mergemr
+stops at rule 10 until a preship passes. Two #885 keys are written by
+`scripts/preship-verified-head.sh`: `preship_pin_head` (the
 head preship's `pin` handed the verifier) and `verified_head` (that head, recorded by
 `record` after every verification passed; `mergemr.sh` merges only at it). `record` checks
 `preship.md`'s verdict and age (#1062): it refuses, writing nothing, when the report is
@@ -592,7 +600,7 @@ only: `mr.md`, `analysis/*suite-count*` and a root-level `review.md` are not inp
 **`[context.<issue>]` sub-table is the authoritative home** of these
 keys; the top-level copies are a compatibility **mirror**, maintained
 only while that issue is the shared `active_issue`. Per-key reads follow
-this truth table (`state.sh:165–174`):
+this truth table (`state.sh:173–176`):
 
 | lookup condition | read result |
 |---|---|
@@ -1195,12 +1203,14 @@ active issue" is refused too. `pull`, `resume` and `switch` skip this check,
 because they displace nothing there, so each still moves the project on to
 another issue. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
-each code's consumer action. Two rows are emitted with no trust policy and no
-quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
+each code's consumer action. Three rows are emitted with no trust policy and no
+quarantine marker: `operator-question`; `ci-hold` (#1086), step 19 held on the
+MR's CI (§7.2), emitted by `mergetoall.sh` and passed on by `next.sh`, never by
+pull; and `leak-held` (#966), the leak gate's
 hold (§9.1), emitted by `post-gate.sh`, `post-comment`, `edit-body` (#967),
 `post.sh` (#927, which exits it for a `post-unconfirmed` hold too) and `capture/file.sh` (#968)
 and never by pull.
-`leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
+`leak-held` and `ci-hold` are not trust refusals. Rows 14-16 (#1098) are not trust refusals
 either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
 bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
 with or without a trust policy. Each row took the next free code when it
@@ -1495,7 +1505,8 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). Two modes tie a
+or a re-check of the last recorded run when one is recorded), and an improve
+report that says the pothole register was not read whole (#1355, below). Two modes tie a
 review or redmr report to the tree its checker read (#1315). `--dispatching <step>`
 runs just before a checker is dispatched and writes the round subject of the
 recorded tree to `analysis/<step>.run<n>.subject`; `--adopt … pass` refuses a
@@ -1530,8 +1541,33 @@ because nothing recorded a round for it and reading it as one would count a
 run that never ran. A report is adopted only after `dispatch-lint.sh` passes
 its class: `--class improve`, `--class review` (the `<B> blocking` count line)
 or `--class redmr` (the Summary count line and its tagged headings), each with
-`--kind full|recheck` and, on a re-check, `--prev` and its ledger. The improve
-loop that calls all of this is §6.3's step 5; the review and redmr loops
+`--kind full|recheck` and, on a re-check, `--prev` and its ledger.
+
+**The register line** (#1355). The improver and the planner read the pothole
+register whole and say so in one line, at the start of its line: the improver
+right after the count line under `## Summary`, the planner first in the plan's
+`## Potholes considered`. Its two forms are
+
+    Pothole register: read whole, <N> entries
+    Pothole register: not read whole: <reason>
+
+`<N>` counts the register's lines that start `- `. The second form also covers a
+register that could not be resolved. The line is the agent's statement, not proof.
+A planner that could not read it all marks its matches incomplete and finishes the
+plan. An improver that could not stops the pothole tripwire. The lint requires
+exactly one such line, inside `## Summary`, in an improve report of `--kind full`;
+a re-check reads no register and needs none. A report adopted before the line
+existed has none either, so improve passes `--adopted` whenever it lints an
+adopted report again (on a resume, for an at-once answer, and for the cap
+question's counts), and the flag drops only this requirement; a first adoption
+never passes it, and a `--prev` report is never checked for the line. For the
+second form the lint passes and prints `bugs=<B> register=partial`. Improve
+then stops before the run is recorded: it runs `--retire improve`, leaves a STUCK
+with the reason when unattended, and stops. No round was recorded, so
+`checklist-round.sh status` still says `kind=full` and the next start dispatches
+a new first run, never a re-check, which would skip the register.
+
+The improve loop that calls all of this is §6.3's step 5; the review and redmr loops
 (#930), in `docs/fix-recheck-rounds.md`, are steps 15 and 16. A red final
 suite run at redmr is a round of its own, recorded with no report and the
 note `final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)`.
@@ -2104,7 +2140,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan; then the split rules (§13.9, #1318), which can hold the issue on a question or, on the answer `split-by-hand`, mark the step `[!]` |
-| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
+| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; a first run that did not read the whole register stops the step before it is recorded (#1355, §5.2); the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
 | 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); an issue with a recorded worktree is branched in that tree, never in `source_dir`, and a dead, dirty or other-branch one is refused (#944); `superpowers:using-git-worktrees` |
@@ -2113,13 +2149,13 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 11 | `/devagent:document` | skill | `core-document-actual-work` — terse when no deviation |
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
-| 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
+| 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md`; writes an `- open:` line under `## Merge gates` for each check owed before the merge that only the operator can make, a merge condition in `imPlan.md` or `intent.md`'s `## Answers` included, and carries existing gate lines forward unchanged (#911) |
 | 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); while redmr is pending its findings wait for redmr's joint pass (#669, `review-wave.sh mode` and `wait`: no commit, suite run or stamp at step 15 save before a cap hold); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
-| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**); #1062: `record` refuses unless this run left a `preship.md` that ends with a PASS verdict |
+| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL) + **owed checks gated** (#911, verification 6: an operator check still owed with no line under `## Merge gates` FAILs, as an unreadable gate does; an open gate passes; `record` does not ask for the section, so a report without it is still recorded as a pass); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**); #1062: `record` refuses unless this run left a `preship.md` that ends with a PASS verdict |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064) |
-| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064) |
-| 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); a head that lacks the default branch's current tip stops at rule 14 (#1077), as a conflict does; otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
+| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI and stops on a closed, unmerged MR (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064) |
+| 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); a head that lacks the default branch's current tip stops at rule 14 (#1077), as a conflict does; otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; waits `[?]` (rule `gate`, #911, between rules 7 and 8, whatever `merge_mr` says) while `mr.md` has an open or unreadable line under `## Merge gates` or an unclosed comment or fence, and turns an armed auto-merge off first when it may merge; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
@@ -2539,28 +2575,34 @@ After ship, the MR's CI status is reported, never waited for (#782):
   none, and so does a `--through` target that is already complete. Each
   change of `<result> <sha7>` also writes one `ci:` log line. The cost is one
   read (measured 0.7-2.75 s) per `next` from ship until cleanup, including
-  after merge. The iteration that dispatches step 20 (mergemr) prints no
-  `next` CI line: mergemr reads the PR itself and prints its own (#885).
+  after merge. The iteration that dispatches step 19 (mergetoall) or
+  20 (mergemr) prints no `next` CI line: each reads the PR itself and prints
+  its own (#782, #885). A phase break before either dispatches nothing, so
+  `next` reads and prints the line there (#1086); it only reports, even under
+  `block`, and under `off` it reads and prints nothing.
 - **Report mode never halts.** With the default `ci_gate = "report"` the
   line changes no row, no exit status and no dispatch. `CI PENDING` and `CI
   UNKNOWN` are information for the operator, never an instruction to re-run
   anything.
 - **`mergetoall` requires green.** Step 19 reads after its auto-skips and
   before its fetch and permission prompt: red marks row 19 `[!]` with the
-  `CI FAILED:` line in `STUCK`; pending or unknown exits 1 with nothing
-  marked; `none` holds for `DEVAGENT_CI_GRACE_SECS` (120 s) after devagent
-  first sees that head (`ci_seen_head`/`ci_seen_at`), then proceeds. A
-  proceed still exits 1, nothing marked, when the local issue branch is not
-  the head CI checked (the squash takes the local branch). With no
-  `mr_url` there is no read and no gate. When `next` dispatches step 19 the
-  read is mergetoall's own, so the invocation still prints one line.
-- **Block mode.** `ci_gate = "block"` gates every post-ship step the same
-  way: red marks the step about to run `[!]` (exit 1, the STUCK path);
+  `CI FAILED:` line in `STUCK`; pending or unknown exits `ci-hold` (§3.8,
+  #1086) with nothing marked, and so does `none` for `DEVAGENT_CI_GRACE_SECS`
+  (120 s) after devagent first sees that head (`ci_seen_head`/`ci_seen_at`),
+  after which it proceeds. A merged MR proceeds; a closed, unmerged one
+  (#1086) marks row 19 `[!]` with `PR closed unmerged; …` in `STUCK` and
+  exits 1 (a row already `[x]` stays as it is). A proceed still exits 1, nothing marked, when the local issue
+  branch is not the head CI checked (the squash takes the local branch). With
+  no `mr_url` there is no read and no gate.
+- **Block mode.** `ci_gate = "block"` gates every other post-ship step the
+  same way: red marks the step about to run `[!]` (exit 1, the STUCK path);
   pending, unknown or `none` inside the grace prints `CI gate: holding step
   <N> (<name>) until CI finishes; nothing was marked` and a Resume line, and
-  exits 0 with no `CHAIN:`. Step 20 (mergemr) is not held: it applies the CI
-  verdict itself (§6.3 row 20, `commands/mergemr.md` rules 15-17; with
-  `required_checks`, #1097, also rules 20 and 21).
+  exits 0 with no `CHAIN:`. `next` holds neither step 19 (mergetoall)
+  nor step 20 (mergemr): each applies the CI verdict itself. Step 19's hold
+  exits `ci-hold`, not 0 (the bullet above); for step 20 see §6.3 row 20 and
+  `commands/mergemr.md` rules 15-17 (with `required_checks`, #1097, also rules
+  20 and 21).
 - **`ci_gate`** is `report`, `block` or `off` (`[project.<name>] ci_gate`,
   else `[defaults] ci_gate`); any other value stops `next` at its first
   in-window read. `off` makes no read at all and is the reviewed de-scope
@@ -2590,11 +2632,12 @@ via the operator typing `/devagent:next` between steps.
 
 A worker reads `ci_gate = "block"` (§7.2) from the checklist, not from
 the text: a `[!]` row plus a `STUCK` file whose reason starts `CI FAILED:`
-means red, and a human is needed. An unchanged row with no `STUCK` file
-means held; retry on the worker's own schedule. The hold has two shapes:
-at step 19 it is `mergetoall`'s exit 1 with row 19 still `[ ]`, which ends
-the chain and makes `next` exit non-zero; at steps 21-24 it is an exit-0
-`CI gate: holding step …` line. The `CI …:` prefix says the same.
+means red, and a human is needed; at step 19 so does a reason that starts
+`PR closed unmerged` (#1086), under any `ci_gate` but `off`. An unchanged row
+with no `STUCK` file means held; retry on the worker's own schedule. The hold has two shapes:
+at step 19 it is `mergetoall`'s `ci-hold` exit (§3.8) with row 19 still
+`[ ]`, which ends the chain and which `next` passes on; at steps 21-24 it is
+an exit-0 `CI gate: holding step …` line. The `CI …:` prefix says the same.
 Step 20 waiting for a merge is a `[?]` mergemr row with no `STUCK` file
 and next's `WAITING` line: retry on the worker's own schedule; a `[!]`
 mergemr row with `STUCK` reason `mergemr rule <N>: …` needs a human.
@@ -4076,7 +4119,8 @@ model session is not verbatim); as a narrow backstop it rejects the ELISION
 shape class (#530): an elision/omission marker line outside a code fence, or a
 body with fewer than 5 DISTINCT substantive lines (replacing the older raw
 non-empty-line floor, which padding could clear). Each checking step's report also passes its own
-class (#929, #930): improve's count line (`--class improve`); review's
+class (#929, #930): improve's count line and, on a first run, its pothole
+register line (`--class improve`; #1355, §5.2); review's
 `<B> blocking` count line (`--class review`); redmr's `## Summary` count line
 (`--class redmr`), equal to its tagged `###` finding headings,
 with `[UNCLASSIFIED]` (a finding the checker could not class, for the operator)
@@ -4195,6 +4239,25 @@ measured tree likewise refuses rather than stamping a SHA the suites did not
 run against. Per-call opt-out: `DEVAGENT_TREE_GUARD_OVERRIDE=1`, truth-valued
 exactly like the scope override.
 
+Since #751 the model-run steps read the same tree, and the issue's own branch,
+baseline and pending review comments, from one read-only command,
+`scripts/issue-context.sh <project> <Issue-N>`. Both arguments are required: it
+never asks the shared slot or a pin which issue is meant. On exit 0 it prints
+four lines, `tree=`, `branch=`, `baseline_sha=` and `pending_comments_file=`,
+with an empty value where there is none. The tree is `active_tree_resolve`'s; the
+rest is `state_issue_get`'s, so another issue's values are never printed. Until
+the active revision block's branch row is `[x]` the branch and the baseline print
+empty, whatever the state holds. Exit 1: the issue or its tree cannot be
+resolved, a recorded worktree that is gone included. Exit 2: usage. Exit 3: the
+branch row is `[x]` and a value is missing; stderr names it, with the repair.
+Nothing is on stdout on a non-zero exit. A step stops on any of them: it never
+takes another tree, and quality never reads one as a zero diff.
+`redraft.sh <project> <issue> --tree` stands beside it for the steps that need the
+operator-question refusal and the tree's HEAD, which this command does not give.
+Draft clears the comments with `redraft.sh <project> <issue> --clear-comments`,
+which clears that issue's value, and the top-level mirror while it is the shared
+active issue, never another issue's.
+
 Since #659 `run-suite.sh` takes its ISSUE only from its second positional
 argument or the per-session `DEVAGENT_ACTIVE_ISSUE` pin (the argument wins when
 both are set). With neither it refuses with the literal `ISSUE UNSTATED` tag
@@ -4312,13 +4375,22 @@ entry dies before anything is decided.
   verdict). A step-13 artifact is an `analysis/*.txt` whose basename matches
   `^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$` exactly, and
   the newest per name is that name's greatest date. Its counted lines are each column-0
-  `analyzer:` line of a shellcheck or static artifact and only line 2 of a sanitizer
-  one, if it starts `analyzer:`, with one trailing CR stripped and an exact repeat
+  `analyzer:` line above `scope:` in a shellcheck artifact (#692), each one in a static
+  artifact, and only line 2 of a sanitizer one, if it starts `analyzer:`, with one trailing CR stripped and an exact repeat
   counted once. `/devagent:draftmr` copies them whole after `platform:`.
   preship-evidence fails an Evidence `analyzer:` line that no counted line backs, and
   one standing twice; it warns, with the exit status unchanged, about each counted line
   the block omits. `platform:` describes the suite run, not the analyzer's. The #149
-  no-Evidence exit never runs this check.
+  no-Evidence exit compares no `analyzer:` lines.
+- The newest shellcheck artifact has to be a completed scan (#692; not a rung): its first
+  `shellcheck:` line is `shellcheck: exit=0` or `shellcheck: exit=1` and a `NEW findings:`
+  line follows it, or, with no `shellcheck:` line, a `NEW findings:` line follows
+  `scope:`. A later line that starts `shellcheck: aborted (` unmakes either. Anything else
+  fails, on the main path and on the #149 no-Evidence exit alike,
+  and an older artifact does not stand in for it. Under `analyze = "none"` or `"cmake"`
+  the artifact is set aside with one warning; an unknown or unreadable `analyze` value
+  refuses. A death before the artifact's header writes no artifact, so preship cannot see
+  it: the reset of step 13's row (§18) is the record.
 - A shellcheck artifact also names the tree it measured (#689; not a rung):
   `head: <full sha>  dirty: yes|no`, `tree: <path>` and
   `branch: <branch>|(detached)`, between `analyzer:` and `scope:`. preship-evidence
@@ -4608,7 +4680,7 @@ an ancestor of the pin and is not the pin; the verdict record (#1240) is a pass 
 on a tree that was clean then and is clean now, by the model this dispatch will stamp, on
 inputs that still match, with its report at hand; a baseline that moved since then moved
 forward, is an ancestor of the pin, and merges with `verified_head` by git's own merge, with
-text conflicts only and no merge driver; `mr.md` names no merge gate and has an Evidence
+text conflicts only and no merge driver; `mr.md` names no merge gate (the #1125 predicate, outside comments and fences) and has an Evidence
 block; and the change list holds none of the files that decide, run or instruct a delta run,
 which would judge their own edit. Whatever `mode` cannot read or run is a full run, never a
 delta one: `no usable tree` and `cannot write .preship-delta` are two of those reasons.
@@ -4638,7 +4710,7 @@ bound report (`docs/checking-dispatch-contract.md`, rung 3), at the tier a full 
 resolves. `agents/preship-verifier.md` `## Delta mode` holds its rules: it reviews the new
 code (a blocking problem there fails section 2), carries only the listed items, each as `carried from <sha40>` and a fenced excerpt of
 the bound entry, runs the carried tests in one batched call at the pin, re-runs every other
-item, and runs verifications 3 to 5 in full.
+item, and runs verifications 3 to 6 in full.
 
 `preship-preflight.sh delta-check` is the post-check, after the lint and before `verdict`:
 it judges the report the run wrote against the bound report and `.preship-delta`
@@ -6278,7 +6350,9 @@ code and continue (§11).
 `state-exists` MAY be implemented (#710): `0` the state exists, `4` it does
 not, `2` usage; any other exit is undetermined, never "absent". The GitHub
 and GitLab transition pre-check and `doctor`'s warn-only tracker check share
-it; a backend without it makes `doctor` skip that tracker.
+it; a backend without it makes `doctor` skip that tracker. Under a trust
+policy `pull` checks the quarantine label with it before the fetch: `4`, `2`
+and `78` refuse (exit 9), any other failure exits 10 (#1048).
 
 `fetch`, `create`, `transition`, `state` and `comment-list` MUST be
 implemented; `state-list` MAY be (#703). It
@@ -9032,7 +9106,9 @@ selected by `analyze = cmake | shellcheck | none` in
 `[project.<name>]` (#55/#117). All paths are diff-scoped (changed lines
 only) and require a baseline ref — hence the commit-before-analyze
 ordering. A per-phase analyzer failure fails the step loudly rather than
-being swallowed (#117); output is written under
+being swallowed (#117), and puts the step's row back to `[ ]`, an `[x]` from an earlier
+run included (a `[!]` row stays, for unstuck). Preship refuses an unfinished shellcheck
+scan while that family is configured (#692, §7.5). Output is written under
 `<issue-dir>/analysis/YYYY-MM-DD-<tool>.txt`. The artifacts' `analyzer:` version
 stamps travel whole into the MR body's `## Evidence` block, and preship checks them
 there (#677; the rule sits beside the #654 platform bullets in §7.5 Wrong-scope
