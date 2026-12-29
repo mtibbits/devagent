@@ -442,9 +442,7 @@ _stuck_is_ours() {
   local stuck="$issue_dir/STUCK"
   _SQ_NN=""
   _stuck_waits || return 1
-  question_body "$stuck" 2>/dev/null \
-    | awk '/^## Evidence$/ { on = 1; next } /^## / { on = 0 } on' \
-    | grep -qxF "posts/$nn-$kind.md" || return 1
+  question_post "$stuck" && [[ "$_QP_PATH" == "posts/$nn-$kind.md" ]] || return 1
   _SQ_NN="$(question_number "$stuck" 2>/dev/null)" || return 1
 }
 

@@ -336,7 +336,8 @@ _retire() {
 # _held_question <step>: take the question lock and set QUESTION to the step's
 # blocking record that is open, or answered and not acted on, or to nothing.
 # The report of a run that is not recorded is adopted, so the question is about
-# it: the cap question comes after the record. Call it bare.
+# it: the cap question comes after the record. A post's question (#1331) is about
+# the post, so it is never the one. Call it bare.
 _held_question() {
   QUESTION=""
   [[ -e "$issue_dir/questions" || -L "$issue_dir/questions" ]] || return 0
@@ -349,6 +350,7 @@ _held_question() {
     *) _cannot "the record $_QU_PATH is $_QU_STATE; fix it, then run the step again" ;;
   esac
   QUESTION="$(question_open_record "$issue_dir" "$1")"
+  ! question_post "$QUESTION" || QUESTION=""
   if [[ -z "$QUESTION" ]]; then
     QUESTION="$(answer_for_step "$issue_dir" "$1" --blocking)" || _cannot "the answers of $issue_dir cannot be read"
     QUESTION="${QUESTION%%$'\t'*}"

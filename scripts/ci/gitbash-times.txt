@@ -48,6 +48,9 @@
 # redraft.bats and review-rounds.bats (#1315): PROVISIONAL, their old rows, 63 and 156, times
 # 2.37 and 1.70, the ratios of their Linux times after and before #1315 (63.0 s and 26.5 s;
 # 82.7 s and 48.6 s). The first green run replaces them.
+# lib_answer.bats and redraft.bats (#1331): PROVISIONAL, their old rows, 175 and 150, times 1.08
+# and 1.03, the ratios of their Linux times after and before #1331, measured in turn on one
+# loaded machine, and rounded up. The first green run replaces them.
 # suite-slot-gitbash.bats (#1278): PROVISIONAL, no CI time yet. Six laptop Git Bash runs took
 # 18-20s; 20s divided by 2.65 as watchdog-fire.bats's row is, and rounded up. Its polls sleep 1 s
 # each, which a faster runner does not shorten, so it may read low. The PR's own first
@@ -101,7 +104,7 @@ improve-rounds.bats 158
 issue-github-edit.bats 97
 issue-resolve-lib.bats 74
 issue-resolve.bats 10
-lib_answer.bats 175
+lib_answer.bats 189
 lib_notify.bats 125
 lib_question.bats 31
 lib_worktree_gitbash.bats 9
@@ -117,7 +120,7 @@ preship-evidence.bats 563
 preship-preflight.bats 54
 question-state.bats 210
 questions.bats 148
-redraft.bats 150
+redraft.bats 155
 review-rounds.bats 266
 session-rehydrate-equiv.bats 151
 staging.bats 48
