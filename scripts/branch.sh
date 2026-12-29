@@ -239,13 +239,15 @@ else
 fi
 
 # #843: the baseline may be behind (baseline_resolve said why). The remedy is printed here
-# because it needs the new branch's tree; rebaseline.sh reads only default_baseline.
+# because it needs the new branch's tree; rebaseline.sh reads only default_baseline. In a
+# separate clone '$baseline' can be another branch (cloned from source_dir by path, it is
+# source_dir's own main): nothing is merged there (#72).
 if [ -n "$BASELINE_NOT_REFRESHED" ]; then
     base_remote="${baseline%%/*}"
-    if [ "$baseline_override" -eq 1 ]; then
-        warn "once '$base_remote' answers, fetch it and compare '$baseline' with the commit used"
+    if [ "$baseline_override" -eq 1 ] || { [ -n "$recorded_wt" ] && [ "$WORKTREE_KIND" = clone ]; }; then
+        warn "once '$base_remote' can be fetched: git -C '$source_dir' fetch $base_remote, then compare '$baseline' there with the commit used, ${baseline_sha:0:7}"
     else
-        warn "to pick up newer commits once '$base_remote' answers, before the first commit: git -C '${worktree_dir:-$source_dir}' fetch $base_remote && git -C '${worktree_dir:-$source_dir}' merge --ff-only $baseline, then bash '$DEVAGENT_ROOT/scripts/rebaseline.sh' $project $issue_arg"
+        warn "to pick up newer commits once '$base_remote' can be fetched, before the first commit: git -C '${worktree_dir:-$source_dir}' fetch $base_remote && git -C '${worktree_dir:-$source_dir}' merge --ff-only $baseline, then bash '$DEVAGENT_ROOT/scripts/rebaseline.sh' $project $issue_arg"
     fi
 fi
 

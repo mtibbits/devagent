@@ -47,6 +47,7 @@ upstream_fetch() {
         esac
     fi
     warn "upstream_fetch: fetch of '$remote' failed ($why); behind-counts may be stale"
+    return 0
 }
 
 # bounded_call <secs> <cmd> [args...]   (#660, #782)
@@ -55,7 +56,8 @@ upstream_fetch() {
 # black-holed connection; under Git Bash it also ends a native gh.exe/jq.exe grandchild,
 # measured Issue-782). stdout and stderr pass through untouched; the rc is the command's.
 # Exit 124, or 137 after the KILL, means the bound expired. Needs timeout(1) on PATH;
-# callers check that first (upstream_branch_tip, ci_read, ship.sh, mergetoall.sh).
+# callers check that first (upstream_branch_tip, upstream_fetch, baseline_resolve, ci_read,
+# ship.sh, mergetoall.sh).
 # timeout(1) gives the command its own process group: a Ctrl-C reaches the caller only,
 # which goes on when the call returns unless it traps INT (ship.sh and mergetoall.sh do) or
 # made the call through net_capture, after which bash ends it (#843).
@@ -108,7 +110,8 @@ fetch_timeout_resolve() {
 # streams go to files, not to the `$( )` pipe: a process that git leaves behind (an ssh
 # connection master) can keep a pipe open, and `$( )` waits for it past the bound. The
 # `$( )` stays because bash then ends the script on a Ctrl-C once <cmd> returns, instead of
-# going on to the next line. With no temp dir, stderr is lost and stdout is piped.
+# going on to the next line. The temp dir (mode 0700) then stays behind. With no temp dir,
+# stderr is lost and stdout is piped.
 # SETTER-GLOBALS: call it bare.
 net_capture() {
     local dir none rc=0
@@ -126,13 +129,13 @@ net_capture() {
 }
 
 # _git_err_clean <line> — set _GIT_ERR_CLEAN to <line> fit for a message: tabs to blanks, no
-# control characters, and no user part in a URL (a token can be the user name). Empty when blank.
+# control characters, no leading blanks, and no user part in a URL (a token can be the user
+# name). Empty when blank.
 _git_err_clean() {
     local l="${1//$'\t'/ }"
     l="${l//[[:cntrl:]]/}"
     while [[ "$l" =~ ^(.*://)[^/@[:space:]]*@(.*)$ ]]; do l="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; done
-    [[ "$l" == *[![:space:]]* ]] || l=""
-    _GIT_ERR_CLEAN="$l"
+    _GIT_ERR_CLEAN="${l#"${l%%[![:space:]]*}"}"
 }
 
 # git_err_line <text>   (#843)
@@ -141,11 +144,13 @@ _git_err_clean() {
 # a server banner can come before the verdict, so a text cut there also keeps its last line.
 # For messages only: no decision reads it (conn_diag_message gets the full text).
 git_err_line() {
-    local text="$1" tail line last
+    local text="$1" tail line last before=""        # before: the joined lines but the last
     GIT_ERR_LINE=""
     while IFS= read -r line; do
         _git_err_clean "$line"
-        [ -z "$_GIT_ERR_CLEAN" ] || GIT_ERR_LINE+="${GIT_ERR_LINE:+ | }$_GIT_ERR_CLEAN"
+        [ -n "$_GIT_ERR_CLEAN" ] || continue
+        before="$GIT_ERR_LINE"
+        GIT_ERR_LINE+="${GIT_ERR_LINE:+ | }$_GIT_ERR_CLEAN"
     done <<<"${text:0:2000}"
     [ "${#text}" -gt 2000 ] || [ "${#GIT_ERR_LINE}" -gt 240 ] || return 0
     tail="$text"; [ "${#text}" -le 2000 ] || tail="${text: -2000}"
@@ -154,6 +159,10 @@ git_err_line() {
         _git_err_clean "$line"
         [ -z "$_GIT_ERR_CLEAN" ] || last="${_GIT_ERR_CLEAN:0:120}"
     done <<<"$tail"
+    if [ "${#text}" -le 2000 ] && [ -n "$before" ] && [ "${#before}" -le 240 ]; then
+        GIT_ERR_LINE="$before | $last"              # the cut would fall inside the last line
+        return 0
+    fi
     GIT_ERR_LINE="${GIT_ERR_LINE:0:240}"
     [[ "$GIT_ERR_LINE" == *"$last"* ]] || GIT_ERR_LINE+=" … $last"
 }

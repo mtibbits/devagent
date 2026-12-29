@@ -170,12 +170,12 @@ create)
     [ -z "${DEVAGENT_SPIKE_SLEEP_AFTER_ADD:-}" ] || sleep "$DEVAGENT_SPIKE_SLEEP_AFTER_ADD"
 
     state_ctx_set_many "$project" "$issue_arg" str spike_worktree_path "$spike_path"
-    log_append "$issue_dir" spike "worktree $spike_path created at $BASELINE_REF ($BASELINE_SHA), branch $spike_branch"
+    log_append "$issue_dir" spike "worktree $spike_path created at $BASELINE_REF ($BASELINE_SHA), branch $spike_branch${BASELINE_NOT_REFRESHED:+; baseline not refreshed: $BASELINE_NOT_REFRESHED}"
 
     trap - EXIT INT TERM HUP
     printf '%s\n' "$spike_path"
     [ -z "$BASELINE_NOT_REFRESHED" ] \
-        || warn "to use newer commits, re-run this step once '${BASELINE_REF%%/*}' answers"     # #843: create reclaims this tree
+        || warn "to use newer commits, re-run this step once '${BASELINE_REF%%/*}' can be fetched"     # #843: create reclaims this tree
     printf 'spike: worktree ready at %s (baseline %s, branch %s)\n' "$spike_path" "$BASELINE_REF" "$spike_branch" >&2
     ;;
 

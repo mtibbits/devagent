@@ -349,7 +349,8 @@ tracker.
   type, and fails without a branch when an override does not resolve. The
   baseline fetch has a time limit and never prompts; when it fails or expires,
   the step fails without a branch if the clone lacks the baseline ref, and
-  otherwise uses the last-known commit and warns that it may be behind. On a
+  otherwise uses the last-known commit and, unless the remote confirms it as
+  current, warns that it may be behind. On a
   re-run with a recorded branch and no recorded worktree, it checks that
   branch out unchanged, and fails without a branch when the recorded branch
   is missing locally. Without a worktree, either checkout fails, with nothing

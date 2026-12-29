@@ -404,6 +404,14 @@ _argv660() {   # a git that records its argv ELEMENT-delimited (register Issue-5
     [[ "$GIT_ERR_LINE" == *"Permission denied (publickey)." ]]
 }
 
+@test "#843 git_err_line: a cut inside the last line does not print it twice, and no line keeps its indent" {
+    local a b; a="error: $(printf 'a%.0s' {1..193})" b="Another git process $(printf 'b%.0s' {1..80}) may be stale"
+    git_err_line "$a"$'\n'"$b"
+    [ "$GIT_ERR_LINE" = "$a | $b" ]
+    git_err_line $'error: try running\n  \'git remote prune origin\' to fix it'
+    [ "$GIT_ERR_LINE" = "error: try running | 'git remote prune origin' to fix it" ]
+}
+
 @test "#843 git_err_line removes the user part of a URL" {
     git_err_line "fatal: unable to access 'https://TOKEN@host/x': 403"
     [[ "$GIT_ERR_LINE" != *TOKEN* ]]

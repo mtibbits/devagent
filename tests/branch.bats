@@ -1177,7 +1177,7 @@ _uncut() {
     local t0=$SECONDS
     DEVAGENT_FETCH_TIMEOUT=2 _step8
     [ $((SECONDS - t0)) -lt 15 ]
-    [[ "$output" == *"unreachable (the fetch timed out after 2s; raise DEVAGENT_FETCH_TIMEOUT if the remote is only slow)"* ]]
+    [[ "$output" == *"unreachable (the fetch timed out after 2s; raise DEVAGENT_FETCH_TIMEOUT if the remote is only slow, or load the ssh key or credential helper if it asks for one)"* ]]
     _nothing_cut
 }
 
@@ -1257,11 +1257,11 @@ _uncut() {
 }
 
 @test "#843 Ctrl-C during the baseline fetch cuts no branch" {
-    _default843; _dead_origin
-    _git843 "touch '$DEVAGENT_TMP/in-fetch'; sleep 2; exit 1"
+    _default843; _held_origin                                  # a run without the signal cuts the branch
+    _git843 "touch '$DEVAGENT_TMP/in-fetch'; sleep 2; exit 0"
     load 'helpers/sigint'
     _sigint_run "$DEVAGENT_TMP/in-fetch" "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
-    [[ "$INT_RC" =~ ^-?[0-9]+$ ]]
+    [ "$INT_RC" = -2 ] || [ "$INT_RC" = 130 ]                  # ended by the signal, not by a refusal
     status="$INT_RC" output="$INT_ERR"
     _nothing_cut
 }
@@ -1316,13 +1316,63 @@ _step8_apart() {
     [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' ("*"does not appear to be a git repository"*"); using the last-known commit ${HELD:0:7} (committed $(git -C "$SOURCE_DIR" log -1 --date=short --format=%cd "$HELD")), which may be behind"* ]]
     grep -q 'branch: created .*; baseline not refreshed: .*does not appear to be a git repository' "$DEVDOC_DIR/Issue-1/checklist.md"
     local said="$stderr"                                       # then the printed remedy, as printed
-    [[ "$said" == *"to pick up newer commits once 'origin' answers, before the first commit: "* ]]
+    [[ "$said" == *"to pick up newer commits once 'origin' can be fetched, before the first commit: "* ]]
     _origin_url live; _origin_moves
     run_printed "$said" "git -C '[^']*' fetch origin && git -C '[^']*' merge --ff-only origin/main"
     run_printed "$said" "bash '[^']*/scripts/rebaseline\.sh' $TEST_PROJECT Issue-1"
     [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$NEW_TIP" ]
     [ "$(_head)" = "$LANE_BR" ]
     [ "$(_ctx baseline_sha)" = "$NEW_TIP" ]
+}
+
+@test "#843 the printed remedy works in a linked worktree" {
+    _default843; _held_origin; _origin_url dead
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" true
+    _step8_apart
+    [ "$status" -eq 0 ]
+    local said="$stderr" wt; wt="$(_ctx worktree_path)"
+    [ "$wt" = "$SOURCE_DIR-wt/issue-1" ]
+    _origin_url live; _origin_moves
+    run_printed "$said" "git -C '[^']*' fetch origin && git -C '[^']*' merge --ff-only origin/main"
+    run_printed "$said" "bash '[^']*/scripts/rebaseline\.sh' $TEST_PROJECT Issue-1"
+    [ "$(git -C "$wt" rev-parse "$LANE_BR")" = "$NEW_TIP" ]
+    [ "$(_ctx baseline_sha)" = "$NEW_TIP" ]
+}
+
+@test "#843 in a clone made from source_dir by path the remedy names source_dir and merges nothing" {
+    # That clone's origin is source_dir, so its origin/main is source_dir's own main, with
+    # the local-only commit: merging it would put the branch on the wrong base (#72).
+    _default843; _held_origin
+    WT="$DEVAGENT_TMP/clone"
+    git clone -q "$SOURCE_DIR" "$WT"
+    git -C "$WT" checkout -q --detach
+    [ "$(git -C "$WT" rev-parse origin/main)" != "$HELD" ]
+    _record_wt "$WT"
+    _origin_url dead
+    _step8_apart
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$WT" rev-parse "$LANE_BR")" = "$HELD" ]
+    [[ "$stderr" == *"once 'origin' can be fetched: git -C '$SOURCE_DIR' fetch origin, then compare 'origin/main' there with the commit used, ${HELD:0:7}"* ]]
+    [[ "$stderr" != *"merge --ff-only"* ]]
+    [[ "$stderr" != *"rebaseline.sh"* ]]
+}
+
+@test "#843 a fetch that fails on another ref but brought origin/main up to date: no warning" {
+    _default843; _held_origin; _origin_moves
+    git -C "$DEVAGENT_TMP/other" push -q -f origin HEAD:feature
+    touch "$SOURCE_DIR/.git/refs/remotes/origin/feature.lock"  # as another session's fetch holds it
+    _quiet_cut "$NEW_TIP"
+    [ "$(git -C "$SOURCE_DIR" rev-parse origin/feature)" = "$HELD_FEATURE" ]     # that ref did fail
+}
+
+@test "#843 a held lock on origin/main itself: a warning that quotes git and blames no network" {
+    _default843; _held_origin; _origin_moves
+    touch "$SOURCE_DIR/.git/refs/remotes/origin/main.lock"
+    _step8_apart
+    [ "$status" -eq 0 ]
+    [ "$(_ctx baseline_sha)" = "$HELD" ]
+    [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' (the fetch failed; git: "*"cannot lock ref"* ]]
+    [[ "$stderr" != *"offline"* ]]
 }
 
 @test "#843 a hung fetch with origin/main in the clone: cut within the bound, with a warning" {
@@ -1344,7 +1394,7 @@ _step8_apart() {
     [ "$status" -eq 0 ]
     [ "$(_ctx baseline_sha)" = "$HELD_FEATURE" ]
     [[ "$stderr" == *"could not refresh 'origin/feature' from remote 'origin' ("*"using the last-known commit ${HELD_FEATURE:0:7} "* ]]
-    [[ "$stderr" == *"once 'origin' answers, fetch it and compare 'origin/feature' with the commit used"* ]]
+    [[ "$stderr" == *"once 'origin' can be fetched: git -C '$SOURCE_DIR' fetch origin, then compare 'origin/feature' there with the commit used, ${HELD_FEATURE:0:7}"* ]]
     [[ "$stderr" != *"rebaseline.sh"* ]]                       # it reads only default_baseline
 }
 

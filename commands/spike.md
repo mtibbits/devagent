@@ -55,7 +55,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    It prints the worktree path and records `spike_worktree_path` in issue state. The baseline
    fetch has `DEVAGENT_FETCH_TIMEOUT` seconds (30), never prompts, and needs `timeout(1)` when
    the remote is configured (#843). When it fails, create refuses if the clone lacks the
-   baseline ref; if the clone has it, create warns and uses the last-known commit.
+   baseline ref; if the clone has it, create uses the last-known commit, and unless the
+   remote confirms that commit as current, it warns and says so in the checklist log.
 3. For EACH declared unknown `U<N>`, implement the MINIMAL slice that would falsify it — inside
    the spike worktree only. Measure; do not argue.
 4. Write `<issue-dir>/spike.md`, one entry per unknown:

@@ -18,7 +18,8 @@
 #   BASELINE_OVERRIDE    1 when the per-issue .devagent-baseline override supplied the ref, else 0
 #   BASELINE_SOURCE_DIR  the project's source_dir (callers use it AFTER this call)
 #   BASELINE_NOT_REFRESHED  empty, or why the fetch failed when the ref was used as the clone
-#                        already had it (#843): the caller prints the remedy, which differs
+#                        has it and the remote did not confirm it as current (#843): the
+#                        caller prints the remedy, which differs
 # and leaves CWD at the source dir (branch.sh has always depended on that `cd`;
 # preserved exactly rather than "cleaned up", so the extraction stays behavior-preserving).
 # `no-fallback` (#944) changes one outcome: where the default mode falls back to source_dir's
@@ -73,15 +74,30 @@ baseline_ref_name() {
 
 # _baseline_fetch_cause <exit code> <git's stderr> — set _BASELINE_CAUSE to why the baseline
 # fetch failed, for a message: `<cause>[; git: <git's text>]` (#843). The class comes from the
-# whole text (#269); one it does not name keeps the grouped wording (never mis-assert).
+# whole text (#269). For one it does not name, git's text is the diagnosis (a held ref lock is
+# no network failure); only a fetch that said nothing gets the grouped wording.
 _baseline_fetch_cause() {
-  case "$1" in
-      124|137) _BASELINE_CAUSE="the fetch timed out after ${FETCH_TIMEOUT_SECS}s; raise DEVAGENT_FETCH_TIMEOUT if the remote is only slow" ;;
-      *)       _BASELINE_CAUSE="$(conn_diag_message "$2" || true)"
-               [ -n "$_BASELINE_CAUSE" ] || _BASELINE_CAUSE="the fetch failed: offline, host down, auth, or transient network error" ;;
-  esac
   git_err_line "$2"
+  case "$1" in
+      124|137) _BASELINE_CAUSE="the fetch timed out after ${FETCH_TIMEOUT_SECS}s; raise DEVAGENT_FETCH_TIMEOUT if the remote is only slow, or load the ssh key or credential helper if it asks for one" ;;
+      *)       _BASELINE_CAUSE="$(conn_diag_message "$2" || true)"
+               if [ -z "$_BASELINE_CAUSE" ]; then
+                   _BASELINE_CAUSE="the fetch failed"
+                   [ -n "$GIT_ERR_LINE" ] || _BASELINE_CAUSE+=": offline, host down, auth, or transient network error"
+               fi ;;
+  esac
   _BASELINE_CAUSE+="${GIT_ERR_LINE:+; git: $GIT_ERR_LINE}"
+}
+
+# _baseline_is_current <remote> <full ref name> <sha> — rc 0 iff <remote> answers that the
+# branch behind <full ref name> (refs/remotes/<remote>/<branch>) is at <sha>. One bounded
+# question (#843): `git fetch` exits 1 when any one ref cannot be updated (a stale ref in the
+# way, another session's lock), though it updated the others, the baseline maybe among them.
+_baseline_is_current() {
+  local branch="${2#"refs/remotes/$1/"}"
+  [ "$branch" != "$2" ] || return 1
+  net_capture bounded_git "$FETCH_TIMEOUT_SECS" ls-remote --exit-code "$1" "refs/heads/$branch" || return 1
+  [ "${NET_OUT%%[[:space:]]*}" = "$3" ]
 }
 
 baseline_resolve() {
@@ -130,15 +146,20 @@ baseline_resolve() {
   [ "$code_local" = 1 ] && [ "$baseline_override" -eq 0 ] && ref="refs/heads/$baseline^{commit}"
   BASELINE_NOT_REFRESHED=""
   if baseline_sha="$("$DEVAGENT_GIT" rev-parse --verify "$ref" 2>/dev/null)"; then
-      # #843: the ref is here but its fetch failed, so it may be behind. Usable offline, so
-      # warn and go on. A local branch is not what the fetch refreshes: nothing is stale.
+      # #843: the ref is here but the fetch failed, so it may be behind. Usable offline, so
+      # warn and go on. A local branch is not what the fetch refreshes: nothing is stale. Nor
+      # is a ref that the remote confirms; one that timed out is not asked again.
       if [ -n "$not_fetched" ]; then
-          case "$("$DEVAGENT_GIT" rev-parse --symbolic-full-name "$ref" 2>/dev/null)" in
-          refs/heads/*) ;;
-          *)  # shellcheck disable=SC2034  # return channel (see CONTRACT)
+          local full_ref
+          full_ref="$("$DEVAGENT_GIT" rev-parse --symbolic-full-name "$ref" 2>/dev/null)" || full_ref=""
+          if [[ "$full_ref" == refs/heads/* ]]; then :
+          elif [ "$fetch_rc" -ne 124 ] && [ "$fetch_rc" -ne 137 ] \
+               && _baseline_is_current "$base_remote" "$full_ref" "$baseline_sha"; then :
+          else
+              # shellcheck disable=SC2034  # return channel (see CONTRACT)
               BASELINE_NOT_REFRESHED="$not_fetched"
-              warn "could not refresh '$baseline' from remote '$base_remote' ($not_fetched); using the last-known commit ${baseline_sha:0:7} (committed $("$DEVAGENT_GIT" log -1 --date=short --format=%cd "$baseline_sha")), which may be behind" ;;
-          esac
+              warn "could not refresh '$baseline' from remote '$base_remote' ($not_fetched); using the last-known commit ${baseline_sha:0:7} (committed $("$DEVAGENT_GIT" log -1 --date=short --format=%cd "$baseline_sha")), which may be behind"
+          fi
       fi
   elif [ "$baseline_override" -eq 1 ]; then
       # An explicit per-issue override that does not resolve is a hard error —
