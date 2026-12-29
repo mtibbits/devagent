@@ -25,12 +25,13 @@
 # record itself (answer_acted --capture, the library's one write to a record
 # that is done).
 #
-# #1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
-# together (tests/session-rehydrate-equiv.bats compares them).
+# #1290: the list and the report (`_question_list_into`, `_question_report_into`) are
+# called by the functions here and by the SessionStart renderer, hooks/lib/rehydrate.sh,
+# which passes a loader of its own: one reader for both.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
-# checklist.sh (stuck_header_value, stuck_kind, stuck_render);
+# checklist.sh;
 # question_action_perform and question_action_perform_held also need config.sh
 # (issue_dir_for), and question_report_parked and question_capture_dir need it
 # for project_devdoc_dir. question_capture_dir sources
@@ -297,11 +298,19 @@ question_step_row() {
 # `- crrf r3` → crrf). 1, printing nothing, when the header has no second
 # word: a `Step:` of one word names no step.
 question_step() {
-  local v name=""
+  local v
   v="$(question_step_row "$1")" || return 1
-  IFS=$' \t' read -r _ name _ <<< "$v"
-  [[ -n "$name" ]] || return 1
-  printf '%s\n' "$name"
+  _question_step_in "$v"
+  [[ -n "$_QF_STEP" ]] || return 1
+  printf '%s\n' "$_QF_STEP"
+}
+
+# _question_step_in <Step: value>: _QF_STEP = its second word, or empty. The value has
+# no blank at either end (_stuck_header_in).
+_question_step_in() {
+  _QF_STEP="${1#"${1%%[$' \t']*}"}"
+  _QF_STEP="${_QF_STEP#"${_QF_STEP%%[!$' \t']*}"}"
+  _QF_STEP="${_QF_STEP%%[$' \t']*}"
 }
 
 # _question_answer_match <line>: 0 iff <line> is an answer line, an issue's
@@ -315,19 +324,29 @@ _question_answer_match() {
 # question_answer_line <file>: the answer line, read only after the
 # `## How to answer` heading (a quoted answer line in a section never counts).
 question_answer_line() {
-  local LC_ALL=C line on=0
+  local -a _qf_lines=()
   [[ -f "$1" ]] || return 1
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line%$'\r'}"
-    if (( ! on )); then
-      [[ "$line" == "## How to answer" ]] && on=1
+  _lines_load "$1" _qf_lines || return 1
+  _question_answer_in _qf_lines || return 1
+  printf '%s\n' "$_QF_ANS"
+}
+
+# _question_answer_in <array>: _QF_ANS = question_answer_line's answer and _QF_NN its
+# number; 1, both empty, when there is none.
+_question_answer_in() {
+  local LC_ALL=C _qf_l _qf_on=0
+  local -n _qf_a="$1"
+  _QF_ANS="" _QF_NN=""
+  for _qf_l in "${_qf_a[@]}"; do
+    _qf_l="${_qf_l%$'\r'}"
+    if (( ! _qf_on )); then
+      [[ "$_qf_l" != "## How to answer" ]] || _qf_on=1
       continue
     fi
-    if _question_answer_match "$line"; then
-      printf '%s\n' "$line"
-      return 0
-    fi
-  done < "$1"
+    _question_answer_match "$_qf_l" || continue
+    _QF_ANS="$_qf_l" _QF_NN="${BASH_REMATCH[1]}"
+    return 0
+  done
   return 1
 }
 
@@ -353,31 +372,61 @@ question_number() {
 # a directory, no permission). The globals belong to the shell that called it:
 # never read them across a `$( ... )`.
 _question_scan() {
-  local LC_ALL=C key="${2:-}" line on=0 fin=0
-  local val_re='^[ ]+([^ ].*)$' done_re='^Done:[ ]+[^ ]'
-  local -a body=()
+  local -a _qf_lines=()
   _QS_STATE="" _QS_VALUE=""
   [[ -f "$1" && -r "$1" ]] || return 1
-  mapfile -t body 2>/dev/null < "$1" || return 1
-  for line in "${body[@]}"; do
-    line="${line//$'\r'/}"
-    if (( ! on )); then
-      [[ "$line" != "## Answer" ]] || on=1
+  _lines_load "$1" _qf_lines || return 1
+  _question_scan_in _qf_lines "${2:-}"
+}
+
+# _question_scan_in <array> [<Key>]: _question_scan's answer for the lines in <array>.
+_question_scan_in() {
+  local LC_ALL=C _qf_key="${2:-}" _qf_l _qf_on=0 _qf_fin=0
+  local _qf_val_re='^[ ]+([^ ].*)$' _qf_done_re='^Done:[ ]+[^ ]'
+  local -n _qf_a="$1"
+  _QS_STATE="" _QS_VALUE=""
+  for _qf_l in "${_qf_a[@]}"; do
+    _qf_l="${_qf_l//$'\r'/}"
+    if (( ! _qf_on )); then
+      [[ "$_qf_l" != "## Answer" ]] || _qf_on=1
       continue
     fi
-    [[ ! "$line" =~ $done_re ]] || fin=1
-    if [[ -n "$key" && -z "$_QS_VALUE" && "$line" == "$key:"* && "${line#"$key:"}" =~ $val_re ]]; then
+    [[ ! "$_qf_l" =~ $_qf_done_re ]] || _qf_fin=1
+    if [[ -n "$_qf_key" && -z "$_QS_VALUE" && "$_qf_l" == "$_qf_key:"* && "${_qf_l#"$_qf_key:"}" =~ $_qf_val_re ]]; then
       _QS_VALUE="${BASH_REMATCH[1]}"
     fi
   done
-  if (( ! on )); then
+  if (( ! _qf_on )); then
     _QS_STATE=open
-  elif (( fin )); then
+  elif (( _qf_fin )); then
     _QS_STATE="done"
   else
     _QS_STATE=unfinished
   fi
-  return 0
+}
+
+# _question_facts <file> [<loader>]: what the list and the report say of one question,
+# from one load of it: _QF_STATE (question_state's; `unfinished` for a file it cannot
+# read), _QF_NN and _QF_ANS (the answer line), _QF_STEP, _QF_KIND (`blocking` or
+# `notify-only`) and _QF_REASON; each of the others is empty when the file has none.
+# <loader> is _lines_loader or one like it. 1 when the file cannot be read, 2 when the
+# loader refuses it.
+_question_facts() {
+  local _qf_rc=0
+  _QF_STATE=unfinished _QF_NN="" _QF_ANS="" _QF_STEP="" _QF_KIND=blocking _QF_REASON=""
+  [[ -f "$1" && -r "$1" ]] || return 1
+  "${2:-_lines_loader}" "$1" || _qf_rc=$?
+  (( _qf_rc == 0 )) || return "$_qf_rc"
+  # 2>/dev/null as for _checklist_load: both set LC_ALL locally.
+  _question_scan_in "$_LN_RAW" 2>/dev/null
+  _QF_STATE="$_QS_STATE"
+  _question_answer_in "$_LN_RAW" 2>/dev/null || true
+  _stuck_header_in "$_LN_TEXT" Step
+  _question_step_in "$_CL_VALUE"
+  _stuck_header_in "$_LN_TEXT" Blocking
+  [[ "$_CL_VALUE" != no ]] || _QF_KIND=notify-only
+  _stuck_header_in "$_LN_TEXT" Reason
+  _QF_REASON="$_CL_VALUE"
 }
 
 # question_state <file>: `open`, `unfinished` or `done`, as _question_scan
@@ -406,11 +455,18 @@ question_answered() { ! _question_scan "$1" || [[ "$_QS_STATE" != open ]]; }
 # With no <NN> (a STUCK with no answer line) it prints a pointer to the STUCK's
 # `## How to answer` section instead and returns 1.
 question_finish_line() {
-  if [[ -z "${3:-}" ]]; then
-    printf '%s\n' "(no answer line; read the STUCK's ## How to answer section)"
-    return 1
-  fi
-  printf '/devagent:answer %s %s %s --finish\n' "$1" "$2" "$3"
+  local rc=0
+  _question_finish_into "$@" || rc=1
+  printf '%s\n' "$_QF_FINISH"
+  return "$rc"
+}
+
+# _question_finish_into <project> <issue> <NN>: _QF_FINISH = question_finish_line's line,
+# and its rc.
+_question_finish_into() {
+  _QF_FINISH="(no answer line; read the STUCK's ## How to answer section)"
+  [[ -n "${3:-}" ]] || return 1
+  _QF_FINISH="/devagent:answer $1 $2 $3 --finish"
 }
 
 # _question_open_named <dir> <step> blocking|notify-only: the path of the
@@ -418,17 +474,15 @@ question_finish_line() {
 # `open` (question_state) and whose header has a `Blocking: no` line
 # (notify-only) or has none (blocking), or nothing.
 _question_open_named() {
-  local dir="$1/questions" step="$2" want="$3" f name nn kind best="" bestn=-1
+  local dir="$1/questions" step="$2" want="$3" f name nn best="" bestn=-1
   [[ -d "$dir" ]] || return 0
   for f in "$dir"/*.md; do
     [[ -f "$f" ]] || continue
     name="${f##*/}"
     nn="${name%%-*}"
     [[ "$nn" =~ ^[0-9]{2,4}$ && "$name" == "$nn-$step.md" ]] || continue
-    kind=blocking
-    [[ "$(stuck_header_value "$f" Blocking)" != no ]] || kind=notify-only
-    [[ "$kind" == "$want" ]] || continue
-    question_answered "$f" && continue
+    _question_facts "$f" || continue
+    [[ "$_QF_KIND" == "$want" && "$_QF_STATE" == open ]] || continue
     if (( 10#$nn > bestn )); then bestn=$((10#$nn)); best="$f"; fi
   done
   [[ -z "$best" ]] || printf '%s\n' "$best"
@@ -460,47 +514,67 @@ question_open_notify_record() { _question_open_named "$1" "$2" notify-only; }
 # tell" is never "no questions". A capture's directory is listed the same way
 # (#965).
 question_list() {
-  local d="$1" f name nn snn="" state step kind key i j word='^[^[:space:]]+$'
-  local -a files=() nums=() names=() keys=() rows=()
-  [[ -d "$d" ]] || return 1
-  if [[ -e "$d/questions" || -L "$d/questions" ]]; then
-    [[ -d "$d/questions" && -r "$d/questions" && -x "$d/questions" ]] || return 1
+  _question_list_into "$1" || return 1
+  (( ${#_QL_ROWS[@]} == 0 )) || printf '%s\n' "${_QL_ROWS[@]}"
+}
+
+# _question_list_into <dir> [<loader>]: _QL_ROWS = question_list's lines, one element
+# each; 1 as question_list, 2 when the loader refused a file.
+_question_list_into() {
+  local _qf_d="$1" _qf_load="${2:-_lines_loader}" _qf_f _qf_name _qf_nn _qf_snn="" _qf_step
+  local _qf_key _qf_i _qf_j _qf_rc _qf_word='^[^[:space:]]+$'
+  local -a _qf_files=() _qf_nums=() _qf_names=() _qf_keys=()
+  _QL_ROWS=()
+  [[ -d "$_qf_d" ]] || return 1
+  if [[ -e "$_qf_d/questions" || -L "$_qf_d/questions" ]]; then
+    [[ -d "$_qf_d/questions" && -r "$_qf_d/questions" && -x "$_qf_d/questions" ]] || return 1
   fi
-  if [[ -e "$d/STUCK" || -L "$d/STUCK" ]] && [[ "$(stuck_kind "$d")" == question ]]; then
-    snn="$(question_number "$d/STUCK")" || snn=""
-    files+=("$d/STUCK") nums+=("${snn:--}") names+=("")
+  _stuck_kind_into "$_qf_d" "$_qf_load" || return 2
+  if [[ "$_CL_KIND" == question ]]; then
+    _qf_files+=("$_qf_d/STUCK") _qf_nums+=(-) _qf_names+=("")
   fi
-  for f in "$d/questions"/*.md; do
-    [[ -e "$f" || -L "$f" ]] || continue
-    name="${f##*/}" nn="${name%%-*}"
-    [[ "$nn" =~ ^[0-9]{2,4}$ && "$name" == "$nn-"*.md ]] || continue
-    name="${name#"$nn-"}"
-    files+=("$f") nums+=("$nn") names+=("${name%.md}")
+  for _qf_f in "$_qf_d/questions"/*.md; do
+    [[ -e "$_qf_f" || -L "$_qf_f" ]] || continue
+    _qf_name="${_qf_f##*/}" _qf_nn="${_qf_name%%-*}"
+    [[ "$_qf_nn" =~ ^[0-9]{2,4}$ && "$_qf_name" == "$_qf_nn-"*.md ]] || continue
+    _qf_name="${_qf_name#"$_qf_nn-"}"
+    _qf_files+=("$_qf_f") _qf_nums+=("$_qf_nn") _qf_names+=("${_qf_name%.md}")
   done
-  for i in "${!files[@]}"; do
-    f="${files[$i]}" nn="${nums[$i]}"
-    if _question_scan "$f"; then state="$_QS_STATE"; else state=unfinished; fi
-    # The takeover leftover: an open record with the STUCK's number.
-    if [[ "$f" != "$d/STUCK" && "$state" == open && -n "$snn" ]] && (( 10#$nn == 10#$snn )); then
-      continue
+  for _qf_i in "${!_qf_files[@]}"; do
+    _qf_f="${_qf_files[_qf_i]}" _qf_nn="${_qf_nums[_qf_i]}" _qf_rc=0
+    _question_facts "$_qf_f" "$_qf_load" || _qf_rc=$?
+    (( _qf_rc != 2 )) || return 2
+    if [[ "$_qf_f" == "$_qf_d/STUCK" ]]; then
+      _qf_snn="$_QF_NN" _qf_nn="${_QF_NN:--}"
+    elif [[ "$_QF_STATE" == open && -n "$_qf_snn" ]] && (( 10#$_qf_nn == 10#$_qf_snn )); then
+      continue   # the takeover leftover: an open record with the STUCK's number
     fi
-    step="$(question_step "$f" 2>/dev/null)" || step=""
-    [[ "$step" =~ $word ]] || step="${names[$i]}"
-    [[ "$step" =~ $word ]] || step=-
-    kind=blocking
-    [[ "$(stuck_header_value "$f" Blocking)" != no ]] || kind=notify-only
-    key=-1
-    [[ "$nn" == - ]] || key=$((10#$nn))
+    _qf_step="$_QF_STEP"
+    [[ "$_qf_step" =~ $_qf_word ]] || _qf_step="${_qf_names[_qf_i]}"
+    [[ "$_qf_step" =~ $_qf_word ]] || _qf_step=-
+    _qf_key=-1
+    [[ "$_qf_nn" == - ]] || _qf_key=$((10#$_qf_nn))
     # A stable insertion: no sort(1), and equal numbers keep their order.
-    j=${#keys[@]}
-    while (( j > 0 && keys[j - 1] > key )); do
-      keys[j]="${keys[j - 1]}" rows[j]="${rows[j - 1]}"
-      j=$((j - 1))
+    _qf_j=${#_qf_keys[@]}
+    while (( _qf_j > 0 && _qf_keys[_qf_j - 1] > _qf_key )); do
+      _qf_keys[_qf_j]="${_qf_keys[_qf_j - 1]}" _QL_ROWS[_qf_j]="${_QL_ROWS[_qf_j - 1]}"
+      _qf_j=$((_qf_j - 1))
     done
-    keys[j]="$key" rows[j]="$state"$'\t'"$nn"$'\t'"$step"$'\t'"$kind"$'\t'"$f"
+    _qf_keys[_qf_j]="$_qf_key"
+    _QL_ROWS[_qf_j]="$_QF_STATE"$'\t'"$_qf_nn"$'\t'"$_qf_step"$'\t'"$_QF_KIND"$'\t'"$_qf_f"
   done
-  (( ${#rows[@]} == 0 )) || printf '%s\n' "${rows[@]}"
-  return 0
+}
+
+# _question_row_in <row>: _QF_ROW = the five fields of one of question_list's lines
+# (state, NN, step, kind, path).
+_question_row_in() {
+  local _qf_r="$1" _qf_i
+  _QF_ROW=()
+  for _qf_i in 0 1 2 3; do
+    _QF_ROW[_qf_i]="${_qf_r%%$'\t'*}"
+    _qf_r="${_qf_r#*$'\t'}"
+  done
+  _QF_ROW[4]="$_qf_r"
 }
 
 # question_unfinished_record <issue-dir> <step>: the lowest-numbered blocking
@@ -511,16 +585,28 @@ question_list() {
 # never inside `$( ... )`. The list reports a file it cannot read as
 # unfinished; _question_scan tells the two apart. 1 when the list fails.
 question_unfinished_record() {
-  local list state nn blocking path
+  local list
+  local -a _qf_rows=()
   _QU_STATE="" _QU_NN="" _QU_PATH=""
   list="$(question_list "$1")" || return 1
-  while IFS=$'\t' read -r state nn _ blocking path; do
-    [[ "$state" == unfinished && "$blocking" == blocking && "${path##*/}" == "$nn-$2.md" ]] || continue
-    _question_scan "$path" || state=unreadable
-    _QU_STATE="$state" _QU_NN="$nn" _QU_PATH="$path"
+  [[ -z "$list" ]] || mapfile -t _qf_rows <<< "$list"
+  _question_unfinished_in _qf_rows "$2"
+  [[ -z "$_QU_STATE" ]] || _question_scan "$_QU_PATH" || _QU_STATE=unreadable
+}
+
+# _question_unfinished_in <rows-array> <step>: question_unfinished_record's pick from
+# question_list's lines, in the same three globals; _QU_STATE is `unfinished` for a
+# record that cannot be read too.
+_question_unfinished_in() {
+  local -n _qf_a="$1"
+  local _qf_l
+  _QU_STATE="" _QU_NN="" _QU_PATH=""
+  for _qf_l in "${_qf_a[@]}"; do
+    _question_row_in "$_qf_l"
+    [[ "${_QF_ROW[0]}" == unfinished && "${_QF_ROW[3]}" == blocking && "${_QF_ROW[4]##*/}" == "${_QF_ROW[1]}-$2.md" ]] || continue
+    _QU_STATE=unfinished _QU_NN="${_QF_ROW[1]}" _QU_PATH="${_QF_ROW[4]}"
     return 0
-  done <<< "$list"
-  return 0
+  done
 }
 
 # answer_for_step <issue-dir> <step> [--blocking | --notify-only]: the answer
@@ -711,50 +797,86 @@ question_capture_waits() {
 # names (`<issue>` | `--capture <slug>`) and whether a STUCK that is no
 # question is listed (a capture's is), and nothing else.
 _question_report() {
-  local subject="$1" project="$2" name="$3" d="$4" ind="$5"
-  local label="$name" target="$name" list state nn step kind path mark="" reason note
+  _question_report_into "$@" || return 1
+  printf '%s' "$_QR_OUT"
+}
+
+# _question_report_into issue|capture <project> <issue|slug> <dir> <indent> [<loader>]:
+# _QR_OUT = _question_report's text. With no loader the rows are question_list's; with
+# one, every file is read through it. 1 when the list fails, 2 when the loader refused a
+# file.
+_question_report_into() {
+  local subject="$1" project="$2" name="$3" d="$4" ind="$5" load="${6:-}"
+  local label="$name" target="$name" list="" row rc mark="" note
+  local state nn step kind path
+  local -a rows=()
+  _QR_OUT=""
   if [[ "$subject" == capture ]]; then
     label="capture $name" target="--capture $name"
   fi
-  list="$(question_list "$d")" || return 1
-  if [[ "$subject" == capture ]] && _question_stray_stuck "$d" "$list"; then
-    printf '%sunreadable question: %s --: %s\n' "$ind" "$label" "$d/STUCK"
+  if [[ -n "$load" ]]; then
+    _question_list_into "$d" "$load" || return
+    rows=("${_QL_ROWS[@]}")
+    (( ${#rows[@]} == 0 )) || printf -v list '%s\n' "${rows[@]}"
+  else
+    list="$(question_list "$d")" || return 1
+    [[ -z "$list" ]] || mapfile -t rows <<< "$list"
   fi
-  [[ -n "$list" ]] || return 0
-  while IFS=$'\t' read -r state nn step kind path; do
-    if [[ "$state" == unfinished ]] && ! _question_scan "$path"; then
-      printf '%sunreadable question: %s %s: %s\n' "$ind" "$label" "$nn" "$path"
+  if [[ "$subject" == capture ]] && _question_stray_stuck "$d" "${list%$'\n'}"; then
+    _QR_OUT+="${ind}unreadable question: $label --: $d/STUCK"$'\n'
+  fi
+  for row in "${rows[@]}"; do
+    _question_row_in "$row"
+    state="${_QF_ROW[0]}" nn="${_QF_ROW[1]}" step="${_QF_ROW[2]}" kind="${_QF_ROW[3]}" path="${_QF_ROW[4]}"
+    rc=0
+    if [[ "$state" == unfinished || "${path##*/}" == STUCK ]]; then
+      _question_facts "$path" "$load" || rc=$?
+      (( rc != 2 )) || return 2
+    fi
+    if [[ "$state" == unfinished ]] && (( rc )); then
+      _QR_OUT+="${ind}unreadable question: $label $nn: $path"$'\n'
     elif [[ "${path##*/}" == STUCK ]]; then
       if [[ "$subject" == issue ]]; then
-        mark="no row"
-        if [[ -f "$d/checklist.md" ]]; then
-          mark="$(checklist_active_step_state_by_name "$d/checklist.md" "$step" 2>/dev/null)" || mark="no row"
-        fi
-        mark=" [$mark]"
+        _question_mark_into "$d/checklist.md" "$step" "$load" || return 2
+        mark=" [$_QF_MARK]"
       fi
-      reason="$(question_reason "$path" || true)"
-      printf '%sheld: %s question %s at %s%s: %s\n' "$ind" "$label" "$nn" "$step" "$mark" "$path"
-      printf '%s  Reason: %s\n' "$ind" "${reason:-(no reason)}"
+      _QR_OUT+="${ind}held: $label question $nn at $step$mark: $path"$'\n'
+      _QR_OUT+="$ind  Reason: ${_QF_REASON:-(no reason)}"$'\n'
       if [[ "$state" == open ]]; then
-        printf '%s  Answer: ' "$ind"
-        question_answer_line "$path" || printf '(no answer line)\n'
+        _QR_OUT+="$ind  Answer: ${_QF_ANS:-(no answer line)}"$'\n'
       else
-        # The list's `-` is no number: the builder then prints its pointer.
+        # The list's `-` is no number: the builder then gives its pointer.
         [[ "$nn" != - ]] || nn=""
-        printf '%s  Finish: ' "$ind"
-        question_finish_line "$project" "$target" "$nn" || true
+        _question_finish_into "$project" "$target" "$nn" || true
+        _QR_OUT+="$ind  Finish: $_QF_FINISH"$'\n'
       fi
     elif [[ "$state" == open ]]; then
       note=""
       [[ "$kind" == blocking ]] || note=" ($kind)"
-      printf '%sopen question: %s %s at %s%s: %s\n' "$ind" "$label" "$nn" "$step" "$note" "$path"
+      _QR_OUT+="${ind}open question: $label $nn at $step$note: $path"$'\n'
     elif [[ "$state" == unfinished ]]; then
-      printf '%sunfinished answer: %s %s at %s: %s\n' "$ind" "$label" "$nn" "$step" "$path"
-      printf '%s  Finish: ' "$ind"
-      question_finish_line "$project" "$target" "$nn" || true
+      _question_finish_into "$project" "$target" "$nn" || true
+      _QR_OUT+="${ind}unfinished answer: $label $nn at $step: $path"$'\n'
+      _QR_OUT+="$ind  Finish: $_QF_FINISH"$'\n'
     fi
-  done <<< "$list"
-  return 0
+  done
+}
+
+# _question_mark_into <checklist> <step> [<loader>]: _QF_MARK = the glyph of the row
+# named <step> in the active revision block, or `no row`; 2 when the loader refused.
+_question_mark_into() {
+  local _qf_rc=0
+  _QF_MARK="no row"
+  [[ -f "$1" ]] || return 0
+  if [[ -z "${3:-}" ]]; then
+    _QF_MARK="$(checklist_active_step_state_by_name "$1" "$2" 2>/dev/null)" || _QF_MARK="no row"
+    return 0
+  fi
+  "$3" "$1" || _qf_rc=$?
+  (( _qf_rc != 2 )) || return 2
+  (( _qf_rc == 0 )) || return 0
+  _checklist_active_in "$_LN_RAW"
+  if _checklist_find_in "$_LN_RAW" "$_CL_ACTIVE" name "$2"; then _QF_MARK="$_CL_GLYPH"; fi
 }
 
 # question_report_parked [--devdoc <dir>] <project> <indent> <issue>...:

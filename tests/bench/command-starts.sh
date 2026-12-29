@@ -5,6 +5,7 @@
 #
 # usage: command-starts.sh [--command NAME|all] [--projects N] [--tree DIR]
 #        [--label TEXT] [--reps R] [--count-only] [--rank]
+#        [--lines N [--tail-revision]]
 #
 # Commands (each run from p1's main checkout, against DIR's scripts):
 #   next               bash DIR/scripts/next.sh p1              prints `→ Run /devagent:quality p1`,
@@ -40,10 +41,18 @@
 # plus -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT -u DEVAGENT_UNATTENDED (bats-helpers
 # exports PLUGIN_ROOT; #699), then sets only its own.
 #
+# --lines N pads that checklist to N lines with log lines after its `## Log` heading
+# (#1290: the long-file case). --tail-revision then appends a `## Revision 2` block in
+# the same state after them, as revise.sh appends one, so the step rows that matter are
+# the last lines of the file and it is longer than N by the block. Both are named in
+# the header line.
+#
 # Counting:
 #   py, verbs  a run with the python3 spawn log (tests/lib/python3-spawn-log.bash)
 #              first on PATH: its starts, and <script>:<verb>:<count> in
 #              first-seen order (as tests/bench/config-reads.sh prints them)
+#   awk        the `awk` starts of the same run, by a logger beside the python3 one, so
+#              they are counted on Git Bash too (#1290)
 #   forks, programs, top
 #              a SEPARATE run with no shim, under
 #              `strace -ff -qq -e trace=execve,clone,clone3,fork,vfork -o <prefix>`
@@ -62,8 +71,8 @@
 #              min, max, in ms; `-` under --count-only.
 #
 # Output:
-#   # command-starts label=<sha|unversioned> tree=<dir> host=<uname -sr> bash=<ver> python3=<ver> strace=<linux|unavailable:<reason>> reps=<R> date=<UTC> pins=<TZ,LC_ALL,GIT_CONFIG_*>
-#   cmd=<name> projects=<N> py=<n> verbs=<list>|- forks=<n|-> programs=<n|-> top=<prog>:<n>[,…]|- ms_median=<m|-> ms_spread=<s|-> ms_min=<a|-> ms_max=<b|->
+#   # command-starts label=<sha|unversioned> tree=<dir> host=<uname -sr> bash=<ver> python3=<ver> strace=<linux|unavailable:<reason>> reps=<R> date=<UTC> pins=<TZ,LC_ALL,GIT_CONFIG_*>[ lines=<N>[ tail-revision=1]]
+#   cmd=<name> projects=<N> py=<n> verbs=<list>|- forks=<n|-> programs=<n|-> top=<prog>:<n>[,…]|- awk=<n> ms_median=<m|-> ms_spread=<s|-> ms_min=<a|-> ms_max=<b|->
 #   rank cmd=<name> <file>:<function>=<n>[,…]          (--rank only)
 #
 # Defaults: --command all, --projects 2, DIR = the repo holding this bench,
@@ -75,14 +84,14 @@
 set -uo pipefail
 
 _usage() {
-  echo "usage: command-starts.sh [--command NAME|all] [--projects N] [--tree DIR] [--label TEXT] [--reps R] [--count-only] [--rank]" >&2
+  echo "usage: command-starts.sh [--command NAME|all] [--projects N] [--tree DIR] [--label TEXT] [--reps R] [--count-only] [--rank] [--lines N [--tail-revision]]" >&2
   exit 2
 }
 _env_die() { echo "command-starts: $*" >&2; exit 2; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TREE="$(cd "$HERE/../.." && pwd)"
-LABEL="" REPS=5 COUNT_ONLY=0 WHICH=all NPROJ=2 RANK=0
+LABEL="" REPS=5 COUNT_ONLY=0 WHICH=all NPROJ=2 RANK=0 LINES_N="" TAIL_REV=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --command)    [ $# -ge 2 ] || _usage; WHICH="$2"; shift 2 ;;
@@ -92,6 +101,8 @@ while [ $# -gt 0 ]; do
     --reps)       [ $# -ge 2 ] || _usage; REPS="$2"; shift 2 ;;
     --count-only) COUNT_ONLY=1; shift ;;
     --rank)       RANK=1; shift ;;
+    --lines)      [ $# -ge 2 ] || _usage; LINES_N="$2"; shift 2 ;;
+    --tail-revision) TAIL_REV=1; shift ;;
     -h|--help)    _usage ;;
     *)            echo "command-starts: unknown argument '$1'" >&2; _usage ;;
   esac
@@ -113,6 +124,12 @@ NPROJ=$((10#$NPROJ))
 REPS=$((10#$REPS))   # "08" is eight, not an octal error
 if [ "$COUNT_ONLY" -eq 0 ] && [ "$REPS" -lt 5 ]; then
   _env_die "--reps must be at least 5 for timed runs (got $REPS); use --count-only for the counts alone"
+fi
+if [ -n "$LINES_N" ]; then
+  [[ "$LINES_N" =~ ^[0-9]{1,7}$ ]] || _env_die "--lines must be a whole number of at most 7 digits (got '$LINES_N')"
+  LINES_N=$((10#$LINES_N))
+elif [ "$TAIL_REV" -eq 1 ]; then
+  _env_die "--tail-revision needs --lines"
 fi
 [ -n "${EPOCHREALTIME:-}" ] || _env_die "needs bash >= 5 for EPOCHREALTIME (this is bash ${BASH_VERSION})"
 [ -d "$TREE" ] || _env_die "--tree '$TREE' is not a directory"
@@ -187,6 +204,21 @@ sed -e 's/{{ISSUE_ID}}/Issue-1/' -e 's/{{CREATED_AT}}/2026-12-01T00:00:00+00:00/
   || _env_die "cannot write the fixture checklist"
 grep -q '^- \[ \] 10\. quality' "$WORK/pristine/Issue-1/checklist.md" \
   || _env_die "the fixture checklist does not have step 10 (quality) next"
+if [ -n "$LINES_N" ]; then
+  _ck="$WORK/pristine/Issue-1/checklist.md"
+  grep -q '^## Log' "$_ck" || _env_die "the fixture checklist has no ## Log heading to pad after"
+  _have="$(($(wc -l < "$_ck")))"
+  [ "$LINES_N" -ge "$_have" ] || _env_die "--lines $LINES_N is below the fixture checklist's own $_have lines"
+  awk -v n="$((LINES_N - _have))" 'BEGIN {
+    for (i = 1; i <= n; i++)
+      printf "- 2026-12-01 10:00  implement: log line %d of the padded fixture, see #1290 — ok\n", i
+  }' >> "$_ck" || _env_die "cannot pad the fixture checklist"
+  if [ "$TAIL_REV" -eq 1 ]; then
+    sed -e 's/{{N}}/2/' -E -e 's/^- \[ \]( +[0-9]\.)/- [x]\1/' "$TREE/templates/revision_block.md" >> "$_ck" \
+      || _env_die "cannot append the revision block"
+    [ "$(grep -c '^- \[ \] 10\. quality' "$_ck")" -eq 2 ] || _env_die "the revision block does not have step 10 (quality) next"
+  fi
+fi
 printf '%s\n' '{"session_id":"bench","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}' \
   > "$WORK/pretool.json"
 printf '%s\n' '{"session_id":"bench","hook_event_name":"SessionStart","source":"startup"}' > "$WORK/session.json"
@@ -220,7 +252,7 @@ _run() {
   if ! { rm -rf "$ISSUE" && cp -R "$WORK/pristine/Issue-1" "$ISSUE"; }; then _env_die "cannot restore the issue folder"; fi
   case "$c" in hook-*) extra=(CLAUDE_PLUGIN_ROOT="$TREE") ;; esac
   case "$mode" in
-    shim)   path="$WORK/shim:$PATH"; : > "$WORK/count.log" ;;
+    shim)   path="$WORK/shim:$PATH"; : > "$WORK/count.log"; : > "$WORK/awk.log" ;;
     strace) rm -rf "$WORK/st"; mkdir -p "$WORK/st"; pre=(strace "${STRACE_ARGS[@]}" -o "$WORK/st/p") ;;
     rank)   : > "$WORK/xtrace.log"
             # shellcheck disable=SC2016  # PS4 is expanded by the traced shells
@@ -304,17 +336,23 @@ _rank_line() {
 }
 
 python3_spawn_log_install "$WORK/shim" "$WORK/count.log" || _env_die "cannot install the python3 spawn log"
+REAL_AWK="$(command -v awk 2>/dev/null)" || REAL_AWK=""
+case "$REAL_AWK" in /*) : ;; *) _env_die "awk resolves to '$REAL_AWK', not an absolute path" ;; esac
+printf '#!/usr/bin/env bash\necho awk >> %q\nexec %q "$@"\n' "$WORK/awk.log" "$REAL_AWK" > "$WORK/shim/awk" \
+  && chmod +x "$WORK/shim/awk" || _env_die "cannot install the awk spawn log"
 
-printf '# command-starts label=%s tree=%s host=%s bash=%s python3=%s strace=%s reps=%s date=%s pins=TZ=%s,LC_ALL=%s,GIT_CONFIG_GLOBAL=%s,GIT_CONFIG_SYSTEM=%s\n' \
+printf '# command-starts label=%s tree=%s host=%s bash=%s python3=%s strace=%s reps=%s date=%s pins=TZ=%s,LC_ALL=%s,GIT_CONFIG_GLOBAL=%s,GIT_CONFIG_SYSTEM=%s%s\n' \
   "$LABEL" "$TREE" "$(uname -sr)" "$BASH_VERSION" "$PY_VER" "$STRACE_STATE" \
   "$([ "$COUNT_ONLY" -eq 1 ] && echo 0 || echo "$REPS")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  "${TZ:-}" "${LC_ALL:-}" "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}"
+  "${TZ:-}" "${LC_ALL:-}" "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}" \
+  "${LINES_N:+ lines=$LINES_N}$([ "$TAIL_REV" -eq 0 ] || echo ' tail-revision=1')"
 
 rc=0
 for c in "${CMDS[@]}"; do
   _run "$c" shim
   _verdict "$c" || { rc=1; continue; }
   read -r py verbs <<< "$(bench_count_py "$WORK/count.log" 0)"
+  awks="$(($(wc -l < "$WORK/awk.log")))"
   forks=- programs=- top=-
   if [ "$STRACE_STATE" = linux ]; then
     _run "$c" strace
@@ -338,8 +376,8 @@ for c in "${CMDS[@]}"; do
     read -r med spr min max <<< "$(bench_stats "${t[@]}")"
     timing="ms_median=$med ms_spread=$spr ms_min=$min ms_max=$max"
   fi
-  printf 'cmd=%s projects=%s py=%s verbs=%s forks=%s programs=%s top=%s %s\n' \
-    "$c" "$NPROJ" "$py" "$verbs" "$forks" "$programs" "$top" "$timing"
+  printf 'cmd=%s projects=%s py=%s verbs=%s forks=%s programs=%s top=%s awk=%s %s\n' \
+    "$c" "$NPROJ" "$py" "$verbs" "$forks" "$programs" "$top" "$awks" "$timing"
   [ -z "$rankline" ] || printf '%s\n' "$rankline"
 done
 exit "$rc"

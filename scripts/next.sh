@@ -485,6 +485,7 @@ quarantine_guard "next" "$project" "$issue_arg"
     fi
 
     local cur
+    _checklist_prime "$checklist"   # one load for the three lookups; nothing writes until the unprime
     cur="$(checklist_current_step "$checklist")"
     if [[ "$cur" == "done" ]]; then
       echo "All steps complete on $active."
@@ -497,6 +498,7 @@ quarantine_guard "next" "$project" "$issue_arg"
 
     local cur_state
     cur_state="$(checklist_step_state "$checklist" "$cur")"
+    _checklist_unprime
     if [[ "$cur_state" == "!" ]]; then
       stuck_line "step $cur ($name)"
       [[ -f "$issue_dir/STUCK" ]] && sed 's/^/  /' "$issue_dir/STUCK" >&2

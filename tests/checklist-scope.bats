@@ -4,6 +4,11 @@
 # a nested $( … ) and two awk runs, and the four same-directory temp files take
 # their parent by parameter expansion. The reference is a verbatim copy of the
 # three base functions (4ba6695b), kept here so no git history is needed.
+# Since #1290 the lookups are builtins and print nothing on stderr, so the reference's
+# awk messages are dropped in the transcript; stdout, rc and file bytes are compared as
+# before. checklist_next_actionable no longer goes through these lookups, so the
+# transcript runs the same code for it on both sides: tests/checklist-readers.bats is
+# what compares its answers with the awk it had.
 
 load 'lib/bats-helpers'
 
@@ -146,12 +151,11 @@ $(declare -f _ref_active_start _ref_scope_start _ref_scope_start_by_name)
   _checklist_active_start() { _ref_active_start "\$@"; }
   _checklist_scope_start() { _ref_scope_start "\$@"; }
   _checklist_scope_start_by_name() { _ref_scope_start_by_name "\$@"; }
-  _checklist_active_into() { _CL_ACTIVE="\$(_ref_active_start "\$1")"; return 0; }
-  # base ran one scope lookup per call site: its stderr (an unreadable file's
-  # awk line) is the lookup's alone, so the extra active read here is silent
+  # The lookups are silent (#1290): the reference's awk messages are dropped.
+  _checklist_active_into() { _CL_ACTIVE="\$(_ref_active_start "\$1" 2>/dev/null)"; return 0; }
   _checklist_scope_into() {
     _CL_ACTIVE="\$(_ref_active_start "\$1" 2>/dev/null)"
-    if [ "\$3" = name ]; then _CL_START="\$(_ref_scope_start_by_name "\$1" "\$2")"; else _CL_START="\$(_ref_scope_start "\$1" "\$2")"; fi
+    if [ "\$3" = name ]; then _CL_START="\$(_ref_scope_start_by_name "\$1" "\$2" 2>/dev/null)"; else _CL_START="\$(_ref_scope_start "\$1" "\$2" 2>/dev/null)"; fi
     return 0
   }
 fi

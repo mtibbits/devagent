@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # scripts/where.sh — reports active issue + last/next step. Does NOT execute.
 # Spec §6.5.
-# #1279: hooks/lib/rehydrate.sh renders this report in process for SessionStart;
-# change both together (tests/session-rehydrate-equiv.bats compares them).
+# #1279: hooks/lib/rehydrate.sh renders this report in process for SessionStart. The
+# readers are shared (#1290); this file's layout is repeated there: change both together
+# (tests/session-rehydrate-equiv.bats compares them).
 
 set -euo pipefail
 
@@ -105,6 +106,7 @@ main() {
   [[ -n "$issue_dir" ]] || die "state.issue_dir missing for active issue"
   local checklist="$issue_dir/checklist.md"
   [[ -f "$checklist" ]] || die "checklist.md missing at $checklist"
+  _checklist_prime "$checklist"   # one load for every lookup below: this command writes nothing
 
   local cur_step cur_state cur_name next_step next_name stall
   # #880: a STUCK [!] in ANY revision block, not only the current row.

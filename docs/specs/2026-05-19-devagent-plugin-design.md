@@ -4822,18 +4822,33 @@ skip the subshell: `plugin_root_into <var>` (`_config_toml`, `_state_toml`) and
 `paths.sh` is already sourced. `ci.sh` and `devdoc-repo.sh` source
 `${BASH_SOURCE[0]%/*}/…` when their path holds a `/`, no backslash (Git Bash's
 `dirname` splits on it too) and does not end in `/`, the rule
-`devagent_parent_into` uses. `checklist.sh`'s revision-scope lookups take one awk run each
-(`_checklist_scope_into`, `_checklist_active_into`; the scope run reads the file twice,
-so it row-matches only the active block, as before), and its three
-same-directory temp files and `log_append`'s take their parent from
-`devagent_parent_into`.
+`devagent_parent_into` uses. `checklist.sh`'s three same-directory temp files and
+`log_append`'s take their parent from `devagent_parent_into`.
+
+Every reader of a checklist, a STUCK and a question record is bash builtins (#1290), with
+one exception: Git Bash's bash reads a file one byte per system call, so there a checklist
+of 128 lines or more is loaded by one awk, which keeps the headings and step rows at their
+line numbers and empties the lines between them. (The SessionStart renderer opens each file
+once and reads it itself.) When that awk
+cannot tell how the file ends, bash loads it. A NUL is dropped from a checklist's line; in a
+STUCK or a question record it cuts the line.
+A core takes the file's lines as an array name and answers in a global; the function
+that takes a path loads the file and prints the core's answer. A checklist is mostly
+log, so its first 128 lines are read as lines and the rest as one string, which is
+dropped when no line in it starts a revision heading or a step row. `where.sh`,
+`next.sh` and `checklist_mark` load the checklist once for their consecutive lookups. Git Bash's awk and
+sed drop one CR before each LF as they read; a value that shows a line's end (a header
+value, a heading label) is read from a copy of the lines with that CR dropped there, so
+the output is the awk readers'. A CR on a last line with no LF stays.
 
 Counts, measured by `tests/bench/command-starts.sh` on Linux with strace, at 2
 and 10 projects and no trust policy: `next.sh`'s skill-backed hand-off makes 4
-python3 starts and 54 forks (10 and 98 before); `checklist-advance.sh` 13 forks
-(22), `checklist-log.sh` 9 (14), `checklist-mark.sh` 9 (18) and
-`checklist-stuck.sh` 26 (42), still with no python3 start.
-`tests/command-counts.bats` pins the python3 counts.
+python3 starts, 39 forks and no awk (43 forks and 5 awk starts before #1290);
+`where.sh` 4, 30 and none (35 and 6); `checklist-advance.sh` 9 forks and 1 awk (13
+and 5), `checklist-log.sh` 9 and 1 (unchanged), `checklist-mark.sh` 7 and 1 (9 and 3)
+and `checklist-stuck.sh` 26 and 2 (32 and 8), still with no python3 start. The awk
+starts that are left write files. `tests/command-counts.bats` pins the python3 counts
+and holds the awk starts to ceilings.
 
 ### 7.6 Standing answers
 
@@ -5500,8 +5515,11 @@ never string comparison); moving it is not part of #944.
   fully understand makes it DEFER (the hook runs where.sh as before): its header lists
   the triggers, and a missing or unsourceable renderer defers too. Its own error
   (where-read failing, a malformed record set) is silent. Nothing is kept between
-  runs, so every input change shows at the next session start. The renderer re-spells
-  where.sh's readers; its header names each twin, and
+  runs, so every input change shows at the next session start. The readers are the
+  library's (#1290): the renderer calls the cores where.sh's functions print from, on
+  lines its own loader read, and opens each file once per render. A file that loader
+  refuses (no final LF, a NUL, a line cut inside a UTF-8 character) makes it defer.
+  Only where.sh's layout and the `devdoc_dir` expansion are repeated in it;
   `tests/session-rehydrate-equiv.bats` compares the two at run time and asserts the
   path each fixture takes.
 - `preship-dirty-tree.sh` (`preship_dirty_tree`, #457) — **PostToolUse**/Bash,
