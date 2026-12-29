@@ -1561,19 +1561,27 @@ right after the count line under `## Summary`, the planner first in the plan's
 
 *Matched* is the normal form (#1358). `pothole-pages.sh write` takes a snapshot of
 the resolved register, cuts it into pages of at most 28,000 characters, whole
-entries only, gives each entry an id and ends each page with a random code. The
-caller starts `devagent:pothole-matcher` on them, on the caller's own model. The
-matcher reads every page and replies with the ids that fit and every page's code.
+entries only, gives each entry an id and ends each page with a random code. Beside
+them it puts `issue.md` and, for improve, the plan without its
+`## Potholes considered`, `## Scope evaluation` and `## Improvements` sections,
+where earlier steps wrote down their own matches. The caller starts
+`devagent:pothole-matcher` on them, on the caller's own model. The matcher reads
+every page and replies with the ids that fit and every page's code.
 `pothole-pages.sh check` refuses a reply with a missing or wrong code, an unknown
-or repeated id or a wrong count; otherwise it writes the matched entries, whole,
-to files that the caller reads and judges, and prints the line. After a refusal,
-or a matcher that did not return, the caller starts again once. A second failure
-gives the third form, `the matcher failed twice: <reason>`. `check` removes the
-pages; the matched entries, and a run that was never checked, stay under
-`$(devagent_home)/state/pothole-pages/` until the first `write` after 24 hours.
-Limits: a code shows that a page was opened, not that it was judged well; the
-lint does not look up the run behind a line; the matcher can miss an entry that
-fits, as a reader of the whole register can (measured on #1358).
+or repeated id or a wrong count. One slip is not refused: an id that pairs
+the place of one entry with the hash of another on the same page returns both, so
+the entry that was meant is never lost. For an accepted reply `check` writes the
+matched entries, whole, to files that the caller reads and judges, and prints the
+line. After a refusal, or a matcher that did not return, the caller starts again
+once. A second failure gives the third form, `the matcher failed twice: <reason>`.
+A file of matched entries that the caller cannot read whole gives it too, with no
+new start. `check` removes the pages; the matched entries, and a run that was never
+checked, stay under `$(devagent_home)/state/pothole-pages/` until the first `write`
+after 24 hours. Limits: a code shows that a page was opened, not that it was judged
+well; the codes cover the register only, so a long `issue.md` or `plan.md` that the
+matcher read in part goes unnoticed; the lint does not look up the run behind a
+line; the matcher can miss an entry that fits, as a reader of the whole register
+can (measured on #1358).
 
 *Read whole* is the fallback where no agent can be started (no Agent tool, or
 nested agents not available): the caller reads the register itself. *Not read
@@ -7862,7 +7870,7 @@ v1 artifact list:
 | `checklist-starter` | checklist-init (newcomer starter template: docs-only plus implement, #989) |
 | `revision_block` | revise (the per-revision checklist block, #76) |
 | `intent_template` | draft (dispatched-planning `intent.md`, #284) |
-| `potholes` | draft/improve read the UNION of seed + workflow + project layers (#611: `template.sh show potholes`; `## Potholes considered`, #286), lessonslearned stages per layer via `promote-potholes.sh --add --layer`, cleanup drains each devdoc-resident layer with its own path-scoped commit (#586/#611); step 23 also stages `--retire` (line → `## Retired (mechanised)`, excluded from the READ union, included in the CHECK union) and `--amend` ops under one multi-token citation grammar `(<tok>[; <tok>]*).`, drained validate-all-then-write, `--drop <op>` for a stale op (#612); #613: the plugin seed is a curated public EXCERPT (≤ 100 bullets, ≤ 25 per section, line 1 `<!-- curated: ledger <devDoc sha> -->`, bare `(Issue-N)` devagent citations only; it keeps EVERY section heading, empty or not, because `--add` validates a section against the union of headings and the seed is the one file every project has), the private layers hold the full register, and `<devDoc>/templates/potholes-migration-ledger.tsv` records where every pre-#613 seed line went (`kept | merged-into F<n> | retired <mechanism>`; a retired line also carries `(devagent Issue-613)` as the retiring actor, the `_retire_result` shape); the seed changes only by PR — `--retire`/`--amend` refuse a seed line, naming its devdoc body-twin when one exists (a register distributed from this seed carries each seed line's twin in a private layer, differing only by citation form, and the union read shows the seed's spelling and hides it — the twin is the op target; an install with no private layers has no twins and gets the file-a-lesson remedy); the citation grammar `POTHOLES_ISSUE_RE` admits `Issue-N` and `Issue-Fork-N` only, so a tracker's `dir_prefix` must be `Issue-` or `Issue-Fork-`; `--apply` runs `potholes_file_check` over the whole temp copy, so a pre-existing contract violation in a layer file DEFERs the drain naming `<file>:<line>` |
+| `potholes` | draft/improve match the UNION of seed + workflow + project layers through `devagent:pothole-matcher` (#1358, §5.2) and read it whole only where no agent can be started (#611: `template.sh show potholes`; `## Potholes considered`, #286), lessonslearned stages per layer via `promote-potholes.sh --add --layer`, cleanup drains each devdoc-resident layer with its own path-scoped commit (#586/#611); step 23 also stages `--retire` (line → `## Retired (mechanised)`, excluded from the READ union, included in the CHECK union) and `--amend` ops under one multi-token citation grammar `(<tok>[; <tok>]*).`, drained validate-all-then-write, `--drop <op>` for a stale op (#612); #613: the plugin seed is a curated public EXCERPT (≤ 100 bullets, ≤ 25 per section, line 1 `<!-- curated: ledger <devDoc sha> -->`, bare `(Issue-N)` devagent citations only; it keeps EVERY section heading, empty or not, because `--add` validates a section against the union of headings and the seed is the one file every project has), the private layers hold the full register, and `<devDoc>/templates/potholes-migration-ledger.tsv` records where every pre-#613 seed line went (`kept | merged-into F<n> | retired <mechanism>`; a retired line also carries `(devagent Issue-613)` as the retiring actor, the `_retire_result` shape); the seed changes only by PR — `--retire`/`--amend` refuse a seed line, naming its devdoc body-twin when one exists (a register distributed from this seed carries each seed line's twin in a private layer, differing only by citation form, and the union read shows the seed's spelling and hides it — the twin is the op target; an install with no private layers has no twins and gets the file-a-lesson remedy); the citation grammar `POTHOLES_ISSUE_RE` admits `Issue-N` and `Issue-Fork-N` only, so a tracker's `dir_prefix` must be `Issue-` or `Issue-Fork-`; `--apply` runs `potholes_file_check` over the whole temp copy, so a pre-existing contract violation in a layer file DEFERs the drain naming `<file>:<line>` |
 | `potholes_workflow` | the shared workflow layer — `[project.<p>.paths]` then global `[paths]`; no devdoc or plugin rung, so not a registry key (its own `template list` row; #611) |
 
 Migration on first install: existing files at

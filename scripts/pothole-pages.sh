@@ -9,8 +9,8 @@
 #   pothole-pages.sh check <run> '<result line>'
 #
 # write makes a run directory, <dir>/<run> (default <devagent home>/state/pothole-pages),
-# with issue.md, plan.md (improve only; without the sections that hold earlier
-# answers) and page-01.md, page-02.md, … Each page has at most 28,000 characters, its
+# with issue.md, plan.md (improve only; without its Potholes considered, Scope
+# evaluation and Improvements sections) and page-01.md, page-02.md, … Each page has at most 28,000 characters, its
 # entries carry ids, and its last line is `PAGE <i>/<K> <code>`. stdout:
 #     run=<run>
 #     pages=<K> entries=<N> register=<12 hex>
@@ -20,7 +20,8 @@
 #
 # check takes the matcher's result line,
 #     matched <M> <id> … pages <K> <code> …
-# and proves from the codes that every page was returned. stdout:
+# and proves from the codes that every page was returned. An id with the place of one
+# entry and the hash of another on the same page returns both. stdout:
 #     matched=<M> of <N>
 #     read=<path>        one per match-NN.md, the full text of the matching entries
 #     line=<the register line for the plan or report>

@@ -107,7 +107,8 @@ conversation".
    §5.2), the report of the run that line names, `analysis/<date>-improve-run<R>.md`, is a REQUIRED input
    too: its findings are why the plan is drafted again. When the call exits
    non-zero, do not dispatch: print its stderr and stop. When the planner stops
-   and has written no plan, do not dispatch again: send it one message,
+   and has not written this round's plan (`imPlan.md` is missing, or unchanged
+   since the dispatch), do not dispatch again: send it one message,
    `The matcher did not return.` After a second such stop, draft inline.
 3. **Question-return protocol (ask-don't-guess, dispatched).** A
    dispatched planner cannot ask the operator anything. If packaged
@@ -169,8 +170,12 @@ conversation".
    where `<line>` is the last line of the reply that starts with `matched ` or
    `FAILED `, copied as it stands but for any `'`, or nothing when there is
    none. On exit 0, Read every `read=` file whole, judge those entries, and copy
-   the text after `line=` as the register line. On any other exit, or after such
-   a failure, start again from `write`, once. After a second failure write
+   the text after `line=` as the register line. If one of them cannot be read
+   whole, do not start again: write
+   `Pothole register: not read whole: a match file could not be read` instead,
+   use no entry from the others, and go on as after a second failure. On any
+   other exit, or after such a failure, start again from `write`, once. After a
+   second failure write
    `Pothole register: not read whole: the matcher failed twice: <reason>`, with
    the refusal ids or `did not return` as the reason, and use no entry from
    either reply. After a second failure list no matches and finish the plan.

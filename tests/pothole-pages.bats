@@ -361,15 +361,42 @@ E
   _improve; used_run="$RUN"; used_dir="$DIR"
   bash "$PP" check "$RUN" "matched 1 $(_id 1) pages 3 $(_codes)"
   touch "$old_dir/not-ours"; mkdir "$DA_HOME/state/pothole-pages/stranger"
-  touch -d '25 hours ago' "$DA_HOME/state/pothole-runs/"*.json
+  # What a write that was killed while it saved its state leaves behind.
+  printf '{"codes": [' > "$DA_HOME/state/pothole-runs/killed.json.tmp"
+  touch -d '25 hours ago' "$DA_HOME/state/pothole-runs/"*
+  printf '{"codes": [' > "$DA_HOME/state/pothole-runs/running.json.tmp"
   _improve; young="$DIR"
   [ ! -e "$used_dir" ]
   [ "$(cd "$old_dir" && ls)" = not-ours ]
   [ ! -e "$DA_HOME/state/pothole-runs/$old_run.json" ]
   [ ! -e "$DA_HOME/state/pothole-runs/$used_run.json" ]
+  [ ! -e "$DA_HOME/state/pothole-runs/killed.json.tmp" ]
+  [ -e "$DA_HOME/state/pothole-runs/running.json.tmp" ]
   [ -d "$DA_HOME/state/pothole-pages/stranger" ]
   _improve
   [ -s "$young/page-01.md" ]
+}
+
+@test "#1358 a write that fails part way leaves nothing behind" {
+  _layers
+  local runs="$DA_HOME/state/pothole-runs" pages="$DA_HOME/state/pothole-pages" reg="$TEST_TMP/register"
+  _show > "$reg"
+  # _cut_off <KiB>: a write in which no file may grow past that size.
+  _cut_off() {
+    run --separate-stderr bash -c 'ulimit -f "$1"; shift; exec bash "$@"' _ "$1" "$PP" write testproj Issue-7 --for improve --register "$reg"
+    [ "$status" -eq 1 ] || { echo "status $status at $1 KiB: $stderr" >&2; return 1; }
+    [ -z "$output" ] && [ -n "$stderr" ]
+    [ -z "$(ls -A "$runs")" ] || { ls -A "$runs" >&2; return 1; }
+    [ -z "$(ls -A "$pages")" ] || { ls -A "$pages" >&2; return 1; }
+  }
+  # Control: with room for every file the same write works.
+  bash -c 'ulimit -f 2000; exec bash "$@"' _ "$PP" write testproj Issue-7 --for improve --register "$reg"
+  rm -r "${runs:?}" "${pages:?}"
+  # The pages fit and the run's state, which holds the codes and all entries, is cut off.
+  _cut_off 50
+  # The state fits and the plan's copy is cut off.
+  python3 -c 'print("## Tasks\n" + "- one more step\n" * 40000)' > "$ID/imPlan.md"
+  _cut_off 300
 }
 
 @test "#1358 the run's files are private" {

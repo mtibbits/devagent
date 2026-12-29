@@ -58,8 +58,12 @@ is not detected), so the read-only rule above is the load-bearing layer.
    where `<line>` is the last line of the reply that starts with `matched ` or
    `FAILED `, copied as it stands but for any `'`, or nothing when there is
    none. On exit 0, Read every `read=` file whole, judge those entries, and copy
-   the text after `line=` as the register line. On any other exit, or after such
-   a failure, start again from `write`, once. After a second failure write
+   the text after `line=` as the register line. If one of them cannot be read
+   whole, do not start again: write
+   `Pothole register: not read whole: a match file could not be read` instead,
+   use no entry from the others, and go on as after a second failure. On any
+   other exit, or after such a failure, start again from `write`, once. After a
+   second failure write
    `Pothole register: not read whole: the matcher failed twice: <reason>`, with
    the refusal ids or `did not return` as the reason, and use no entry from
    either reply. After a second failure stop the tripwire: judge no trigger and

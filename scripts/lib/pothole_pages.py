@@ -127,23 +127,31 @@ def remove_run(directory):
 
 
 def sweep(state_dir):
-    """Remove the runs older than KEEP_SECONDS, found through their state files only."""
+    """Remove the runs older than KEEP_SECONDS, found through their state files only, and
+    the state files of that age that a killed save_state never finished."""
     for name in os.listdir(state_dir):
         path = f"{state_dir}/{name}"
         try:
-            if not name.endswith(".json") or time.time() - os.stat(path).st_mtime < KEEP_SECONDS:
+            if (not name.endswith((".json", ".json.tmp"))
+                    or time.time() - os.stat(path).st_mtime < KEEP_SECONDS):
                 continue
-            with open(path, encoding="utf-8") as f:
-                directory = json.load(f)["dir"]
-            remove_run(directory)
+            if name.endswith(".json"):
+                with open(path, encoding="utf-8") as f:
+                    directory = json.load(f)["dir"]
+                remove_run(directory)
             os.unlink(path)
         except (OSError, ValueError, KeyError, TypeError):
             pass                # another session's sweep, or not a run's state
 
 
 def save_state(path, state):
-    write_text(path + ".tmp", json.dumps(state))
-    os.replace(path + ".tmp", path)
+    try:
+        write_text(path + ".tmp", json.dumps(state))
+        os.replace(path + ".tmp", path)
+    except OSError:
+        if os.path.exists(path + ".tmp"):
+            os.unlink(path + ".tmp")
+        raise
 
 
 def new_codes(count, texts):
@@ -178,14 +186,17 @@ def write(issue_id, state_dir, parent, register_path, issue_path, plan_path=None
     run = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(4)}"
     directory = f"{parent}/{run}"
     digest = register_hash(register)
-    os.mkdir(directory)
+    # The state comes first: a run without one would never be found and removed.
+    state_path = f"{state_dir}/{run}.json"
+    save_state(state_path, {
+        "dir": directory, "register": digest, "codes": codes, "entries": entries})
     try:
+        os.mkdir(directory)
         for name, text in files.items():
             write_text(f"{directory}/{name}", text)
-        save_state(f"{state_dir}/{run}.json", {
-            "dir": directory, "register": digest, "codes": codes, "entries": entries})
     except OSError:
         remove_run(directory)
+        os.unlink(state_path)
         raise
     inputs = "issue.md and plan.md" if plan_path else "issue.md"
     span = names[0] if count == 1 else f"{names[0]} to {names[-1]}"

@@ -26,7 +26,7 @@ READ_RULE='Read all of it. Run the command above on its own. When its output is 
 
 # The match rule (#1358): how a reader gets the fitting entries without reading
 # the register. <step> is the home's own word, improve or draft.
-MATCH_RULE='Do not read the register yourself. Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" write <project> <Issue-N> --for <step>` on its own. Start one agent with the Agent tool: `subagent_type: devagent:pothole-matcher`, the text after `prompt=` as its prompt, no `model`, and `run_in_background: false` when the tool offers it. Its reply may arrive later as a notification: until it has arrived, run nothing and end your turn. If anything else wakes you first (a notice that it stopped, a message that it did not return), that is a failure. After the reply run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" check <run> '"'<line>'"'`, where `<line>` is the last line of the reply that starts with `matched ` or `FAILED `, copied as it stands but for any `'"'"'`, or nothing when there is none. On exit 0, Read every `read=` file whole, judge those entries, and copy the text after `line=` as the register line. On any other exit, or after such a failure, start again from `write`, once. After a second failure write `Pothole register: not read whole: the matcher failed twice: <reason>`, with the refusal ids or `did not return` as the reason, and use no entry from either reply.'
+MATCH_RULE='Do not read the register yourself. Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" write <project> <Issue-N> --for <step>` on its own. Start one agent with the Agent tool: `subagent_type: devagent:pothole-matcher`, the text after `prompt=` as its prompt, no `model`, and `run_in_background: false` when the tool offers it. Its reply may arrive later as a notification: until it has arrived, run nothing and end your turn. If anything else wakes you first (a notice that it stopped, a message that it did not return), that is a failure. After the reply run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" check <run> '"'<line>'"'`, where `<line>` is the last line of the reply that starts with `matched ` or `FAILED `, copied as it stands but for any `'"'"'`, or nothing when there is none. On exit 0, Read every `read=` file whole, judge those entries, and copy the text after `line=` as the register line. If one of them cannot be read whole, do not start again: write `Pothole register: not read whole: a match file could not be read` instead, use no entry from the others, and go on as after a second failure. On any other exit, or after such a failure, start again from `write`, once. After a second failure write `Pothole register: not read whole: the matcher failed twice: <reason>`, with the refusal ids or `did not return` as the reason, and use no entry from either reply.'
 
 # The one case in which the reader reads the register itself.
 NO_AGENT='When no agent can be started, because you have no Agent tool or the call says that this agent type or nesting is not available, read the whole register yourself, as follows, and write the `read whole` form:'
@@ -280,7 +280,8 @@ _planned_route() {
   # The dispatching session's one message to a planner that stopped with no plan.
   _in "the draft contract's rule 2" \
     "$(_between "$R/docs/draft-dispatch-contract.md" '2. **Package intent' '3. **')" \
-    'send it one message, `The matcher did not return.`' 'After a second such stop, draft inline.'
+    'send it one message, `The matcher did not return.`' 'After a second such stop, draft inline.' \
+    "has not written this round's plan (\`imPlan.md\` is missing, or unchanged since the dispatch)"
 }
 
 @test "#1358 a matched plan lists no entries that do not apply" {
@@ -310,7 +311,10 @@ _planned_route() {
   local spec="$R/docs/specs/2026-05-19-devagent-plugin-design.md" five eight
   five="$(_between "$spec" '### 5.2' '### 5.3')"
   _in 'spec §5.2' "$five" '`devagent:pothole-matcher`' 'the matcher failed twice: <reason>' \
-    'a code shows that a page was opened' 'does not look up the run behind a line'
+    'a code shows that a page was opened' 'does not look up the run behind a line' \
+    'the place of one entry with the hash of another on the same page returns both' \
+    'without its `## Potholes considered`, `## Scope evaluation` and `## Improvements` sections' \
+    'the codes cover the register only'
   eight="$(_between "$spec" '### 8.1' '### 8.2')"
   _in 'spec §8.1' "$eight" '**Registered hook, always on:** - `matcher-only-guard.sh`' '`onFailure` stays unset' \
     'a Bash command that starts `claude` is not seen' 'with one exception, `matcher-only-guard.sh`'
@@ -319,7 +323,8 @@ _planned_route() {
 
 @test "#1358 the README names the prompt, its remedy, and where the matched entries stay" {
   _in 'the README' "$(_section "$R/README.md" '## The pothole matcher' | _flat)" \
-    'asks you to approve the script call' 'or use auto mode' \
+    'asks you to approve the commands and the file reads' 'or use auto mode' \
+    'the check is recorded as not done' \
     '`~/.claude/devagent/state/pothole-pages/` for 24 hours' 'With a small register that saves little'
 }
 

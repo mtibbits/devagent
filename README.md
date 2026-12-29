@@ -227,10 +227,11 @@ each first improve report says so in one line,
 `Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>`.
 There is nothing to configure.
 
-- **A permission prompt.** In the default permission mode a newer Claude Code than
-  the version this README names asks you to approve the script call that the planner
-  or the checker makes after the matcher has replied. Approve it, or use auto mode,
-  which does not ask; `claude -p` does not either.
+- **Permission prompts.** In the default permission mode a newer Claude Code than
+  the version this README names asks you to approve the commands and the file reads
+  that the planner or the checker makes after the matcher has replied. Approve them,
+  or use auto mode, which does not ask; `claude -p` does not either. When you decline
+  the read of a matched-entries file, the check is recorded as not done.
 - **What stays on disk.** The matched entries stay in
   `~/.claude/devagent/state/pothole-pages/` for 24 hours; the next run after that
   removes them. The register's pages and the copies of the issue and the plan go
