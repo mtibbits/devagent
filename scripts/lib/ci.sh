@@ -140,7 +140,8 @@ _ci_call() {
 
 # _call <knob> <default> <cmd> [args...]: one bounded backend call (_ci_call: _CALL_OUT,
 # _CALL_RC, _CALL_ERR), CRs stripped from _CALL_OUT. Shared by mergemr.sh and
-# lib/depends.sh's depends_decide (#1092).
+# lib/depends.sh's depends_decide (#1092); this and _mr_state keep the names mergemr.sh
+# gave them, so its call sites read as before.
 _call() {
   _ci_call "$@"
   _CALL_OUT="${_CALL_OUT//$'\r'/}"

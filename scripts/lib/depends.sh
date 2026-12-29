@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# scripts/lib/depends.sh — dependency CRUD, cycle detection, ship pre-flight.
+# scripts/lib/depends.sh — dependency CRUD, cycle detection, ship pre-flight, and
+# whether an issue's dependencies are satisfied (depends_decide, #1092).
 # Storage: <state_dir>/<project>.depends.toml with one table per dependent issue:
 #   [Issue-100]
 #   depends_on = ["Issue-101", "Issue-102"]
@@ -59,6 +60,23 @@ depends_list() {
   ' "${file}"
 }
 
+# depends_graph_ok <project> <issue> (#1092): 0 when depends_list's answer for <issue> can
+# be trusted: there is no graph file, or the file is TOML and holds that same list.
+# depends_list reads one-line arrays only, so a hand-edited file can give it an empty
+# answer that is wrong. Needs lib/state.sh.
+depends_graph_ok() {
+  local file toml deps rc=0
+  local -a want=() got=()
+  file="$(depends_state_file "$1")"
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then return 0; fi
+  toml="$(_state_toml get-list "$file" "$2.depends_on" 2>/dev/null)" || rc=$?
+  [ "$rc" -le 1 ] || return 1          # 1: no such key
+  deps="$(depends_list "$1" "$2")" || return 1
+  read -ra want <<<"${toml//$'\n'/ }"
+  read -ra got <<<"$deps"
+  [ "${want[*]-}" = "${got[*]-}" ]
+}
+
 # _depends_set <dep> <status> [<reason>]: record what was decided about <dep>. The
 # reason of the first `unknown` is DEPS_STOP.
 _depends_set() {
@@ -75,23 +93,24 @@ _depends_set() {
 #   DEPS_ORDER[]         the dependencies, in depends_list order
 #   DEPS_STATUS[<dep>]   satisfied | waiting | unknown (a read that decided nothing)
 #   DEPS_REASON[<dep>]   empty for satisfied, else one line of text
+#   DEPS_STOP            the reason of the first unknown, else empty
+#   DEPS_NO_CLASS        that unknown's dependency, when its tracker has no state-class
+#                        (exit 78 or 2), which no retry changes; else empty
 # With first-unknown it returns right after the first read that decided nothing, with no
-# backend read after it, and two more globals have a meaning:
-#   DEPS_STOP            that read's reason, else empty
-#   DEPS_NO_CLASS        its dependency, when the tracker has no state-class (exit 78 or
-#                        2), which no retry changes; else empty
+# backend read after it.
 # A dependency it did not reach has no status, so only the word `satisfied` satisfies.
 # Only the github code backend is decided (as rule 7): on any other every dependency is
 # unknown. An issue with no dependencies reads no config and no backend.
 #
-# A setter: call it bare, never in $(...), an `if` or left of `||`. It returns 0, prints
-# nothing and writes nothing. Needs lib/ci.sh, lib/state.sh and lib/transition.sh at
+# A setter: call it bare, never in $(...), an `if` or left of `||`. It returns 0 (another
+# mode word dies), prints nothing and writes nothing. Needs lib/ci.sh, lib/state.sh and lib/transition.sh at
 # call time; this file does not source them, since ship.sh needs only the graph.
 # shellcheck disable=SC2034  # the DEPS_* globals are the return channel
 depends_decide() {
   local project="$1" issue="$2" first="${3:-}"
   local deps dep url rc script st repo n line cls why
   local -A nums=() batch=() dep_of=() r_be=() r_repo=() r_num=()
+  case "$first" in ''|first-unknown) ;; *) die "depends_decide: unknown mode '$first'" ;; esac
   declare -gA DEPS_STATUS=() DEPS_REASON=()
   DEPS_STOP="" DEPS_NO_CLASS=""
   deps="$(depends_list "$project" "$issue")"
@@ -108,11 +127,14 @@ depends_decide() {
   fi
 
   for dep in "${DEPS_ORDER[@]}"; do
-    # rc 2 is a state file that cannot be read, which is not "no PR recorded".
+    # Neither failure is "no PR recorded": 2 is a state file that cannot be read, 1 an id
+    # state_issue_get refuses, which must not reach a tracker as a number.
     rc=0; url="$(state_issue_get "$project" "$dep" mr_url 2>/dev/null)" || rc=$?
     url="${url//$'\r'/}"
     if [ "$rc" -eq 2 ]; then
       _depends_set "$dep" unknown "could not read $dep PR state: the state file cannot be read"
+    elif [ "$rc" -ne 0 ]; then
+      _depends_set "$dep" unknown "could not read $dep PR state: not a valid issue id"
     elif [ -n "$url" ]; then
       _mr_state "$script" "$url"
       case "$_CALL_RC:$_ST" in

@@ -84,6 +84,7 @@ C="$REPO/commands"
       '`could not read <dep> PR state: <err>`' \
       "\`could not read <dep> PR state: unrecognised mr-state output '<out>'\`" \
       '`could not read <dep> PR state: the state file cannot be read`' \
+      '`could not read <dep> PR state: not a valid issue id`' \
       '`could not read <dep>[, <dep>…] linked PRs: <err>`' \
       '`could not read <dep> tracker state: <err>`' \
       '`could not read <dep> tracker state: no issue tracker configured`' \
@@ -94,9 +95,11 @@ C="$REPO/commands"
       '| 0 |' '| 1 |' '| 2 |' '| 3 |' '| 9 |' '| 10 |' '| 11 |' '| 15 |'; do
     [[ "$doc" == *"$want"* ]] || bad+=" [doc: $want]"
   done
+  # the example's satisfied row ends in a TAB, which an editor can strip unseen
+  grep -qxF $'Issue-101\tsatisfied\t' "$C/depends.md" || bad+=" [doc: the example's trailing TAB]"
   # the fixed part of each reason is the script's own text
   for p in 'PR open' 'PR closed unmerged' 'open, no PR' 'closed: ' ' PR state: ' \
-      "unrecognised mr-state output '" 'the state file cannot be read' ' linked PRs: ' \
+      "unrecognised mr-state output '" 'the state file cannot be read' 'not a valid issue id' ' linked PRs: ' \
       ' tracker state: ' 'no issue tracker configured' 'unrecognised state-class output' \
       ' tracker state on ' 'dependencies are not decided on the ' ' code backend'; do
     [[ "$lib" == *"$p"* ]] || bad+=" [lib: $p]"

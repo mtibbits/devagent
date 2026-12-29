@@ -39,7 +39,7 @@ Unlike mergemr, `check` does not stop at a failed read: it reports that dependen
 and goes on. It writes nothing: no state, no checklist, no tracker. (As with every
 devagent script, an unattended session's watchdog progress mark still moves, #932.)
 
-It prints one row per dependency, in the order they are recorded, with exactly
+It prints one row per dependency, in the dependency file's order, with exactly
 three TAB-separated fields: `<dep><TAB><status><TAB><reason>`. A tab inside a
 reason prints as a space. For example:
 
@@ -49,7 +49,8 @@ Issue-102	waiting	PR open
 Issue-103	unknown	could not read Issue-103 tracker state: timed out after 20s
 ```
 
-An issue with no recorded dependencies prints nothing and exits 0.
+An issue with no recorded dependencies prints nothing and exits 0. The rows are
+printed together at the end, so a check that is killed prints none.
 
 | Status | Reason |
 |---|---|
@@ -60,6 +61,8 @@ An issue with no recorded dependencies prints nothing and exits 0.
 - `could not read <dep> PR state: <err>`
 - `could not read <dep> PR state: unrecognised mr-state output '<out>'`
 - `could not read <dep> PR state: the state file cannot be read`
+- `could not read <dep> PR state: not a valid issue id`: the recorded name holds a
+  character other than a letter, a digit, `_` or `-`; no tracker is asked
 - `could not read <dep>[, <dep>…] linked PRs: <err>`: one read covers the
   dependencies of one tracker repo, and each of them carries this text
 - `could not read <dep> tracker state: <err>`
@@ -75,7 +78,7 @@ cannot depend on itself.
 | Exit | Meaning |
 |---|---|
 | 0 | every row is `satisfied`, or there are no rows |
-| 1 | an unknown project, an unreadable dependency file, or an internal error |
+| 1 | an unknown project, an internal error, or a dependency file it cannot read: the file is not TOML, or a hand edit left the issue's `depends_on` in another form than one line of names, or with CR line endings |
 | 2 | a usage error: no issue, or an argument that is no issue id (`Isue-5`) |
 | 3 | at least one row is `waiting` or `unknown` |
 | 9 | refused by the trust policy |
@@ -84,7 +87,8 @@ cannot depend on itself.
 | 15 | the bare number names more than one issue |
 
 Read the rows before you retry on 3. An `unknown` can be permanent: the last two
-reasons above do not change until the project's configuration does.
+reasons above do not change until the project's configuration does, and an invalid id
+not until the dependency file does.
 
 Each read is bounded by `DEVAGENT_MERGEMR_READ_SECS` (default 20 s); a call that
 ignores the first signal gets up to 5 s more. There is one read for each dependency with a

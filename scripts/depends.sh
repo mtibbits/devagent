@@ -99,11 +99,9 @@ if [ "${ARGS[0]}" = "check" ]; then
 trust_entry_check "depends" "$PROJECT"
 issue_resolve_or_exit "depends" "$PROJECT" "" "${ARGS[1]}" "${ARGS[2]:-}" default strict
 quarantine_guard_dir "depends" "$(issue_dir_for "$PROJECT" "$IRES_ID" 2>/dev/null || true)"
-  # An unreadable graph must not pass for one with no dependencies.
-  graph="$(depends_state_file "${PROJECT}")"
-  if [ -e "$graph" ] || [ -L "$graph" ]; then
-    if [ ! -f "$graph" ] || [ ! -r "$graph" ]; then die "cannot read $graph"; fi
-  fi
+  # A graph file it cannot read must not pass for one with no dependencies.
+  depends_graph_ok "${PROJECT}" "$IRES_ID" \
+    || die "cannot read the dependencies of $IRES_ID in $(depends_state_file "${PROJECT}"): expected depends_on = [\"Issue-2\"] on one line under [$IRES_ID], with no CR"
   depends_decide "${PROJECT}" "$IRES_ID"
   rc=0
   for dep in "${DEPS_ORDER[@]+"${DEPS_ORDER[@]}"}"; do

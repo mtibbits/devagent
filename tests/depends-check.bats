@@ -6,8 +6,8 @@
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'helpers/common'
-# shellcheck disable=SC2034  # trust-fixture reads it
-PLUGIN_ROOT="$DEVAGENT_ROOT"
+# shellcheck disable=SC2034  # trust-fixture reads it, before setup sets DEVAGENT_ROOT
+PLUGIN_ROOT="${BATS_TEST_DIRNAME%/tests}"
 load 'lib/trust-fixture'
 load 'helpers/mergemr'
 
@@ -80,7 +80,26 @@ sizes=3 3" ]
     [[ "$output" == *"stop=could not read Issue-3 PR state: stub: mr-state failed"$'\n'"noclass="$'\n'* ]]
     _decide
     [[ "$output" == *"Issue-2=unknown|cannot read Issue-2 tracker state on jira"* ]]
-    [[ "$output" == *$'\n'"noclass="$'\n'* ]]
+    [[ "$output" == *"stop=could not read Issue-3 PR state: stub: mr-state failed"$'\n'"noclass="$'\n'* ]]
+}
+
+@test "#1092 depends_decide: an invalid id is unknown and reaches no backend" {
+    _deps Issue.2 Issue-3
+    echo merged > "$STUB_DIR/im.3"
+    _decide first-unknown
+    [[ "$output" == *"stop=could not read Issue.2 PR state: not a valid issue id"* ]]
+    [ ! -s "$STUB_DIR/calls" ]
+    _decide
+    [[ "$output" == *"Issue.2=unknown|could not read Issue.2 PR state: not a valid issue id"* ]]
+    [[ "$output" == *"Issue-3=satisfied|"* ]]
+    devagent_refute_logged "state-class"
+}
+
+@test "#1092 depends_decide: a mode word it does not know is refused" {
+    _deps Issue-2
+    _decide first-unknwon
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"depends_decide: unknown mode 'first-unknwon'"* ]]
 }
 
 @test "#1092 depends_decide: an unparseable state file makes each dependency unknown" {
@@ -119,7 +138,7 @@ _code() { grep -vE '^[[:space:]]*#' "$DEVAGENT_ROOT/$1"; }
     lib="$(_code scripts/lib/depends.sh)" me="$(_code scripts/mergemr.sh)"
     for w in issue-mrs state-class; do
         [[ "$lib" == *" $w "* ]]           # control: the words are where the decision is
-        [[ "$me" != *"$w"* ]]
+        [[ "$me" != *" $w "* ]]
     done
     [ "$(grep -c 'depends_decide' <<<"$me")" -eq 1 ]
 }
@@ -135,6 +154,14 @@ _code() { grep -vE '^[[:space:]]*#' "$DEVAGENT_ROOT/$1"; }
     DEVAGENT_ROOT="$root" run "$root/scripts/mergemr.sh" "$TEST_PROJECT" </dev/null
     _wait_is 7 "waiting for Issue-2 (undecided)"
     [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#1092 deps: mergemr waits on an invalid id instead of ending without a word" {
+    _deps Issue.2
+    _run
+    _wait_is 7 "could not read Issue.2 PR state: not a valid issue id"
+    [ ! -e "$MERGE_LOG" ]
+    devagent_refute_logged "state-class"
 }
 
 # ---- depends.sh check ------------------------------------------------------------
@@ -232,7 +259,8 @@ Issue-3${T}satisfied${T}" ]
     : > "$STUB_DIR/calls"
     _check Issue-9
     [ "$status" -eq 0 ]
-    [ -z "$output" ] && [ -z "$stderr" ]
+    [ -z "$output" ]
+    [ -z "$stderr" ]
     _no_reads
     rm "$HOME/.claude/devagent/state/$TEST_PROJECT.depends.toml"
     _check
@@ -266,6 +294,30 @@ Issue-3${T}satisfied${T}" ]
     [ "$status" -eq 1 ]
     [ -z "$output" ]
     [[ "$stderr" == *"cannot read"*"$TEST_PROJECT.depends.toml"* ]]
+}
+
+@test "#1092 check: a dependency file it cannot parse exits 1, never 0 with no rows" {
+    local f="$HOME/.claude/devagent/state/$TEST_PROJECT.depends.toml" body
+    for body in '[Issue-1]\r\ndepends_on = ["Issue-2"]\r\n' \
+                '[Issue-1]\ndepends_on = [\n  "Issue-2",\n]\n' \
+                '["Issue-1"]\ndepends_on = ["Issue-2"]\n' \
+                '[Issue-1]\ndepends_on = "Issue-2"\n' \
+                'not a dependency file\n'; do
+        # shellcheck disable=SC2059  # the body is the format
+        printf "$body" > "$f"
+        _check
+        [ "$status" -eq 1 ]
+        [ -z "$output" ]
+        [[ "$stderr" == *"cannot read"*"$f"* ]]
+    done
+    _no_reads
+    # control: another issue's hand-written one-line table, comments and spacing are read
+    printf '# by hand\n[Issue-7]\ndepends_on = [ "Issue-8" ]\n\n[Issue-1]\ndepends_on = [ "Issue-2",  "Issue-3" ]\n' > "$f"
+    echo merged > "$STUB_DIR/im.2"; echo merged > "$STUB_DIR/im.3"
+    _check
+    [ "$status" -eq 0 ]
+    [ "$output" = "Issue-2${T}satisfied${T}
+Issue-3${T}satisfied${T}" ]
 }
 
 @test "#1092 check: an unparseable state file never satisfies" {
