@@ -453,6 +453,22 @@ load 'helpers/mergemr'
     done
 }
 
+@test "#843 a failed object fetch prints nothing of git's" {
+    local clone="$DEVAGENT_TMP/clone-843"
+    _req "[\"$GBT\"]"
+    _sc_put "$WF" 'on: push'
+    _sc_head
+    _sc_origin
+    git clone -q --single-branch -b main "file://$SC_ORIGIN" "$clone"
+    _set source_dir "$clone"
+    printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = fetch ] && { : > "$DEVAGENT_TMP/fetch-ran"; echo "fatal: marker-843" >&2; exit 1; }; done\nexec git "$@"\n' \
+        > "$DEVAGENT_TMP/gitshim"
+    chmod +x "$DEVAGENT_TMP/gitshim"
+    DEVAGENT_TMP="$DEVAGENT_TMP" DEVAGENT_GIT="$DEVAGENT_TMP/gitshim" run "$MM" "$TEST_PROJECT" </dev/null
+    [ -e "$DEVAGENT_TMP/fetch-ran" ]
+    [[ "$output" != *"marker-843"* ]]
+}
+
 # The entry check and the diff must read an entry the same way: literally. A form git
 # would otherwise read as pathspec magic names a path for one and nothing for the other.
 @test "#1097 selfcert: a required_checks_paths entry written as pathspec magic names no path: it stops \"unknown\", never matching nothing" {

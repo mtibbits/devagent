@@ -5,9 +5,10 @@
 # unavailable git feature yield "unknown" (empty / no-conflict), never a block.
 
 : "${DEVAGENT_GIT:=git}"
-# Fallback warn when sourced standalone (e.g. unit tests). The workflow scripts
-# source lib/io.sh first, so the real warn is already defined there.
+# Fallback warn and die when sourced standalone (e.g. unit tests). The workflow scripts
+# source lib/io.sh first, so the real ones are already defined there.
 command -v warn >/dev/null 2>&1 || warn() { printf '%s\n' "$*" >&2; }
+command -v die >/dev/null 2>&1 || die() { printf '%s\n' "$*" >&2; exit 1; }
 
 # upstream_remote_configured <work_dir> <remote> — rc 0 iff <remote> is configured in
 # <work_dir>'s repo (#660). The ONE predicate for "is there a remote to ask": the skip in
@@ -50,7 +51,8 @@ upstream_fetch() {
 # Exit 124, or 137 after the KILL, means the bound expired. Needs timeout(1) on PATH;
 # callers check that first (upstream_branch_tip, ci_read, ship.sh, mergetoall.sh).
 # timeout(1) gives the command its own process group: a Ctrl-C reaches the caller only,
-# which goes on when the call returns unless it traps INT (ship.sh and mergetoall.sh do).
+# which goes on when the call returns unless it traps INT (ship.sh and mergetoall.sh do) or
+# made the call through net_capture, after which bash ends it (#843).
 bounded_call() {
     local secs="$1"; shift
     timeout -k 5 "$secs" "$@"
@@ -83,12 +85,78 @@ bounded_secs_left() {
     printf -v BOUNDED_SECS '%d.%06d' $((left / 1000000)) $((left % 1000000))
 }
 
+# fetch_timeout_resolve — set FETCH_TIMEOUT_SECS from DEVAGENT_FETCH_TIMEOUT (default 30),
+# the bound on each unattended git fetch (#660, #843). THE one validator: a value that is
+# not a positive integer dies, before any network call. A caller checks it only when its
+# run may start such a fetch. SETTER-GLOBAL, and it dies: call it bare, never in `$( )`.
+fetch_timeout_resolve() {
+    local LC_ALL=C                                 # [0-9] is ASCII digits only
+    FETCH_TIMEOUT_SECS="${DEVAGENT_FETCH_TIMEOUT:-30}"
+    [[ "$FETCH_TIMEOUT_SECS" =~ ^[1-9][0-9]*$ ]] \
+        || die "DEVAGENT_FETCH_TIMEOUT must be a positive integer (seconds), got '$FETCH_TIMEOUT_SECS' — it bounds each unattended git fetch (#660, #843). Unset it for the default, 30. Nothing was fetched."
+}
+
+# net_capture <cmd> [args...]   (#843)
+# Run <cmd> and keep its output: sets NET_OUT and NET_ERR, returns its exit code. Both
+# streams go to files, not to the `$( )` pipe: a process that git leaves behind (an ssh
+# connection master) can keep a pipe open, and `$( )` waits for it past the bound. The
+# `$( )` stays because bash then ends the script on a Ctrl-C once <cmd> returns, instead of
+# going on to the next line. With no temp dir, stderr is lost and stdout is piped.
+# SETTER-GLOBALS: call it bare. The caller redirects stdin.
+net_capture() {
+    local dir none rc=0
+    NET_OUT=""; NET_ERR=""
+    if dir="$(mktemp -d 2>/dev/null)"; then
+        # shellcheck disable=SC2034  # none: the substitution is only there for Ctrl-C
+        none="$("$@" >"$dir/out" 2>"$dir/err")" || rc=$?
+        NET_OUT="$(tr -d '\0' <"$dir/out")" || NET_OUT=""
+        NET_ERR="$(tr -d '\0' <"$dir/err")" || NET_ERR=""
+        rm -rf "$dir"
+    else
+        NET_OUT="$("$@" 2>/dev/null)" || rc=$?
+    fi
+    return "$rc"
+}
+
+# _git_err_clean <line> — set _GIT_ERR_CLEAN to <line> fit for a message: tabs to blanks, no
+# control characters, and no user part in a URL (a token can be the user name). Empty when blank.
+_git_err_clean() {
+    local l="${1//$'\t'/ }"
+    l="${l//[[:cntrl:]]/}"
+    while [[ "$l" =~ ^(.*://)[^/@[:space:]]*@(.*)$ ]]; do l="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; done
+    [[ "$l" == *[![:space:]]* ]] || l=""
+    _GIT_ERR_CLEAN="$l"
+}
+
+# git_err_line <text>   (#843)
+# Set GIT_ERR_LINE to git's error text as one safe line for a message, or empty: the lines
+# joined with ` | `. git and ssh print the cause first, so the head is kept (240 characters);
+# a server banner can come before the verdict, so a text cut there also keeps its last line.
+# For messages only: no decision reads it (conn_diag_message gets the full text).
+git_err_line() {
+    local text="$1" tail line last
+    GIT_ERR_LINE=""
+    while IFS= read -r line; do
+        _git_err_clean "$line"
+        [ -z "$_GIT_ERR_CLEAN" ] || GIT_ERR_LINE+="${GIT_ERR_LINE:+ | }$_GIT_ERR_CLEAN"
+    done <<<"${text:0:2000}"
+    [ "${#text}" -gt 2000 ] || [ "${#GIT_ERR_LINE}" -gt 240 ] || return 0
+    tail="$text"; [ "${#text}" -le 2000 ] || tail="${text: -2000}"
+    last=""
+    while IFS= read -r line; do
+        _git_err_clean "$line"
+        [ -z "$_GIT_ERR_CLEAN" ] || last="${_GIT_ERR_CLEAN:0:120}"
+    done <<<"$tail"
+    GIT_ERR_LINE="${GIT_ERR_LINE:0:240}"
+    [[ "$GIT_ERR_LINE" == *"$last"* ]] || GIT_ERR_LINE+=" … $last"
+}
+
 # _upstream_bounded <work_dir> <secs> <git args...>   (#660)
-# bounded_call for git: GIT_TERMINAL_PROMPT=0, git's stdout passes through, its stderr is
-# dropped (the caller words its own diagnosis).
+# bounded_call for git: GIT_TERMINAL_PROMPT=0, git's stdout and stderr pass through. The
+# caller keeps stderr (net_capture) or drops it (#843).
 _upstream_bounded() {
     local work_dir="$1" secs="$2"; shift 2
-    GIT_TERMINAL_PROMPT=0 bounded_call "$secs" "$DEVAGENT_GIT" -C "$work_dir" "$@" 2>/dev/null
+    GIT_TERMINAL_PROMPT=0 bounded_call "$secs" "$DEVAGENT_GIT" -C "$work_dir" "$@"
 }
 
 # upstream_fetch_base <tree> <base_ref> <secs>   (#1125; extracted from rebaseline.sh)
@@ -112,7 +180,7 @@ upstream_fetch_base() {
         BASE_FETCH=notimeout; BASE_FETCH_WHY="timeout(1) not on PATH, so the fetch cannot be bounded"; return 0
     fi
     _upstream_bounded "$tree" "$secs" fetch --quiet --no-write-fetch-head \
-        "$BASE_FETCH_REMOTE" "+refs/heads/$rbranch:refs/remotes/$BASE_FETCH_REMOTE/$rbranch" </dev/null >/dev/null || f_rc=$?
+        "$BASE_FETCH_REMOTE" "+refs/heads/$rbranch:refs/remotes/$BASE_FETCH_REMOTE/$rbranch" </dev/null >/dev/null 2>&1 || f_rc=$?
     case "$f_rc" in
         0)       BASE_FETCH=ok ;;
         124|137) BASE_FETCH=failed; BASE_FETCH_WHY="timed out after ${secs}s" ;;
@@ -122,7 +190,7 @@ upstream_fetch_base() {
 
 # _upstream_fetch_branch <work_dir> <secs> <branch>   (#660; split out for #1148)
 # The ONE narrow fetch: origin's <branch> into refs/remotes/origin/<branch>, bounded, no
-# FETCH_HEAD, stdout and stderr dropped. Returns git's rc (124/137: the bound expired).
+# FETCH_HEAD, stdout dropped, stderr passed on. Returns git's rc (124/137: the bound expired).
 _upstream_fetch_branch() {
     _upstream_bounded "$1" "$2" fetch --quiet --no-write-fetch-head origin \
         "+refs/heads/${3}:refs/remotes/origin/${3}" >/dev/null
@@ -135,7 +203,9 @@ _upstream_fetch_branch() {
 #                     (no-origin)    no `origin` remote: the single-tree case, nothing to ask
 #                     (unreachable)  origin did not answer within the bound, or failed
 #                     (unpushed)     origin answered that it has no <branch>
-#   UPSTREAM_TIP_WHY  "no remote is named origin (remotes: …)" for a (no-origin) tree that
+#   UPSTREAM_TIP_WHY  each reason below that names an exit or a timeout ends `: <git's own
+#                     text>` (git_err_line) when git printed any (#843).
+#                     "no remote is named origin (remotes: …)" for a (no-origin) tree that
 #                     HAS remotes (a `clone -o upstream`, a renamed remote: not the silent
 #                     single-tree case, step-15 review); "timed out after <secs>s" |
 #                     "git ls-remote exited <rc>" for
@@ -178,13 +248,14 @@ upstream_branch_tip() {
         return 0
     fi
     command -v timeout >/dev/null 2>&1 || return 3
-    out="$(_upstream_bounded "$work_dir" "$secs" ls-remote --exit-code origin "refs/heads/${branch}")" || rc=$?
+    net_capture _upstream_bounded "$work_dir" "$secs" ls-remote --exit-code origin "refs/heads/${branch}" || rc=$?
     UPSTREAM_ASK_RC="$rc"
+    git_err_line "$NET_ERR"
     case "$rc" in
-        0)       UPSTREAM_TIP="$(printf '%s\n' "$out" | awk -v r="refs/heads/${branch}" '$2 == r { print $1; exit }')" ;;
+        0)       UPSTREAM_TIP="$(printf '%s\n' "$NET_OUT" | awk -v r="refs/heads/${branch}" '$2 == r { print $1; exit }')" ;;
         2)       UPSTREAM_TIP="(unpushed)"; return 0 ;;
-        124|137) UPSTREAM_TIP="(unreachable)"; UPSTREAM_TIP_WHY="timed out after ${secs}s"; return 0 ;;
-        *)       UPSTREAM_TIP="(unreachable)"; UPSTREAM_TIP_WHY="git ls-remote exited $rc"; return 0 ;;
+        124|137) UPSTREAM_TIP="(unreachable)"; UPSTREAM_TIP_WHY="timed out after ${secs}s${GIT_ERR_LINE:+: $GIT_ERR_LINE}"; return 0 ;;
+        *)       UPSTREAM_TIP="(unreachable)"; UPSTREAM_TIP_WHY="git ls-remote exited $rc${GIT_ERR_LINE:+: $GIT_ERR_LINE}"; return 0 ;;
     esac
     if [ -z "$UPSTREAM_TIP" ]; then
         UPSTREAM_TIP="(unreachable)"; UPSTREAM_TIP_WHY="git ls-remote exited 0 without a refs/heads/${branch} line"
@@ -199,9 +270,10 @@ upstream_branch_tip() {
         fi
         secs="$BOUNDED_SECS"
     fi
-    _upstream_fetch_branch "$work_dir" "$secs" "$branch" || rc=$?
+    net_capture _upstream_fetch_branch "$work_dir" "$secs" "$branch" || rc=$?
     UPSTREAM_FETCH_RC="$rc"
-    [ "$rc" -eq 0 ] || UPSTREAM_TIP_WHY="the refresh fetch exited $rc"
+    git_err_line "$NET_ERR"
+    [ "$rc" -eq 0 ] || UPSTREAM_TIP_WHY="the refresh fetch exited $rc${GIT_ERR_LINE:+: $GIT_ERR_LINE}"
     return 0
 }
 

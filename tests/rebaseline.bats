@@ -133,6 +133,7 @@ _untouched() { cmp -s "$STATE" "$DEVAGENT_TMP/state.before" && cmp -s "$CL" "$DE
     echo "$output" >&2
     [ "$status" -eq 0 ]
     [[ "$output" == *"rebaseline: could not fetch 'origin' (git fetch exited "*"); using the last-known origin/main"* ]]
+    [[ "$output" != *"fatal:"* ]]                                    # #843: upstream_fetch_base drops git's text
     [[ "$output" == *"rebaseline: baseline_sha ${C0:0:7} → ${c1:0:7}"* ]]
     [ "$(_baseline)" = "$c1" ]
 }

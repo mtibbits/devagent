@@ -65,3 +65,21 @@ setup() { . "$BATS_TEST_DIRNAME/../scripts/lib/conn-diag.sh"; }
     [ "$status" -eq 0 ]
     [[ "$output" == *network* ]]
 }
+
+@test "auth: git could not read Username, prompts disabled (#843)" {
+    run conn_diag_message "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *authentication* ]]
+}
+
+@test "auth: git could not read Password (#843)" {
+    run conn_diag_message "fatal: could not read Password for 'https://me@github.com': terminal prompts disabled"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *authentication* ]]
+}
+
+@test "a DNS failure still reads as network (#843)" {
+    run conn_diag_message "fatal: unable to access 'https://github.com/me/r.git/': Could not resolve host: github.com"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"network/availability"* ]]
+}

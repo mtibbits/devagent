@@ -269,7 +269,7 @@ _selfcert_scan() {
                     && command -v timeout >/dev/null 2>&1; then
                 _ci_secs DEVAGENT_MERGEMR_FETCH_SECS 20
                 _upstream_bounded "$tree" "$_CI_SECS" fetch --quiet --no-write-fetch-head \
-                    "$remote" "${want[@]}" </dev/null >/dev/null || true
+                    "$remote" "${want[@]}" </dev/null >/dev/null 2>&1 || true
             fi
         fi
         selfcert_paths "$tree" "$SELFCERT_BASE" "$head" \
