@@ -65,8 +65,7 @@
 # CI time yet. One laptop Git Bash run took 42, 162 and 174 s, the three at once; divided by
 # 2.65 as watchdog-fire.bats's row is. The PR's own first green run replaces them.
 #
-# checklist-readers.bats (#1290): PROVISIONAL, an estimate on the same rule (Linux 49.8 s, scaled
-# by 248/65 and rounded up), not a run's done: line. The PR's own first green run replaces it.
+# checklist-readers.bats (#1290): the `done:` line of PR #1387's run 52423706434 (b37fb467).
 #
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \
@@ -85,7 +84,7 @@ capacity.bats 96
 capture-gate.bats 91
 changelog-text.bats 4
 chars.bats 7
-checklist-readers.bats 190
+checklist-readers.bats 399
 checklist-round.bats 113
 claims-check.bats 453
 commit-guard.bats 56
