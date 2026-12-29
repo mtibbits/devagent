@@ -208,24 +208,32 @@ _ids() {
     | sed 's/ (recommended)/*/' | tr '\n' ' ' | sed 's/ $//'
 }
 
-# _crash: post.sh run by a launcher that records its pid, with a gh wrapper
-# that runs the stub and then kills post.sh once a comment is recorded.
+# _crash [<form>...]: post.sh's send form for the fixture post, or the form
+# given, run by a launcher that records its pid, with a gh wrapper that runs the
+# stub and then, once this run's comment is recorded, kills the launcher and then
+# the sender the marker names: --resume sends from a subshell, which outlives a
+# killed parent. The sender waits for this gh, so neither goes on between the two.
 _crash() {
-  local w="$BATS_TEST_TMPDIR/wrap"
+  local w="$BATS_TEST_TMPDIR/wrap" n st=staged
+  local -a form=(--kind comment --target "$POST_TARGET" --file "$POST" --review "$RECORD")
+  if [ "$#" -gt 0 ]; then form=("$@") st=held; fi
+  n="$(post_posts)"
   mkdir -p "$w"
   printf '%s\n' '#!/usr/bin/env bash' \
     "\"$STUB_BIN/gh\" \"\$@\"; rc=\$?" \
-    "if [ -e \"$GH_STUB_GATE_DIR/comment.posts\" ]; then kill -9 \"\$(cat \"$BATS_TEST_TMPDIR/post.pid\")\"; fi" \
-    'exit "$rc"' > "$w/gh"
+    "if [ -e \"$GH_STUB_GATE_DIR/comment.posts\" ] && [ \"\$(grep -c '' \"$GH_STUB_GATE_DIR/comment.posts\")\" -gt $n ]; then" \
+    "  kill -9 \"\$(cat \"$BATS_TEST_TMPDIR/post.pid\")\" 2>/dev/null" \
+    "  kill -9 \"\$(sed -n 's/^pid //p' \"$D/posts/01-comment.pending\")\" 2>/dev/null" \
+    'fi' 'exit "$rc"' > "$w/gh"
   chmod +x "$w/gh"
   # TMPDIR: a killed post.sh leaves its private directory behind.
   run --separate-stderr env PATH="$w:$PATH" TMPDIR="$BATS_TEST_TMPDIR" bash -c 'echo "$$" > "$0"; exec "$@"' \
-    "$BATS_TEST_TMPDIR/post.pid" "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
-    --file "$POST" --review "$RECORD"
-  [ "$status" -eq 137 ] || { echo "crash: rc=$status: $stderr" >&2; return 1; }
-  [ -e "$D/posts/01-comment.pending" ]
+    "$BATS_TEST_TMPDIR/post.pid" "$POST_SH" alpha Issue-7 "${form[@]}"
+  [ "$status" -eq 137 ] || { echo "crash: rc=$status: $output $stderr" >&2; return 1; }
+  [ -e "$D/posts/01-comment.pending" ] || { echo "crash: no marker" >&2; return 1; }
   [ -z "$(post_state 01 Url)" ]
-  [ "$(post_state 01 State)" = staged ]
+  [ "$(post_state 01 State)" = "$st" ] || { echo "crash: $(post_state 01 State)" >&2; return 1; }
+  [ "$(post_posts)" -eq $((n + 1)) ]
 }
 
 # _qfiles: the question files' names and checksums.
@@ -293,3 +301,13 @@ _ask_block() {
     '  After the reply is recorded, continue: post.sh alpha Issue-7 --resume' \
     '  No answer in the session: hold.sh alpha Issue-7 --step improve --no-ask'
 }
+
+# _reply <QQ> <option>: post_answer, which must take the answer.
+_reply() {
+  run --separate-stderr post_answer "$1" "$2"
+  [ "$status" -eq 0 ] || { echo "answer $1 $2: rc=$status: $stderr" >&2; return 1; }
+}
+
+# _public: the fixture name, on a `# public:` line of the denylist, which keeps
+# another entry (a list with none left holds denylist-empty).
+_public() { printf '%s\n' "# public: $PG_SENTINEL" zzqother >> "$PG_LIST"; }

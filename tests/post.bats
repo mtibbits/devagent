@@ -116,6 +116,30 @@ ASK: $D/questions/01-improve.md
   post_clean
 }
 
+@test "resume: an interactive answer is acted on once and logged" {
+  local cmd before
+  _hit
+  post_send
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  cmd="$(sed -n 's/^  After the reply is recorded, continue: //p' <<<"$output")"
+  [ "$cmd" = "post.sh alpha Issue-7 --resume" ]
+  run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" alpha Issue-7 01 release --in-session
+  [ "$status" -eq 0 ] || { echo "answer: rc=$status: $stderr" >&2; false; }
+  _public
+  # shellcheck disable=SC2086  # the printed line's words
+  pg_run "$PLUGIN_ROOT/scripts/"$cmd
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 posted $POST_URL" ]
+  [ "$(grep -cE '^- [0-9-]+ [0-9:]+  improve: acted on question 01 \(release\)$' "$CK")" -eq 1 ]
+  before="$(_snap)"
+  # shellcheck disable=SC2086
+  pg_run "$PLUGIN_ROOT/scripts/"$cmd
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+  [ "$(post_posts)" -eq 1 ]
+}
+
 # --- body edits (#967) --------------------------------------------------------
 
 @test "post: a clean body edit is sent once and its URL recorded" {

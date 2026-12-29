@@ -227,6 +227,12 @@ $(_ask_block 02)"
   [ "$(post_state 01 Question)" = 02 ]
   [ "$(post_state 01 Cause)" = names-hit ]
   [ "$(find "$D/questions" -name '*.md' | wc -l | tr -d ' ')" -eq 2 ]
+  # the same newer question, answered: it is the one acted on
+  _done "$D/questions/02-improve.md" drop
+  sed -i 's/^Question:.*/Question:    01/' "$D/posts/01-comment.state"
+  _resume
+  _is 0 "01 closed dropped"
+  grep -qE 'improve: acted on question 02 \(drop\)$' "$CK"
 }
 
 @test "resume: a sidecar with a missing or malformed field fails and changes nothing" {
@@ -296,4 +302,388 @@ _worst() {
     done
     [[ "$output" != *ASK:* ]] || { echo "$pair: $output" >&2; false; }
   done
+}
+
+# ---- the crashes and the marker (Task 4) -------------------------------------------
+
+@test "resume: after a crash only resend sends again, once per answer" {
+  _crash
+  post_send
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 01)"
+  _reply 01 resend
+  _crash --resume
+  [ "$(post_posts)" -eq 2 ]
+  local i
+  for i in 1 2; do
+    _resume
+    _is 3 "01 held post-unconfirmed
+$(_ask_block 02)" || { echo "run $i" >&2; false; }
+  done
+  [ "$(post_posts)" -eq 2 ]
+  [ "$(_acted_n)" -eq 1 ]
+}
+
+@test "resume: a crash during a release asks post-unconfirmed" {
+  _hit
+  post_send
+  _reply 01 release
+  _public
+  _crash --resume
+  rm -f "$GH_STUB_ARGV_LOG"
+  _resume
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 02)"
+  [ "$(_ids "$D/questions/02-improve.md")" = 'posted-by-hand* resend drop' ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "resume: release over a marker with no URL does not send" {
+  _held 01 names-hit 01
+  _pq 01 01 release
+  _dead_marker 01
+  _resume
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 02)"
+  grep -qE 'improve: acted on question 01 \(release\)$' "$CK"
+  [ -e "$D/posts/01-comment.pending" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "resume: a text reply to a post that may be on the tracker asks again, and the same file is not sent twice" {
+  _crash
+  post_send
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 01)"
+  _done "$D/questions/01-improve.md" "(none)" "I am not sure what this is about."
+  _resume
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 02)"
+  [[ "$stderr" == *"the operator's text is in $D/questions/01-improve.md; read it"* ]]
+  [ -e "$D/posts/01-comment.pending" ]
+  [ "$(_acted_n)" -eq 1 ]
+  post_send
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 02)"
+  [ "$(post_posts)" -eq 1 ]
+  # and so does a recompose over a marker, whatever held the post first
+  post_reset
+  _held 01 names-hit 01
+  _pq 01 01 recompose
+  _dead_marker 01
+  _resume
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 02)"
+  [ "$(post_state 01 State)" = held ]
+}
+
+@test "resume: a post another session is sending is left alone" {
+  local live before leg
+  sleep 60 &
+  live=$!
+  for leg in waiting logged; do
+    post_reset
+    _held 01 names-hit 01
+    _pq 01 01 release
+    # the other session logs the entry before it sends
+    [ "$leg" = waiting ] || _acted 01 release
+    printf 'pid %s\nhost %s\n' "$live" "$(uname -n)" > "$D/posts/01-comment.pending"
+    before="$(_snap)"
+    _resume
+    _is 1 "" || { kill "$live"; echo "$leg" >&2; false; }
+    [[ "$stderr" == *"being sent by process $live"* ]]
+    [ "$(_snap)" = "$before" ]
+  done
+  kill "$live" 2>/dev/null || true
+  [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "resume: a used resend stays used when its log entry is lost" {
+  _held 01 post-unconfirmed 01
+  _pq 01 01 resend
+  _dead_marker 01
+  _crash --resume
+  [ "$(_acted_n)" -eq 1 ]
+  sed -i '/acted on question/d' "$CK"
+  _resume
+  _is 3 "01 held post-unconfirmed
+$(_ask_block 02)"
+  # and the mark outlives the hold that follows
+  sed -i '/^Question:/d' "$D/posts/01-comment.state"
+  rm "$D/questions/02-improve.md"
+  _resume
+  [ "$status" -eq 3 ] || { echo "rc=$status: $output $stderr" >&2; false; }
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "resume: a text edited after its review is held, not sent" {
+  local opt
+  for opt in release resend; do
+    post_reset
+    _held 01 denylist-missing 01
+    _pq 01 01 "$opt"
+    printf 'Another text.\n' >> "$D/posts/01-comment.md"
+    pg_record "$D/posts/01-comment.md" "$D/posts/01-comment.review.md"
+    _resume
+    _is 3 "01 held review-stale
+$(_ask_block 02)" || { echo "$opt" >&2; false; }
+    [ "$(_ids "$D/questions/02-improve.md")" = 'recompose* drop' ]
+    [ "$(pg_gh_calls)" -eq 0 ]
+  done
+}
+
+@test "resume: gate lines are logged under the post they belong to" {
+  _held 01 names-hit 01
+  _pq 01 01 release
+  _held 02 names-hit
+  _resume
+  _is 3 "01 posted $POST_URL
+02 held names-hit
+$(_ask_block 02)"
+  [ "$(grep -c 'improve: post 01 post-gate: ' "$CK")" -eq 4 ]
+  if grep 'post 02 post-gate:' "$CK"; then false; fi
+}
+
+# ---- the answers -------------------------------------------------------------------
+
+@test "resume: release sends once, and the same post again is unchanged" {
+  _hit
+  DEVAGENT_UNATTENDED=1 post_send
+  _is "$(pg_held)" "01 held names-hit"
+  _reply 01 release
+  _public
+  _resume
+  _is 0 "01 posted $POST_URL"
+  [ "$(post_posts)" -eq 1 ]
+  [ "$(sed -nE '/acted on question 01/,$ s/^- [0-9-]+ [0-9:]+  (improve: .*)$/\1/p' "$CK")" = "improve: acted on question 01 (release)
+improve: post 01 post-gate: permission pass
+improve: post 01 post-gate: tracker pass
+improve: post 01 post-gate: names pass
+improve: post 01 post-gate: review pass
+improve: post 01 posted $POST_URL" ] || { cat "$CK" >&2; false; }
+  [ "$(post_state 01 State)" = posted ]
+  [ "$(post_state 01 Url)" = "$POST_URL" ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  local before
+  before="$(_snap)"
+  post_send
+  _is 0 "01 posted unchanged"
+  _resume
+  _is 0 ""
+  [ "$(_snap)" = "$before" ]
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "resume: a refused release holds again, and only the second answer acts" {
+  local before
+  _hit
+  post_send
+  _reply 01 release
+  _resume
+  _is 3 "01 held names-hit
+$(_ask_block 02)"
+  [ "$(post_state 01 Question)" = 02 ]
+  [ "$(post_state 01 Cause)" = "names-hit hits=1 lines=3" ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  before="$(_snap)"
+  _resume
+  _is 3 "01 held names-hit
+$(_ask_block 02)"
+  [ "$(_snap)" = "$before" ]
+  _reply 02 drop
+  _resume
+  _is 0 "01 closed dropped"
+  [ "$(_acted_n)" -eq 2 ]
+  [ "$(post_posts)" -eq 0 ]
+  post_clean
+}
+
+@test "resume: recompose closes the post and the rewritten text is sent once" {
+  _hit
+  post_send
+  _reply 01 recompose
+  _resume
+  _is 0 "01 closed superseded"
+  [ "$(post_state 01 State)" = superseded ]
+  pg_post; pg_record
+  post_send
+  _is 0 "02 posted $POST_URL"
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "resume: posted-by-hand closes an unowned post unsent" {
+  printf '%s\n' '{"name":"widgets","owner":{"login":"acme","id":2002}}' > "$GH_STUB_GATE_DIR/repo.json"
+  post_send
+  _is 3 "01 held unowned
+$(_ask_block 01)"
+  _reply 01 posted-by-hand
+  _resume
+  _is 0 "01 closed posted-by-hand"
+  [ "$(post_state 01 State)" = posted-by-hand ]
+  [ "$(post_posts)" -eq 0 ]
+}
+
+@test "resume: drop closes the post and it stays dropped" {
+  _hit
+  post_send
+  _reply 01 drop
+  _resume
+  _is 0 "01 closed dropped"
+  [ "$(grep -cE 'improve: post 01 closed dropped$' "$CK")" -eq 1 ]
+  post_send
+  _is 0 "01 dropped unchanged"
+  [ "$(find "$D/questions" -name '*.md' | wc -l | tr -d ' ')" -eq 1 ]
+  [ "$(post_posts)" -eq 0 ]
+}
+
+@test "resume: the bound question decides, and text is passed on" {
+  local rec="$D/questions/01-improve.md"
+  # newer done answers of the step: another post's, and the step's own
+  _held 01 names-hit 01
+  _pq 01 01 drop
+  _pq 02 09 release
+  _pq 03 01 release
+  sed -i 's|^posts/01-comment.md$|analysis/x.md|' "$D/questions/03-improve.md"
+  _resume
+  _is 0 "01 closed dropped"
+  [ "$(_acted_n)" -eq 1 ]
+  [ -z "$stderr" ]
+  # a text alone
+  post_reset
+  _held 01 names-hit 01
+  _pq 01 01 "(none)" "Say it in one line."
+  _resume
+  _is 0 "01 closed superseded"
+  grep -qE 'improve: acted on question 01 \(text\)$' "$CK"
+  [ "$stderr" = "post.sh: the operator's text is in $rec; read it" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  # an option with a text
+  post_reset
+  _held 01 names-hit 01
+  _pq 01 01 release "It is public now."
+  _resume
+  _is 0 "01 posted $POST_URL"
+  [[ "$stderr" == *"post.sh: the operator's text is in $rec; read it"* ]]
+}
+
+@test "resume: two posts, one live question, each its own answer" {
+  _hit
+  _seed 01 held
+  printf '%-13s%s\n' Cause: 'names-hit hits=1 lines=3' Question: 01 >> "$D/posts/01-comment.state"
+  _pq 01 01 release
+  _held 02 names-hit 02
+  _pq 02 02
+  _resume
+  _is 3 "01 held names-hit
+02 held names-hit
+$(_ask_block 02)"
+  [ -z "$(post_state 01 Question)" ]
+  _done "$D/questions/02-improve.md" drop
+  _resume
+  _is 3 "01 held names-hit
+02 closed dropped
+$(_ask_block 03)"
+  [ "$(post_state 01 State)" = held ]
+  [ "$(post_state 01 Question)" = 03 ]
+  [ "$(post_posts)" -eq 0 ]
+}
+
+@test "resume: answer-for-step passes over a post held twice, before and after" {
+  local own="$D/questions/01-improve.md" when
+  _door() {
+    run --separate-stderr "$PLUGIN_ROOT/scripts/answer-for-step.sh" alpha Issue-7 improve --blocking
+    _is 0 "$own"$'\t'a || { echo "$1" >&2; return 1; }
+  }
+  mkdir -p "$D/questions"
+  ( _lib; _q "$BATS_TEST_TMPDIR/q.md"
+    question_render "$BATS_TEST_TMPDIR/q.md" alpha Issue-7 improve 5 r "4 scope" 01 t > "$own" )
+  _done "$own" a
+  _hit
+  post_send
+  _reply 02 release
+  _door "first answer"
+  [[ "$stderr" == *"question 02 is a held comment's"* ]]
+  _resume
+  _is 3 "01 held names-hit
+$(_ask_block 03)"
+  _door "held again"
+  [ -z "$stderr" ]
+  _reply 03 drop
+  _door "second answer"
+  _resume
+  _is 0 "01 closed dropped"
+  _door "closed"
+  [ -z "$stderr" ]
+}
+
+# ---- the order of each act ---------------------------------------------------------
+
+@test "resume: an answer that cannot be logged is not acted on" {
+  _held 01 names-hit 01
+  _pq 01 01 release
+  _shim mv "[[ \"\${@: -1}\" != */checklist.md ]] || exit 1"
+  PATH="$SHIM:$PATH" _resume
+  _is 1 ""
+  [ "$(pg_gh_calls)" -eq 0 ]
+  [ "$(post_state 01 State)" = held ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  [ "$(_acted_n)" -eq 0 ]
+  # nothing was used up: the same answer still acts
+  _resume
+  _is 0 "01 posted $POST_URL"
+}
+
+@test "resume: an answer another session used is not used again" {
+  _held 01 names-hit 01
+  _pq 01 01 release
+  _shim mkdir "[[ \"\${@: -1}\" != */questions ]] || grep -q 'acted on question' '$CK' || echo '- 2026-12-29 10:00  improve: acted on question 01 (release)' >> '$CK'"
+  PATH="$SHIM:$PATH" _resume
+  _is 1 ""
+  [ "$(pg_gh_calls)" -eq 0 ]
+  [ "$(_acted_n)" -eq 1 ]
+  [ "$(post_state 01 State)" = held ]
+}
+
+@test "resume: the marker is taken under the lock and the sidecar says held during the call" {
+  local seen="$BATS_TEST_TMPDIR/seen" opt
+  for opt in release resend; do
+    post_reset
+    rm -rf "$seen"; mkdir "$seen"
+    _held 01 post-unconfirmed 01
+    _pq 01 01 "$opt"
+    [ "$opt" = release ] || _dead_marker 01
+    _stub_verb "cp '$D/posts/01-comment.state' '$seen/state'; kill -0 \"\$(sed -n 's/^pid //p' '$D/posts/01-comment.pending')\" && : > '$seen/alive'; [ -e '$D/questions/.lock' ] || : > '$seen/unlocked'; echo '$POST_URL'; exit 0"
+    _shim ln "[[ \"\${@: -1}\" != *.pending ]] || [ ! -e '$D/questions/.lock' ] || : > '$seen/locked'"
+    PATH="$SHIM:$PATH" POST_SH="$TREE/scripts/post.sh" _resume
+    _is 0 "01 posted $POST_URL" || { echo "$opt" >&2; false; }
+    [ -e "$seen/locked" ] && [ -e "$seen/alive" ] && [ -e "$seen/unlocked" ] || { ls "$seen" >&2; echo "$opt" >&2; false; }
+    grep -qE '^State: +held$' "$seen/state"
+    rm -rf "$TREE"
+  done
+}
+
+@test "resume: a close is recorded before its marker is removed" {
+  _held 01 post-unconfirmed 01
+  _pq 01 01 drop
+  _dead_marker 01
+  _shim rm "[[ \"\${@: -1}\" != *.pending ]] || cp '$D/posts/01-comment.state' '$BATS_TEST_TMPDIR/at-rm'"
+  PATH="$SHIM:$PATH" _resume
+  _is 0 "01 closed dropped"
+  grep -qE '^State: +dropped$' "$BATS_TEST_TMPDIR/at-rm"
+  [ ! -e "$D/posts/01-comment.pending" ]
+}
+
+@test "resume: a trust code from the verb leaves the post held and is the exit" {
+  _held 01 denylist-missing 01
+  _pq 01 01 release
+  _stub_verb "exit $(_code host)"
+  POST_SH="$TREE/scripts/post.sh" _resume
+  _is "$(_code host)" "01 held denylist-missing"
+  [ "$(post_state 01 State)" = held ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  [ "$(_acted_n)" -eq 1 ]
+  POST_SH="$TREE/scripts/post.sh" _resume
+  _is 3 "01 held denylist-missing
+$(_ask_block 02)"
 }
