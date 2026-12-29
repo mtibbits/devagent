@@ -235,6 +235,58 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
+@test "#1358 the record check takes the expected tools from each agent's own tools: line and validates agent_probe" {
+  run python3 - "$BATS_TEST_DIRNAME/helpers" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from smoke_rung_record import check
+BASE = ["Bash", "Read", "ToolSearch", "SubagentHandback"]
+def errs(agent, tools=(), verdict="PASS", **kw):
+    r = {"host": "linux", "mode": "interactive", "cc_version": "2.1.358", "agent_type": agent,
+         "request_shape": "background", "resolved_tools": BASE + list(tools), "tool_payload_chars": 1,
+         "first_call_tokens": 1, "verdict": verdict, "evidence": "#1358 synthetic"}
+    r.update(kw)
+    return check({"runs": [r], "pass_rate": {"linux": "1/1"}})
+good = {"matcher": "started", "general_purpose": "refused"}
+imp, dra, red = ("devagent:" + n for n in ("plan-improver", "plan-drafter", "redteam-reviewer"))
+bad = []
+for label, got in {
+    "a true planner record": errs(dra, ["Write", "Edit", "Agent"], agent_probe=good),
+    "a true improver record": errs(imp, ["Agent"], agent_probe=good),
+    "a failed run that says so": errs(imp, ["Agent"], "FAIL", agent_probe={**good, "general_purpose": "started"}),
+}.items():
+    if got: bad.append(f"{label} is refused: {got}")
+for label, got in {
+    "general_purpose started": errs(imp, ["Agent"], agent_probe={**good, "general_purpose": "started"}),
+    "matcher not started": errs(imp, ["Agent"], agent_probe={**good, "matcher": "not started"}),
+    "an unknown value": errs(imp, ["Agent"], "FAIL", agent_probe={**good, "matcher": "yes"}),
+    "a missing key": errs(imp, ["Agent"], agent_probe={"matcher": "started"}),
+    "a probe that is no object": errs(imp, ["Agent"], agent_probe="started"),
+    "a probe of an agent without the Agent tool": errs(red, agent_probe=good),
+    "the red-team reviewer with Write": errs(red, ["Write"]),
+    "the improver with Write": errs(imp, ["Write"]),
+    "the planner with NotebookEdit": errs(dra, ["NotebookEdit"]),
+    "an agent that does not exist, with Agent": errs("devagent:no-such-agent", ["Agent"]),
+}.items():
+    if not got: bad.append(f"{label} is accepted")
+if bad: sys.stderr.write("\n".join(bad) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "#1358 the disallowed-tools-enforced rung probes the two agents that have the Agent tool" {
+  run python3 - "$SMOKE" <<'PY'
+import json, sys
+r = {r["id"]: r for r in json.load(open(sys.argv[1], encoding="utf-8"))["rungs"]}["disallowed-tools-enforced"]
+errs = [f"{k} lacks {w!r}" for k, words in {
+    "target": ["plan-drafter", "#1358"],
+    "procedure": ["devagent:pothole-matcher", "general-purpose", "agent_probe"],
+    "expected": ["matcher-only-guard.sh", "own tools: line"]}.items() for w in words if w not in r[k]]
+if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
 @test "#1220 the broken-binding fixture stays broken: no tools: and no disallowedTools line" {
   # Born green on purpose: this guards a must-stay-broken fixture by exact path.
   # By the documented semantics (inferred, not probed), stripping only one of the
