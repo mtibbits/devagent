@@ -45,65 +45,10 @@ everything from disk and state:
    when it exists, and `<issue-dir>/checklist.md` (the spike row's glyph is the spike
    tripwire's GATE — #536; all are packaged by the dispatch contract's `<INPUTS>`),
    and `<issue-dir>/issue.md` (the goal the plan must serve).
-3. **Resolve the pothole register** — the tripwire's input (#286), through
-   `devagent:pothole-matcher`, the only agent you may start (#1358).
-
-   Do not read the register yourself. Run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" write <project> <Issue-N> --for improve`
-   on its own. Start one agent with the Agent tool:
-   `subagent_type: devagent:pothole-matcher`, the text after `prompt=` as its
-   prompt, no `model`, and `run_in_background: false` when the tool offers it.
-   Its reply may arrive later as a notification: until it has arrived, run
-   nothing and end your turn. If anything else wakes you first (a notice that it
-   stopped, a message that it did not return), that is a failure.
-
-   After the reply run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" check <run> '<line>'`,
-   where `<line>` is the last line of the reply that starts with `matched ` or
-   `FAILED `, copied as it stands but for any `'`, or nothing when there is
-   none. On exit 0, Read every `read=` file whole, judge those entries, and copy
-   the text after `line=` as the register line. On any other exit, or after such
-   a failure, start again from `write`, once. After a second failure write
-   `Pothole register: not read whole: the matcher failed twice: <reason>`, with
-   the refusal ids or `did not return` as the reason, and use no entry from
-   either reply. After a second failure stop the tripwire: judge no trigger and
-   report no pothole finding. When `write` itself fails, do not run it again:
-   write the `not read whole` form with its message as the reason, and stop the
-   tripwire.
-
-   Then write one line right after the count line under `## Summary`, not on a
-   re-check:
-
-   ```
-   Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>
-   Pothole register: read whole, <N> entries
-   Pothole register: not read whole: <reason>
-   ```
-
-   When no agent can be started, because you have no Agent tool or the call says
-   that this agent type or nesting is not available, read the whole register
-   yourself, as follows, and write the `read whole` form:
-
-   ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show potholes
-   ```
-
-   Read all of it. Run the command above on its own. When its output is too
-   large for a command result, the result shows only a preview and names the
-   file that holds the whole output: read that file with the Read tool and
-   `allow_large: true`. If that is refused or comes back short, read consecutive
-   pages with `offset` and `limit`, each starting at the line after the last
-   one, to the final line. Never cut lines short, sample the file, or search it
-   instead of reading it. The output is the UNION of the register's layers
-   (#611: plugin seed + the shared workflow register + this project's register,
-   `# layer:` markers when more than one is present; a `## ` heading may appear
-   once per layer — treat every copy as one section). `<N>` is what
-   `grep -c '^- ' <that file>` prints, or, when the result showed all of it, the
-   number of its lines that start `- `. If the command fails, or you did not
-   read every line, write the `not read whole` form with the reason and stop the
-   tripwire there: judge no trigger and report no pothole finding from the part
-   you read. Reading the plugin seed alone is checking with less — never do it
-   silently.
+3. **Resolve the pothole register** yourself, as rule 2 of your system prompt
+   says: it is the tripwire's input (#286). `devagent:pothole-matcher` is the only
+   agent you may start (#1358). Write the register line rule 2 asks for, but not
+   on a re-check.
 4. **Spike tripwire (#536) — only on a `spike: required` issue** (checklist row 3 is
    not `[-]`; unflagged issues that merely declare unknowns do NOT fire this):
    - a declared `## Load-bearing unknowns` entry with NO matching verdict in

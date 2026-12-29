@@ -106,7 +106,9 @@ conversation".
    last `round:` entry, in every dispatch round, not only the first; spec
    §5.2), the report of the run that line names, `analysis/<date>-improve-run<R>.md`, is a REQUIRED input
    too: its findings are why the plan is drafted again. When the call exits
-   non-zero, do not dispatch: print its stderr and stop.
+   non-zero, do not dispatch: print its stderr and stop. When the planner stops
+   and has written no plan, do not dispatch again: send it one message,
+   `The matcher did not return.` After a second such stop, draft inline.
 3. **Question-return protocol (ask-don't-guess, dispatched).** A
    dispatched planner cannot ask the operator anything. If packaged
    intent leaves a load-bearing gap, the planner writes the plan with
@@ -196,6 +198,3 @@ conversation".
    `Pothole register: not read whole: <reason>`. After a match list no N/A ids:
    the register line stands for them. The improve step's own check is the
    backstop.
-   When the planner stops and has written no plan, the dispatching session does
-   not dispatch again: send it one message, `The matcher did not return.` After
-   a second such stop, draft inline.

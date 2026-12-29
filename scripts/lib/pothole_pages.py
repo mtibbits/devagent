@@ -236,8 +236,9 @@ def faults(line, state):
     known = {entry_id for entry_id, _ in state["entries"]}
     returned = set()
     for entry_id in dict.fromkeys(ids):
-        returned |= named(entry_id, known)
-        if not named(entry_id, known):
+        meant = named(entry_id, known)
+        returned |= meant
+        if not meant:
             found.append(("unknown-entry", f"{entry_id} is on no page"))
         elif ids.count(entry_id) > 1:
             found.append(("repeated-entry", f"{entry_id} is named {ids.count(entry_id)} times"))

@@ -5,6 +5,7 @@
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load lib/_helpers
+load lib/pothole-run
 
 setup() {
   setup_phase9_env
@@ -44,14 +45,14 @@ _show() { bash "$DEVAGENT_REPO_ROOT/scripts/template.sh" --project testproj show
 # _write [args]: a run for Issue-7; sets RUN, DIR and OUT.
 _write() {
   OUT="$(bash "$PP" write testproj Issue-7 "${@:---for improve}")" || return
-  RUN="$(sed -n 's/^run=//p' <<<"$OUT")"
+  RUN="$(_run_id <<<"$OUT")"
   DIR="$DA_HOME/state/pothole-pages/$RUN"
 }
 _improve() { _write --for improve "$@"; }
 
 # _codes: the pages' codes in order. _id <n>: the id of the n-th entry.
-_codes() { local f; for f in "$DIR"/page-*.md; do tail -n 1 "$f" | awk '{print $NF}'; done | paste -sd' ' -; }
-_id() { cat "$DIR"/page-*.md | sed -n 's/^- \[\([0-9.]*-[0-9a-f]*\)\] .*/\1/p' | sed -n "${1}p"; }
+_codes() { _page_codes "$DIR"; }
+_id() { _entry_ids "$DIR" | sed -n "${1}p"; }
 
 # _refused <ids> <line>: exit 3, nothing on stdout, exactly these fault ids.
 _refused() {
@@ -140,7 +141,7 @@ _refused() {
   _layers
   _show | grep '^- \|^  second' > "$TEST_TMP/want"
   _improve
-  local ids; ids="$(for n in $(seq 60); do _id "$n"; done | paste -sd' ' -)"
+  local ids; ids="$(_entry_ids "$DIR" | paste -sd' ' -)"
   run --separate-stderr bash "$PP" check "$RUN" "matched 60 $ids pages 3 $(_codes)"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
   [ "$(grep -c '^read=' <<<"$output")" -eq 3 ]

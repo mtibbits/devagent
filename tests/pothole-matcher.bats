@@ -5,6 +5,7 @@
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load lib/_helpers
+load lib/pothole-run
 
 setup() {
   setup_phase9_env
@@ -17,7 +18,7 @@ setup() {
   local out
   out="$(bash "$PP" write testproj Issue-7 --for improve --register "$TEST_TMP/reg.md" \
     --issue "$TEST_TMP/issue.md" --plan "$TEST_TMP/plan.md")"
-  RUN="$(sed -n 's/^run=//p' <<<"$out")"
+  RUN="$(_run_id <<<"$out")"
   DIR="$DA_HOME/state/pothole-pages/$RUN"
 }
 teardown() { teardown_phase9_env; }
@@ -26,8 +27,8 @@ teardown() { teardown_phase9_env; }
 _filled() {
   grep -qxF -- "    $1" "$AGENT" || { echo "the agent file does not show: $1" >&2; return 1; }
   local ids codes
-  ids="$(cat "$DIR"/page-*.md | sed -n 's/^- \[\([^]]*\)\].*/\1/p' | head -n 2 | paste -sd' ' -)"
-  codes="$(for f in "$DIR"/page-*.md; do tail -n 1 "$f" | awk '{print $NF}'; done | paste -sd' ' -)"
+  ids="$(_entry_ids "$DIR" | sed -n 1,2p | paste -sd' ' -)"
+  codes="$(_page_codes "$DIR")"
   sed -e 's/<M>/2/' -e "s/<id> <id> …/$ids/" -e 's/<K>/2/' -e "s/<code> <code> …/$codes/" \
     -e 's/<i>/2/' -e 's/<why>/the result was cut/' <<<"$1"
 }
@@ -51,7 +52,7 @@ _filled() {
   [ "${lines[0]}" = "matched=0 of 3" ]
 }
 
-@test "#1358 the agent names the files write makes" {
+@test "#1358 the agent names the files write makes, and numbers its lines" {
   local f
   for f in issue.md plan.md page-01.md; do
     grep -qF "\`$f\`" "$AGENT" || { echo "the agent file does not name $f" >&2; false; }
@@ -60,10 +61,7 @@ _filled() {
   # and no other markdown file
   run bash -c 'grep -o "\`[a-z0-9-]*\.md\`" "$1" | sort -u | tr -d "\`" | paste -sd" "' _ "$AGENT"
   [ "$output" = "issue.md page-01.md plan.md" ]
-}
-
-@test "#1358 the agent numbers its lines, so that the count is read off and not counted" {
-  # Asked for a bare count, the matcher was one or two off at about 95 entries (dry run).
+  # The count is read off, not counted. Asked for a bare count, the matcher was one or two off at about 95 entries (dry run).
   grep -qxF '    <n> | <id> | <the situation that fits, at most 15 words> | <what it fires on>' "$AGENT"
   grep -qF '`<M>` is the number of the last of those lines' "$AGENT"
 }

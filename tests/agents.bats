@@ -926,21 +926,12 @@ _v6() { awk '/^6[.] [*][*]Owed checks gated/{f=1} /^## Delta mode$/{f=0} f' "$PR
 
 # ---- #1358: the pothole matcher -------------------------------------------------
 
-# What the matcher must never hold: a way to run, search, write or start anything.
-MATCHER_BANNED_ERE='^tools:.*\b(Bash|Grep|Glob|Write|Edit|NotebookEdit|Agent|Task|ToolSearch|WebFetch)\b'
-
 @test "#1358 the matcher can read and hand back, and nothing else" {
-  local fm t; fm="$(skill_frontmatter "$MATCHER")"
+  local fm; fm="$(skill_frontmatter "$MATCHER")"
   [ "$(grep -c '^name: pothole-matcher$' <<<"$fm")" -eq 1 ]
   [ "$(grep '^tools:' <<<"$fm")" = "tools: Read, SubagentHandback" ]
   # an allowlist needs no deny line, and the #529 sweep selects by that string
   run grep -c 'disallowedTools' "$MATCHER"
-  [ "$output" -eq 0 ]
-  # self-check: the predicate sees each banned tool, and passes the real line
-  for t in Bash Grep Glob Write Agent; do
-    grep -qE "$MATCHER_BANNED_ERE" <<<"tools: Read, $t, SubagentHandback" || { echo "blind to $t" >&2; false; }
-  done
-  run grep -cE "$MATCHER_BANNED_ERE" <<<"$fm"
   [ "$output" -eq 0 ]
 }
 

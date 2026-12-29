@@ -9,6 +9,7 @@ bats_require_minimum_version 1.5.0
 load 'lib/bats-helpers'
 load 'lib/_helpers'      # setup_phase9_env
 load 'lib/rounds-docs'   # _flat, _in, _has, _lacks, _section
+load 'lib/pothole-run'   # _run_id, _page_codes, _entry_ids
 . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 R="$PLUGIN_ROOT"
@@ -34,12 +35,10 @@ SHOW='bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show 
 # What <N> counts, also when a small register arrives whole and no file is named.
 COUNT_RULE="\`<N>\` is what \`grep -c '^- ' <that file>\` prints, or, when the result showed all of it, the number of its lines that start \`- \`."
 
-READ_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md
-  docs/draft-dispatch-contract.md commands/draft.md)
-MATCH_HOMES=("${READ_HOMES[@]}")
-MATCH_FORM_HOMES=("${READ_HOMES[@]}" scripts/dispatch-lint.sh templates/imPlan_template.md)
-FORM_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md scripts/dispatch-lint.sh
-  docs/draft-dispatch-contract.md commands/draft.md templates/imPlan_template.md
+# The homes of both rules. skills/core-improve/SKILL.md is none: its fork has the agent
+# file as its system prompt, so it only points to rule 2.
+READ_HOMES=(agents/plan-improver.md docs/draft-dispatch-contract.md commands/draft.md)
+FORM_HOMES=("${READ_HOMES[@]}" scripts/dispatch-lint.sh templates/imPlan_template.md
   docs/specs/2026-05-19-devagent-plugin-design.md)
 
 # _between <file> <from> <to>: the lines from the one that starts with <from>
@@ -61,11 +60,12 @@ _report() {
   for f in "${READ_HOMES[@]}"; do _has "$R/$f" "$READ_RULE"; done
 }
 
-@test "#1355 both forms are written the same in every home" {
-  local f
+@test "#1355 #1358 the three forms are written the same in every home" {
+  local f form
   for f in "${FORM_HOMES[@]}"; do
-    grep -qF -- "$WHOLE_FORM" "$R/$f" || { echo "$f lacks: $WHOLE_FORM" >&2; false; }
-    grep -qF -- "$PART_FORM" "$R/$f" || { echo "$f lacks: $PART_FORM" >&2; false; }
+    for form in "$WHOLE_FORM" "$PART_FORM" "$MATCH_FORM"; do
+      grep -qF -- "$form" "$R/$f" || { echo "$f lacks: $form" >&2; false; }
+    done
   done
 }
 
@@ -97,16 +97,14 @@ _stops() {
 }
 
 @test "#1355 a partial read stops the improver's tripwire" {
-  local rule step
+  local rule
   rule="$(_rule2)"
-  step="$(_step3)"
   _stops 'plan-improver rule 2' "$rule"
-  _stops 'core-improve step 3' "$step"
   # Control: without the sentence the same check fails.
   run _stops control "${rule//judge no trigger/judge what you read}"
   [ "$status" -eq 1 ]
   # The skill, which a re-check also loads, says that a re-check writes no line.
-  _in 'core-improve step 3' "$step" 'not on a re-check'
+  _in 'core-improve step 3' "$(_step3)" 'as rule 2 of your system prompt says' 'not on a re-check'
   # The agent shows the forms in a fence, and the lint does not read inside one.
   _in 'plan-improver rule 2' "$rule" 'without the code fence'
 }
@@ -141,22 +139,15 @@ _own_step() { case "$1" in *improve*) echo improve ;; *) echo draft ;; esac; }
 
 @test "#1358 the match rule is word for word the same in every home" {
   local f
-  for f in "${MATCH_HOMES[@]}"; do
+  for f in "${READ_HOMES[@]}"; do
     _in "$f" "$(_norm "$R/$f")" "$MATCH_RULE"
     _has "$R/$f" "write <project> <Issue-N> --for $(_own_step "$f")\`"
   done
 }
 
-@test "#1358 the matched form is written the same in every home" {
-  local f
-  for f in "${MATCH_FORM_HOMES[@]}"; do
-    grep -qF -- "$MATCH_FORM" "$R/$f" || { echo "$f lacks: $MATCH_FORM" >&2; false; }
-  done
-}
-
 @test "#1358 the show potholes command is the last command before the read rule, for a reader with no agent" {
   local f flat before
-  for f in "${MATCH_HOMES[@]}"; do
+  for f in "${READ_HOMES[@]}"; do
     flat="$(_flat "$R/$f")"
     before="${flat%%"$READ_RULE"*}"
     [ "$before" != "$flat" ] || { echo "$f has no read rule" >&2; false; }
@@ -176,11 +167,9 @@ _matched_route() {
 }
 
 @test "#1358 the improver's text states the one retry, the second failure and the no-agent path" {
-  local rule step
+  local rule
   rule="$(_rule2)"
-  step="$(_step3)"
   _matched_route 'plan-improver rule 2' "$rule"
-  _matched_route 'core-improve step 3' "$step"
   # Controls: each planted change is seen.
   run _matched_route control "${rule/, once./.}"
   [ "$status" -eq 1 ]
@@ -192,32 +181,30 @@ _matched_route() {
 
 @test "#1358 a matched run does not meet the stop sentence" {
   local t before
-  for t in "$(_rule2)" "$(_step3)"; do
-    before="${t%%"$NO_AGENT"*}"
-    [ "$before" != "$t" ]
-    # A matched run never reads every line, so the sentence stands only after it.
-    [[ "$before" != *'did not read every line'* ]]
-    [[ "${t#*"$NO_AGENT"}" == *'did not read every line'* ]]
-  done
+  t="$(_rule2)"
+  before="${t%%"$NO_AGENT"*}"
+  [ "$before" != "$t" ]
+  # A matched run never reads every line, so the sentence stands only after it.
+  [[ "$before" != *'did not read every line'* ]]
+  [[ "${t#*"$NO_AGENT"}" == *'did not read every line'* ]]
   # The tripwire's own item judges what the matcher returned.
   _in 'checklist item 4' "$(_between "$AG" '4. **Pothole register tripwire' '## ')" \
     'not when the register line is the `not read whole` form' 'the entries in the `read=` files'
 }
 
 @test "#1358 check's line passes the real lint" {
-  local d="$BATS_TEST_TMPDIR" out run_id page code id line
+  local d="$BATS_TEST_TMPDIR" out run_id dir id line
   setup_phase9_env
   mkdir -p "$DEVAGENT_TEST_DEVDOC/Issue-7"
   printf '# A made-up issue\n' > "$DEVAGENT_TEST_DEVDOC/Issue-7/issue.md"
   printf '# A made-up plan\n\n## Tasks\n- one\n' > "$DEVAGENT_TEST_DEVDOC/Issue-7/imPlan.md"
   out="$(bash "$R/scripts/pothole-pages.sh" write testproj Issue-7 --for improve)"
-  run_id="$(sed -n 's/^run=//p' <<< "$out")"
-  page="$DA_HOME/state/pothole-pages/$run_id/page-01.md"
+  run_id="$(_run_id <<< "$out")"
+  dir="$DA_HOME/state/pothole-pages/$run_id"
   [ "$(sed -n 's/^pages=\([0-9]*\) .*/\1/p' <<< "$out")" -eq 1 ]
-  code="$(tail -n 1 "$page" | awk '{print $NF}')"
-  id="$(sed -n 's/^- \[\([0-9.]*-[0-9a-f]*\)\] .*/\1/p' "$page" | head -n 1)"
+  id="$(_entry_ids "$dir" | sed -n 1p)"
   [ -n "$id" ]
-  line="$(bash "$R/scripts/pothole-pages.sh" check "$run_id" "matched 1 $id pages 1 $code" | sed -n 's/^line=//p')"
+  line="$(bash "$R/scripts/pothole-pages.sh" check "$run_id" "matched 1 $id pages 1 $(_page_codes "$dir")" | sed -n 's/^line=//p')"
   teardown_phase9_env
   [[ "$line" == 'Pothole register: matched, 1 of '* ]]
   _report "$line" > "$d/r.md"
@@ -291,8 +278,9 @@ _planned_route() {
     [[ "${text%%"$NO_AGENT"*}" != *'could not read all of it'* ]]
   done
   # The dispatching session's one message to a planner that stopped with no plan.
-  _in "the draft contract's rule 8" "$rule" 'send it one message, `The matcher did not return.`' \
-    'After a second such stop, draft inline.'
+  _in "the draft contract's rule 2" \
+    "$(_between "$R/docs/draft-dispatch-contract.md" '2. **Package intent' '3. **')" \
+    'send it one message, `The matcher did not return.`' 'After a second such stop, draft inline.'
 }
 
 @test "#1358 a matched plan lists no entries that do not apply" {
@@ -320,10 +308,10 @@ _planned_route() {
 
 @test "#1358 the spec states the third form and the always-on hook" {
   local spec="$R/docs/specs/2026-05-19-devagent-plugin-design.md" five eight
-  five="$(awk '/^### 5\.2/{on=1; print; next} on && /^### /{exit} on' "$spec" | _flat)"
-  _in 'spec §5.2' "$five" "$MATCH_FORM" '`devagent:pothole-matcher`' 'the matcher failed twice: <reason>' \
+  five="$(_between "$spec" '### 5.2' '### 5.3')"
+  _in 'spec §5.2' "$five" '`devagent:pothole-matcher`' 'the matcher failed twice: <reason>' \
     'a code shows that a page was opened' 'does not look up the run behind a line'
-  eight="$(awk '/^### 8\.1/{on=1; print; next} on && /^### /{exit} on' "$spec" | _flat)"
+  eight="$(_between "$spec" '### 8.1' '### 8.2')"
   _in 'spec §8.1' "$eight" '**Registered hook, always on:** - `matcher-only-guard.sh`' '`onFailure` stays unset' \
     'a Bash command that starts `claude` is not seen' 'with one exception, `matcher-only-guard.sh`'
   _in 'the requirements' "$(_flat "$R/docs/requirements.md")" 'FR-154: An always-on hook refuses the plan improver and the planner every agent but the pothole matcher'

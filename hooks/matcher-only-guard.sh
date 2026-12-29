@@ -15,12 +15,13 @@ source "$_hc_dir/lib/hook-common.sh" 2>/dev/null || exit 0
 
 input="$(hook_read_input)"
 
+callers='devagent:plan-(improver|drafter)'   # every agent with the Agent tool in its tools: line
 # Fast path: neither caller's name anywhere in the input, so no parse and no python3.
-case $input in *devagent:plan-improver* | *devagent:plan-drafter*) ;; *) exit 0 ;; esac
+[[ $input =~ $callers ]] || exit 0
 
 hook_json_fields_set "$input" agent_type tool_input.subagent_type
 caller=${HOOK_JSON_FIELDS[0]:-} type=${HOOK_JSON_FIELDS[1]:-}
-case $caller in devagent:plan-improver | devagent:plan-drafter) ;; *) exit 0 ;; esac
+[[ $caller =~ ^$callers$ ]] || exit 0
 [ "$type" != devagent:pothole-matcher ] || exit 0
 
 printf 'devAgent: %s may start devagent:pothole-matcher and no other agent (this call names %s). To match the pothole register, call devagent:pothole-matcher by that exact name. Do any other work yourself.\n' \

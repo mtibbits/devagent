@@ -11,10 +11,13 @@ bats_require_minimum_version 1.5.0   # run --separate-stderr
 
 REPO="${BATS_TEST_DIRNAME}/.."
 HOOK="$REPO/hooks/matcher-only-guard.sh"
-CALLERS=(devagent:plan-improver devagent:plan-drafter)
 
 setup() {
   export DA_HOME="$BATS_TEST_TMPDIR/da"; mkdir -p "$DA_HOME"
+  # Every agent with the Agent tool, so one that gains it is limited too or fails here.
+  local f; CALLERS=()
+  for f in $(grep -lE '^tools:.*\bAgent\b' "$REPO"/agents/*.md); do f="${f##*/}"; CALLERS+=("devagent:${f%.md}"); done
+  [ "${#CALLERS[@]}" -ge 2 ]
 }
 
 # _json <agent_type JSON or -> <subagent_type JSON or -> [prompt]: one Agent call; `-` leaves
@@ -26,7 +29,7 @@ _json() {
   printf '{"session_id":"s","cwd":"/x","permission_mode":"auto",%s"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"d","prompt":"%s"%s}}' \
     "$caller" "${3:-p}" "$type"
 }
-_feed() { run --separate-stderr bash -c 'printf "%s" "$1" | bash "$2"' _ "$1" "$HOOK"; }
+_feed() { run --separate-stderr bash "$HOOK" < <(printf '%s' "$1"); }
 _allowed() {
   _feed "$1"
   [ "$status" -eq 0 ] && [ -z "$output$stderr" ] || { echo "want allow, got $status <$output$stderr> for $1" >&2; return 1; }

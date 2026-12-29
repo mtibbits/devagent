@@ -214,27 +214,6 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "#1358 the record check allows the Agent tool for an agent that starts the pothole matcher, and for no other" {
-  run python3 - "$BATS_TEST_DIRNAME/helpers" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from smoke_rung_record import check
-def errs(agent, *extra):
-    return check({"runs": [{"host": "linux", "mode": "interactive", "cc_version": "2.1.358",
-        "agent_type": agent, "request_shape": "background",
-        "resolved_tools": ["Bash", "Read", "ToolSearch", "SubagentHandback", *extra],
-        "tool_payload_chars": 1, "first_call_tokens": 1, "verdict": "PASS",
-        "evidence": "#1358 synthetic"}], "pass_rate": {"linux": "1/1"}})
-bad = []
-if errs("devagent:plan-improver", "Agent"): bad.append("the improver's Agent is refused")
-if errs("devagent:plan-drafter", "Agent"): bad.append("the planner's Agent is refused")
-if not errs("devagent:redteam-reviewer", "Agent"): bad.append("redteam-reviewer's Agent is accepted")
-if not errs("devagent:plan-improver", "Agent", "Skill"): bad.append("the improver's Skill is accepted")
-if bad: sys.stderr.write("\n".join(bad) + "\n"); sys.exit(1)
-PY
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-}
-
 @test "#1358 the record check takes the expected tools from each agent's own tools: line and validates agent_probe" {
   run python3 - "$BATS_TEST_DIRNAME/helpers" <<'PY'
 import sys
@@ -264,6 +243,8 @@ for label, got in {
     "a probe that is no object": errs(imp, ["Agent"], agent_probe="started"),
     "a probe of an agent without the Agent tool": errs(red, agent_probe=good),
     "the red-team reviewer with Write": errs(red, ["Write"]),
+    "the red-team reviewer with Agent": errs(red, ["Agent"]),
+    "the improver with Skill": errs(imp, ["Agent", "Skill"]),
     "the improver with Write": errs(imp, ["Write"]),
     "the planner with NotebookEdit": errs(dra, ["NotebookEdit"]),
     "an agent that does not exist, with Agent": errs("devagent:no-such-agent", ["Agent"]),

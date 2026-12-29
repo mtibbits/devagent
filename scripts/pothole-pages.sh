@@ -56,24 +56,21 @@ _py() { python3 -X utf8 "$(_native "$SCRIPT_DIR/lib/pothole_pages.py")" "$@"; }
 
 _write() {
   [ "$#" -ge 2 ] || _usage
-  local project="$1" issue="$2" step="" dir="" register="" issue_md="" plan=""
+  local project="$1" issue="$2"
+  local -A opt=()
   shift 2
   while [ "$#" -gt 0 ]; do
-    local -n _slot
     case "$1" in
-      --for)      _slot=step ;;
-      --dir)      _slot=dir ;;
-      --register) _slot=register ;;
-      --issue)    _slot=issue_md ;;
-      --plan)     _slot=plan ;;
-      *)          _usage "unknown argument '$1'" ;;
+      --for | --dir | --register | --issue | --plan) ;;
+      *) _usage "unknown argument '$1'" ;;
     esac
     [ "$#" -ge 2 ] && [ -n "$2" ] || _usage "$1 needs a value"
-    [ -z "$_slot" ] || _usage "$1 is given twice"
-    _slot="$2"
-    unset -n _slot
+    [ -z "${opt[$1]:-}" ] || _usage "$1 is given twice"
+    opt[$1]="$2"
     shift 2
   done
+  local step="${opt[--for]:-}" dir="${opt[--dir]:-}" register="${opt[--register]:-}"
+  local issue_md="${opt[--issue]:-}" plan="${opt[--plan]:-}"
   if ! [[ "$issue" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || [[ "$issue" =~ ^[0-9]+$ ]]; then
     _usage "'$issue' is not a full issue id"
   fi
