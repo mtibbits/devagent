@@ -36,8 +36,8 @@ COUNT_RULE="\`<N>\` is what \`grep -c '^- ' <that file>\` prints, or, when the r
 
 READ_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md
   docs/draft-dispatch-contract.md commands/draft.md)
-MATCH_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md)
-MATCH_FORM_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md scripts/dispatch-lint.sh)
+MATCH_HOMES=("${READ_HOMES[@]}")
+MATCH_FORM_HOMES=("${READ_HOMES[@]}" scripts/dispatch-lint.sh templates/imPlan_template.md)
 FORM_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md scripts/dispatch-lint.sh
   docs/draft-dispatch-contract.md commands/draft.md templates/imPlan_template.md
   docs/specs/2026-05-19-devagent-plugin-design.md)
@@ -235,14 +235,14 @@ _matched_route() {
 # dispatched planner reads docs/draft-dispatch-contract.md instead.
 
 _draft_register() { _between "$R/commands/draft.md" '   **Pothole register' '3. **Check for pending'; }
-_rule8() { _between "$R/docs/draft-dispatch-contract.md" '8. **The whole register.**' '9. **'; }
+_rule8() { _between "$R/docs/draft-dispatch-contract.md" '8. **The pothole register.**' '9. **'; }
 
 # _finishes <label> <text>: the text finishes the plan after a partial read, and
 # says so in it.
 _finishes() {
   _in "$1" "$2" \
-    'If you could not read all of it, write the second form with the reason, head the list of matches `Matches (incomplete):`, and finish the plan.' \
-    "The improve step's own whole read is the backstop." \
+    'If you could not read all of it, write the `not read whole` form with the reason, head the list of matches `Matches (incomplete):`, and finish the plan.' \
+    "The improve step's own check is the backstop." \
     "$COUNT_RULE"
 }
 
@@ -251,8 +251,8 @@ _finishes() {
   text="$(_draft_register)"
   _finishes "draft.md's register paragraph" "$text"
   # A dispatched planner does the read, so the main session does not do it too.
-  _in "draft.md's register paragraph" "$text" "When a planner will be dispatched, go straight to item 3: the contract's rule 8 gives the read to the planner." \
-    'If the draft later falls back to inline, do this read first and write the line for your own read.'
+  _in "draft.md's register paragraph" "$text" "When a planner will be dispatched, go straight to item 3: the contract's rule 8 gives this to the planner." \
+    'If the draft later falls back to inline, do this first and write the line for your own check.'
   _finishes "the draft contract's rule 8" "$(_rule8)"
   # Control: without the mark the same check fails.
   run _finishes control "${text/Matches (incomplete):/Matches:}"
@@ -260,14 +260,53 @@ _finishes() {
   _in "the draft contract's rule 8" "$(_rule8)" 'template.sh" --project <project> show potholes' '## Potholes considered' \
     "\`\${CLAUDE_PLUGIN_ROOT}\` is the directory that holds this file's \`docs/\`"
   _in "the draft contract's rule 2" \
-    "$(_between "$R/docs/draft-dispatch-contract.md" '2. **Package intent' '3. **')" "rule 8's whole register read"
+    "$(_between "$R/docs/draft-dispatch-contract.md" '2. **Package intent' '3. **')" "rule 8's register check"
+}
+
+# _planned_route <label> <text>: what a planner does with the matcher: one retry,
+# a plan with no matches after a second failure or a failed write, and the
+# no-agent path.
+_planned_route() {
+  _in "$1" "$2" 'start again from `write`, once.' \
+    'After a second failure list no matches and finish the plan.' \
+    'When `write` itself fails, do not run it again: write the `not read whole` form with its message as the reason, list no matches and finish the plan.' \
+    "$NO_AGENT"
+}
+
+@test "#1358 the planner's texts state the one retry, the second failure and the no-agent path" {
+  local text rule
+  text="$(_draft_register)"
+  rule="$(_rule8)"
+  _planned_route "draft.md's register paragraph" "$text"
+  _planned_route "the draft contract's rule 8" "$rule"
+  # Controls: each planted change is seen.
+  run _planned_route control "${rule/, once./.}"
+  [ "$status" -eq 1 ]
+  run _planned_route control "${rule/list no matches/list the matches}"
+  [ "$status" -eq 1 ]
+  run _planned_route control "${text/you have no Agent tool/you prefer to}"
+  [ "$status" -eq 1 ]
+  # A partial read's words stand only after the no-agent sentence.
+  for text in "$text" "$rule"; do
+    [[ "${text%%"$NO_AGENT"*}" != *'could not read all of it'* ]]
+  done
+  # The dispatching session's one message to a planner that stopped with no plan.
+  _in "the draft contract's rule 8" "$rule" 'send it one message, `The matcher did not return.`' \
+    'After a second such stop, draft inline.'
+}
+
+@test "#1358 a matched plan lists no entries that do not apply" {
+  local rule='After a match list no N/A ids: the register line stands for them.'
+  _in "draft.md's register paragraph" "$(_draft_register)" "$rule" 'after a whole read of your own, the triggers reviewed and deemed N/A'
+  _in "the draft contract's rule 8" "$(_rule8)" "$rule"
+  _in 'the plan template' "$(_section "$R/templates/imPlan_template.md" '## Potholes considered' | _flat)" "$rule"
 }
 
 @test "#1355 an unedited template makes no register claim" {
   local t="$R/templates/imPlan_template.md"
   run grep -cE '^Pothole register: ' "$t"
   [ "$output" = 0 ]
-  _in 'the plan template' "$(_section "$t" '## Potholes considered' | _flat)" "$WHOLE_FORM" "$PART_FORM" '`Matches (incomplete):`'
+  _in 'the plan template' "$(_section "$t" '## Potholes considered' | _flat)" "$MATCH_FORM" "$WHOLE_FORM" "$PART_FORM" '`Matches (incomplete):`'
 }
 
 # ---- The records of the rule.

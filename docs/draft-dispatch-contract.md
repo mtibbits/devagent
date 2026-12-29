@@ -99,7 +99,7 @@ conversation".
    contract duties the planner must honor (provenance header grammar,
    the question-return protocol, the house plan shape, the draft
    command's Plan budget, which overrides writing-plans' complete-code
-   rule, and rule 8's whole register read) — and, when that call's
+   rule, and rule 8's register check) — and, when that call's
    `pending_comments_file=` line is not empty, that file's path as a
    REQUIRED input (the Phase-6 revision flow; a re-draft that omits
    it silently drops reviewer feedback). After improve's re-draft (while a `redraft:` Log entry follows improve's
@@ -151,22 +151,51 @@ conversation".
 7. **Generalization note.** The other thinking-class steps (9/10/11/14)
    can adopt this contract later; draft is the payoff case and the
    only carrier today.
-8. **The whole register.** The planner resolves the pothole register itself, with
+8. **The pothole register.** The planner finds the entries that fit itself, through
+   `devagent:pothole-matcher`, the only agent it may start (#1358).
+   `${CLAUDE_PLUGIN_ROOT}` is the directory that holds this file's `docs/`:
+   write its path out. Do not read the register yourself. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" write <project> <Issue-N> --for draft`
+   on its own. Start one agent with the Agent tool:
+   `subagent_type: devagent:pothole-matcher`, the text after `prompt=` as its
+   prompt, no `model`, and `run_in_background: false` when the tool offers it.
+   Its reply may arrive later as a notification: until it has arrived, run
+   nothing and end your turn. If anything else wakes you first (a notice that it
+   stopped, a message that it did not return), that is a failure. After the
+   reply run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" check <run> '<line>'`,
+   where `<line>` is the last line of the reply that starts with `matched ` or
+   `FAILED `, copied as it stands but for any `'`, or nothing when there is
+   none. On exit 0, Read every `read=` file whole, judge those entries, and copy
+   the text after `line=` as the register line. On any other exit, or after such
+   a failure, start again from `write`, once. After a second failure write
+   `Pothole register: not read whole: the matcher failed twice: <reason>`, with
+   the refusal ids or `did not return` as the reason, and use no entry from
+   either reply. After a second failure list no matches and finish the plan.
+   When `write` itself fails, do not run it again: write the `not read whole`
+   form with its message as the reason, list no matches and finish the plan.
+   When no agent can be started, because you have no Agent tool or the call says
+   that this agent type or nesting is not available, read the whole register
+   yourself, as follows, and write the `read whole` form:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show potholes`.
-   `${CLAUDE_PLUGIN_ROOT}` is the directory that holds this file's `docs/`: write
-   its path out. Read all of it. Run the command above on its own. When its
-   output is too large for a command result, the result shows only a preview and
-   names the file that holds the whole output: read that file with the Read tool
-   and `allow_large: true`. If that is refused or comes back short, read consecutive
-   pages with `offset` and `limit`, each starting at the line after the last one,
-   to the final line. Never cut lines short, sample the file, or search it instead
-   of reading it.
+   Read all of it. Run the command above on its own. When its output is too
+   large for a command result, the result shows only a preview and names the
+   file that holds the whole output: read that file with the Read tool and
+   `allow_large: true`. If that is refused or comes back short, read consecutive
+   pages with `offset` and `limit`, each starting at the line after the last
+   one, to the final line. Never cut lines short, sample the file, or search it
+   instead of reading it. `<N>` is what `grep -c '^- ' <that file>` prints, or,
+   when the result showed all of it, the number of its lines that start `- `. If
+   you could not read all of it, write the `not read whole` form with the
+   reason, head the list of matches `Matches (incomplete):`, and finish the
+   plan.
    The plan's `## Potholes considered` starts with one line, at the start of its
-   line, in one of two forms (#1355):
+   line, in one of three forms (#1355):
+   `Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>`,
    `Pothole register: read whole, <N> entries` or
-   `Pothole register: not read whole: <reason>`.
-   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
-   showed all of it, the number of its lines that start `- `. If you could not
-   read all of it, write the second form with the reason, head the list of
-   matches `Matches (incomplete):`, and finish the plan. The improve step's own
-   whole read is the backstop.
+   `Pothole register: not read whole: <reason>`. After a match list no N/A ids:
+   the register line stands for them. The improve step's own check is the
+   backstop.
+   When the planner stops and has written no plan, the dispatching session does
+   not dispatch again: send it one message, `The matcher did not return.` After
+   a second such stop, draft inline.

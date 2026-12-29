@@ -227,6 +227,7 @@ def errs(agent, *extra):
         "evidence": "#1358 synthetic"}], "pass_rate": {"linux": "1/1"}})
 bad = []
 if errs("devagent:plan-improver", "Agent"): bad.append("the improver's Agent is refused")
+if errs("devagent:plan-drafter", "Agent"): bad.append("the planner's Agent is refused")
 if not errs("devagent:redteam-reviewer", "Agent"): bad.append("redteam-reviewer's Agent is accepted")
 if not errs("devagent:plan-improver", "Agent", "Skill"): bad.append("the improver's Skill is accepted")
 if bad: sys.stderr.write("\n".join(bad) + "\n"); sys.exit(1)

@@ -14,7 +14,7 @@ import sys
 WRITE = {"Write", "Edit", "NotebookEdit"}
 CEILING = {"Artifact", "Agent", "Skill", "PowerShell"}
 # #1358: these agents start the pothole matcher (hooks/matcher-only-guard.sh).
-ALLOWED = {"devagent:plan-improver": {"Agent"}}
+ALLOWED = {"devagent:plan-improver": {"Agent"}, "devagent:plan-drafter": {"Agent"}}
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")
 PASS_RATE_RE = re.compile(r"^\d+/\d+$")
 

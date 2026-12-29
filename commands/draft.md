@@ -1,6 +1,6 @@
 ---
 description: Draft an implementation plan for the active issue.
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill, Agent, SendMessage
 argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 ---
 
@@ -143,48 +143,76 @@ before you ask, stop on a Stop entry, or act on an answer.
    around, or carried forward explicitly (never silently dropped).
 
    **Pothole register — consider known potholes before drafting (#286).**
-   Resolve item 4's tier before you read. When a planner will be dispatched, go
-   straight to item 3: the contract's rule 8 gives the read to the planner. If the
-   draft later falls back to inline, do this read first and write the line for
-   your own read. Otherwise resolve `potholes` via the §12 walk (project paths →
-   `<devdoc>/templates/` → plugin default):
+   Resolve item 4's tier first. When a planner will be dispatched, go straight
+   to item 3: the contract's rule 8 gives this to the planner. If the draft
+   later falls back to inline, do this first and write the line for your own
+   check. Otherwise find the entries that fit through `devagent:pothole-matcher`
+   (#1358).
+
+   Do not read the register yourself. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" write <project> <Issue-N> --for draft`
+   on its own. Start one agent with the Agent tool:
+   `subagent_type: devagent:pothole-matcher`, the text after `prompt=` as its
+   prompt, no `model`, and `run_in_background: false` when the tool offers it.
+   Its reply may arrive later as a notification: until it has arrived, run
+   nothing and end your turn. If anything else wakes you first (a notice that it
+   stopped, a message that it did not return), that is a failure.
+
+   After the reply run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/pothole-pages.sh" check <run> '<line>'`,
+   where `<line>` is the last line of the reply that starts with `matched ` or
+   `FAILED `, copied as it stands but for any `'`, or nothing when there is
+   none. On exit 0, Read every `read=` file whole, judge those entries, and copy
+   the text after `line=` as the register line. On any other exit, or after such
+   a failure, start again from `write`, once. After a second failure write
+   `Pothole register: not read whole: the matcher failed twice: <reason>`, with
+   the refusal ids or `did not return` as the reason, and use no entry from
+   either reply. After a second failure list no matches and finish the plan.
+   When `write` itself fails, do not run it again: write the `not read whole`
+   form with its message as the reason, list no matches and finish the plan.
+
+   When no agent can be started, because you have no Agent tool or the call says
+   that this agent type or nesting is not available, read the whole register
+   yourself, as follows, and write the `read whole` form:
 
    ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project "$project" show potholes
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show potholes
    ```
 
-   Read all of it. Run the command above on its own. When its output is too large
-   for a command result, the result shows only a preview and names the file that
-   holds the whole output: read that file with the Read tool and
+   Read all of it. Run the command above on its own. When its output is too
+   large for a command result, the result shows only a preview and names the
+   file that holds the whole output: read that file with the Read tool and
    `allow_large: true`. If that is refused or comes back short, read consecutive
-   pages with `offset` and `limit`, each starting at the line after the last one,
-   to the final line. Never cut lines short, sample the file, or search it instead
-   of reading it.
-
-   The output is the UNION of the register's layers (#611: the plugin seed +
-   the shared workflow register + this project's own register, `# layer:`
+   pages with `offset` and `limit`, each starting at the line after the last
+   one, to the final line. Never cut lines short, sample the file, or search it
+   instead of reading it. `<N>` is what `grep -c '^- ' <that file>` prints, or,
+   when the result showed all of it, the number of its lines that start `- `. If
+   you could not read all of it, write the `not read whole` form with the
+   reason, head the list of matches `Matches (incomplete):`, and finish the
+   plan. The output is the UNION of the register's layers (#611: the plugin seed
+   + the shared workflow register + this project's own register, `# layer:`
    markers when more than one is present; a `## ` heading may appear
-   once per layer — treat every copy as ONE section). Each layer is a curated list of
-   `[pattern]` lessons keyed by DOMAIN TRIGGER, each citing its source
-   (`(Issue-N)`, or `(<project> Issue-N)` in the shared layer). Judge which triggers MATCH
-   this issue's change, then emit a `## Potholes considered` section in the
-   plan (the `imPlan_template` carries the skeleton) listing: (a) each MATCHING
-   trigger, one line: trigger → the mitigation the plan adopts → the task that
-   carries it, and (b) the triggers reviewed and deemed N/A as ONE line of
-   their source ids. The register is already on disk; do not restate its
-   entries (Issue-660's section ran 22 KB). The section starts with one line,
-   at the start of its line, in one of two forms (#1355):
+   once per layer — treat every copy as ONE section).
+
+   The register is a curated list of `[pattern]` lessons keyed by DOMAIN
+   TRIGGER, each citing its source (`(Issue-N)`, or `(<project> Issue-N)` in the
+   shared layer). Judge which triggers MATCH this issue's change, then emit a
+   `## Potholes considered` section in the plan (the `imPlan_template` carries
+   the skeleton) listing: (a) each MATCHING trigger, one line: trigger → the
+   mitigation the plan adopts → the task that carries it, and (b) after a whole
+   read of your own, the triggers reviewed and deemed N/A as ONE line of their
+   source ids. After a match list no N/A ids: the register line stands for them.
+   Do not restate register entries (Issue-660's section ran 22 KB). The section
+   starts with one line, at the start of its line, in one of three forms
+   (#1355):
+   `Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>`,
    `Pothole register: read whole, <N> entries` or
-   `Pothole register: not read whole: <reason>`.
-   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
-   showed all of it, the number of its lines that start `- `. If you could not
-   read all of it, write the second form with the reason, head the list of
-   matches `Matches (incomplete):`, and finish the plan. The improve step's own
-   whole read is the backstop.
+   `Pothole register: not read whole: <reason>`. The improve step's own check is
+   the backstop.
    ADVISORY to the plan — enforcement is the improve-step tripwire
    (core-improve): a trigger that matches but is absent from, or wrongly N/A in,
-   `## Potholes considered` is a finding. Cost: one whole read of the register +
-   a short section.
+   `## Potholes considered` is a finding. Cost: one matcher run, its entries + a
+   short section.
 3. **Check for pending review comments (Phase 6 revision flow).**
    Run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
