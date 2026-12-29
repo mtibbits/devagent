@@ -4,7 +4,10 @@
 # step and `depends.sh check`. The merge step's own rule-7 tests stay in
 # mergemr-rules.bats and mergemr-gates.bats; the fixture and stubs are theirs.
 
+bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'helpers/common'
+PLUGIN_ROOT="$DEVAGENT_ROOT"         # trust-fixture reads it
+load 'lib/trust-fixture'
 load 'helpers/mergemr'
 
 # _decide [<mode>] [<issue>...]: run depends_decide once per issue (default Issue-1) under
@@ -132,4 +135,234 @@ _code() { grep -vE '^[[:space:]]*#' "$DEVAGENT_ROOT/$1"; }
     DEVAGENT_ROOT="$root" run "$root/scripts/mergemr.sh" "$TEST_PROJECT" </dev/null
     _wait_is 7 "waiting for Issue-2 (undecided)"
     [ ! -e "$MERGE_LOG" ]
+}
+
+# ---- depends.sh check ------------------------------------------------------------
+
+# _check [<arg>...]: run the verb (default: Issue-1), stdout and stderr apart.
+_check() {
+    [ $# -gt 0 ] || set -- Issue-1
+    run --separate-stderr "$DEVAGENT_ROOT/scripts/depends.sh" --project "$TEST_PROJECT" check "$@" </dev/null
+    echo "status=$status output=$output stderr=$stderr" >&2
+}
+_no_reads() { [ ! -s "$STUB_DIR/calls" ] && [ ! -s "$DEVAGENT_STUB_LOG" ]; }
+T=$'\t'
+
+@test "#1092 check: every status word, reason text and column" {
+    local n
+    _deps Issue-{2..16}
+    for n in 2 3 4 5 6 7; do _dep_url "Issue-$n"; done
+    echo MERGED > "$STUB_DIR/mrstate.2"
+    echo OPEN > "$STUB_DIR/mrstate.3"
+    echo draft > "$STUB_DIR/mrstate.4"
+    echo CLOSED > "$STUB_DIR/mrstate.5"
+    echo 1 > "$STUB_DIR/mrstate.6.rc"
+    echo odd > "$STUB_DIR/mrstate.7"
+    echo merged > "$STUB_DIR/im.8"
+    echo open > "$STUB_DIR/im.9"
+    printf 'done\tcompleted\n' > "$STUB_DIR/sc.10"
+    printf 'open\t-\n' > "$STUB_DIR/sc.11"
+    printf 'in_progress\t-\n' > "$STUB_DIR/sc.12"
+    printf 'not_planned\tnot\tplanned\r\n' > "$STUB_DIR/sc.13"
+    printf 'duplicate\t-\n' > "$STUB_DIR/sc.14"
+    : > "$STUB_DIR/sc.16"                                    # 15 has no file: a failed read
+    _check
+    [ "$status" -eq 3 ]
+    [ "$output" = "Issue-2${T}satisfied${T}
+Issue-3${T}waiting${T}PR open
+Issue-4${T}waiting${T}PR open
+Issue-5${T}waiting${T}PR closed unmerged
+Issue-6${T}unknown${T}could not read Issue-6 PR state: stub: mr-state failed
+Issue-7${T}unknown${T}could not read Issue-7 PR state: unrecognised mr-state output 'odd'
+Issue-8${T}satisfied${T}
+Issue-9${T}waiting${T}PR open
+Issue-10${T}satisfied${T}
+Issue-11${T}waiting${T}open, no PR
+Issue-12${T}waiting${T}open, no PR
+Issue-13${T}waiting${T}closed: not planned
+Issue-14${T}waiting${T}closed: duplicate
+Issue-15${T}unknown${T}could not read Issue-15 tracker state: stub: no tracker state for #15
+Issue-16${T}unknown${T}could not read Issue-16 tracker state: unrecognised state-class output" ]
+    [ "$(awk -F'\t' 'NF != 3' <<<"$output" | wc -l)" -eq 0 ]
+    [ -z "$stderr" ]
+}
+
+@test "#1092 check: a failed issue-mrs batch marks its dependencies unknown and no other" {
+    _deps Issue-2 Issue-3 Issue-4; _dep_url Issue-2
+    echo MERGED > "$STUB_DIR/mrstate.2"
+    export STUB_IM_RC=1
+    _check
+    [ "$status" -eq 3 ]
+    [ "$output" = "Issue-2${T}satisfied${T}
+Issue-3${T}unknown${T}could not read Issue-3, Issue-4 linked PRs: stub: issue-mrs failed
+Issue-4${T}unknown${T}could not read Issue-3, Issue-4 linked PRs: stub: issue-mrs failed" ]
+    devagent_refute_logged "state-class"
+}
+
+@test "#1092 check: a failed read does not stop the next dependency" {
+    _deps Issue-2 Issue-3; _dep_url Issue-2; _dep_url Issue-3
+    echo 1 > "$STUB_DIR/mrstate.2.rc"
+    echo MERGED > "$STUB_DIR/mrstate.3"
+    _check
+    [ "$status" -eq 3 ]
+    [ "$output" = "Issue-2${T}unknown${T}could not read Issue-2 PR state: stub: mr-state failed
+Issue-3${T}satisfied${T}" ]
+}
+
+@test "#1092 check: no issue tracker configured" {
+    _set issue_source.repo ""
+    _deps Issue-2
+    _check
+    [ "$status" -eq 3 ]
+    [ "$output" = "Issue-2${T}unknown${T}could not read Issue-2 tracker state: no issue tracker configured" ]
+}
+
+@test "#1092 check: a tracker without state-class is unknown, with no advice about a step" {
+    local rc
+    _jira_tracker
+    _deps Issue-2
+    for rc in 2 78; do
+        export STUB_JIRA_SC_RC="$rc"
+        _check
+        [ "$status" -eq 3 ]
+        [ "$output" = "Issue-2${T}unknown${T}cannot read Issue-2 tracker state on jira" ]
+    done
+}
+
+@test "#1092 check: exit 0 only when every row is satisfied, or there are none" {
+    _deps Issue-2 Issue-3; _dep_url Issue-2
+    echo MERGED > "$STUB_DIR/mrstate.2"
+    echo merged > "$STUB_DIR/im.3"
+    _check
+    [ "$status" -eq 0 ]
+    [ "$output" = "Issue-2${T}satisfied${T}
+Issue-3${T}satisfied${T}" ]
+    echo open > "$STUB_DIR/im.3"
+    _check
+    [ "$status" -eq 3 ]
+    : > "$STUB_DIR/calls"
+    _check Issue-9
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] && [ -z "$stderr" ]
+    _no_reads
+    rm "$HOME/.claude/devagent/state/$TEST_PROJECT.depends.toml"
+    _check
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "#1092 check: usage errors exit 2 and read nothing" {
+    local a
+    _deps Issue-2; _dep_url Issue-2
+    for a in "" "Isue-5" "Issue-1 x" "Issue-1 --fork" "--origin" "1 --origin x" "1 x" "-- Issue-1"; do
+        # shellcheck disable=SC2086  # word-split each case on purpose
+        run --separate-stderr "$DEVAGENT_ROOT/scripts/depends.sh" --project "$TEST_PROJECT" check $a </dev/null
+        echo "[$a] status=$status output=$output" >&2
+        [ "$status" -eq 2 ]
+        [ -z "$output" ]
+        [[ "$stderr" == *"check <issue>"* ]]
+    done
+    _no_reads
+}
+
+@test "#1092 check: an unknown project or an unreadable depends file exits 1" {
+    run --separate-stderr "$DEVAGENT_ROOT/scripts/depends.sh" --project nosuch check Issue-1 </dev/null
+    echo "status=$status stderr=$stderr" >&2
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"unknown project 'nosuch'"* ]]
+    # a directory in the file's place: no permission bit, so it holds for root too
+    mkdir "$HOME/.claude/devagent/state/$TEST_PROJECT.depends.toml"
+    _check
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"cannot read"*"$TEST_PROJECT.depends.toml"* ]]
+}
+
+@test "#1092 check: an unparseable state file never satisfies" {
+    _deps Issue-2; _dep_url Issue-2
+    echo merged > "$STUB_DIR/im.2"
+    printf 'done\t-\n' > "$STUB_DIR/sc.2"
+    printf '\n[broken\n' >> "$STATE"
+    _check
+    [ "$status" -eq 3 ]
+    [ "$output" = "Issue-2${T}unknown${T}could not read Issue-2 PR state: the state file cannot be read" ]
+}
+
+# _tree: every path under $HOME and the devdoc, with each file's bytes.
+_tree() {
+    find "$HOME" "$DEVDOC_DIR" \( -type d -print \) -o \( -type f -exec sha256sum {} + \) | LC_ALL=C sort
+}
+
+@test "#1092 check: writes nothing, and asks the tracker only to read" {
+    unset DEVAGENT_UNATTENDED      # an unattended session leaves the watchdog's mark (#932)
+    _deps Issue-2 Issue-3 Issue-4; _dep_url Issue-2
+    echo OPEN > "$STUB_DIR/mrstate.2"
+    echo merged > "$STUB_DIR/im.3"
+    printf 'open\t-\n' > "$STUB_DIR/sc.4"
+    local before; before="$(_tree)"
+    for f in "$TEST_PROJECT.depends.toml" "$TEST_PROJECT.toml" checklist.md; do
+        [[ "$before" == *"/$f"* ]]                # the three files the issue names are in it
+    done
+    _check
+    [ "$status" -eq 3 ]
+    diff <(echo "$before") <(_tree)
+    [ "$(sort -u "$STUB_DIR/calls" | xargs)" = "issue-mrs mr-state" ]
+    [ "$(cat "$DEVAGENT_STUB_LOG")" = "issue/github state-class acme/testproj 4" ]
+}
+
+# _refusing_policy: the project is in trust scope and may not write its tracker, which
+# the trust check refuses (9).
+_refusing_policy() {
+    _setb permissions.transition_issue false
+    trust_fixture_policy "$HOME/.config/devagent/trust" \
+        'scopes = ["github:github.com/acme/testproj"]' 'worker_identities = ["github:1001"]'
+}
+
+@test "#1092 check: a refusing trust policy exits 9 before any read; record and list are not checked" {
+    _deps Issue-2; _dep_url Issue-2
+    echo MERGED > "$STUB_DIR/mrstate.2"
+    _check                                         # control: without the policy it reads
+    [ "$status" -eq 0 ]
+    [ "$(_calls mr-state)" -eq 1 ]
+    : > "$STUB_DIR/calls"; : > "$DEVAGENT_STUB_LOG"
+    _refusing_policy
+    _check
+    [ "$status" -eq 9 ]
+    [ -z "$output" ]
+    _no_reads
+    run "$DEVAGENT_ROOT/scripts/depends.sh" --project "$TEST_PROJECT" list
+    [ "$status" -eq 0 ]
+    run "$DEVAGENT_ROOT/scripts/depends.sh" --project "$TEST_PROJECT" Issue-1 on Issue-3
+    [ "$status" -eq 0 ]
+}
+
+@test "#1092 check: a flag after a full id is refused before the trust check" {
+    _refusing_policy
+    _check Issue-1 --fork
+    [ "$status" -eq 2 ]
+    _no_reads
+}
+
+@test "#1092 check: a non-GitHub code backend decides nothing and names itself" {
+    local be
+    _deps Issue-2 Issue-3; _dep_url Issue-2
+    echo MERGED > "$STUB_DIR/mrstate.2"
+    for be in gitlab local ""; do
+        _set code_source.backend "$be"
+        _check
+        [ "$status" -eq 3 ]
+        [ "$output" = "Issue-2${T}unknown${T}dependencies are not decided on the ${be:-(none)} code backend
+Issue-3${T}unknown${T}dependencies are not decided on the ${be:-(none)} code backend" ]
+    done
+    _no_reads
+}
+
+@test "#1092 check: each read is bounded, one after another" {
+    _deps Issue-2 Issue-3; _dep_url Issue-2; _dep_url Issue-3
+    export STUB_MRSTATE_SLEEP=10 DEVAGENT_MERGEMR_READ_SECS=1
+    _check
+    [ "$status" -eq 3 ]
+    [ "$output" = "Issue-2${T}unknown${T}could not read Issue-2 PR state: timed out after 1s
+Issue-3${T}unknown${T}could not read Issue-3 PR state: timed out after 1s" ]
 }
