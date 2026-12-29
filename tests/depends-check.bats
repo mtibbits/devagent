@@ -6,7 +6,8 @@
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'helpers/common'
-PLUGIN_ROOT="$DEVAGENT_ROOT"         # trust-fixture reads it
+# shellcheck disable=SC2034  # trust-fixture reads it
+PLUGIN_ROOT="$DEVAGENT_ROOT"
 load 'lib/trust-fixture'
 load 'helpers/mergemr'
 
