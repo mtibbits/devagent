@@ -75,6 +75,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [answer-for-step]="reader; --acted writes one line to a capture record, and a capture is no issue dir (#965)"
   [suite-schedule]="reader; prints the effective suite_schedule (#1265)"
   [issue-context]="reader; prints the issue's tree, branch, baseline and pending comments path (#751)"
+  [pothole-pages]="reader; reads issue.md and imPlan.md and writes only under <devagent home>/state or --dir (#1358)"
   [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"
   [capture/file]="captures, not issue dirs"
   [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there) and, with --due, the [efficiency_closed_here] table of the project's state file; no issue dir (#1168, #1169)"

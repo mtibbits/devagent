@@ -233,6 +233,8 @@ portfolio.bats 15
 post-gate-modes.bats 2
 post-gate-names.bats 24
 post-gate.bats 29
+pothole-pages-gitbash.bats 1
+pothole-pages.bats 9
 potholes-postcondition.bats 1
 potholes-seed-canary.bats 1
 preship-deferred-parse.bats 101
