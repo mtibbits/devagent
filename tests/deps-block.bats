@@ -158,17 +158,26 @@ PY
 }
 
 @test "reader: a heading hidden by a fence or comment that never closes is refused" {
-  local why='the ## Dependencies heading is inside a fence or comment that never closes'
+  local fence='the ## Dependencies heading is inside a code fence that line 2 opens and nothing closes; close it above the heading'
+  local comment='the ## Dependencies heading is inside a comment that line 2 opens and nothing closes; close it above the heading, or on line 2 when it is only text'
   printf '%s\n' '# t' '```' '## Dependencies' 'Blocked by: #5' > "$DRAFT"
   _read
-  _refused 3 "$why"
-  printf '%s\n' '# t' 'a <!-- b' '' '## Dependencies' 'Blocked by: #5' > "$DRAFT"
+  _refused 3 "$fence"
+  printf '%s\n' '# t' 'A template uses `<!--` markers.' '' '## Dependencies' 'Blocked by: #5' > "$DRAFT"
   _read
-  _refused 4 "$why"
+  _refused 4 "$comment"
+  # The remedy works: a closer on the opener's own line.
+  printf '%s\n' '# t' 'A template uses `<!-- -->` markers.' '' '## Dependencies' 'Blocked by: #5' > "$DRAFT"
+  _read
+  _rows "blocked${T}num${T}#5${T}5"
+  # An earlier pair that did close is not the one named.
+  printf '%s\n' '```' '```' '<!-- a' 'b -->' '```' '## Dependencies' > "$DRAFT"
+  _read
+  _refused 6 "${fence/line 2/line 5}"
   # The comments section ends the draft, so a closer below it closes nothing.
   printf '%s\n' '# t' '```' '## Dependencies' 'Blocked by: #5' '## Comments (1)' '```' > "$DRAFT"
   _read
-  _refused 3 "$why"
+  _refused 3 "$fence"
   # A live block above it is read, and the hidden one is not a second heading.
   printf '%s\n' '# t' '## Dependencies' 'Blocked by: none' '## Next' '```' '## Dependencies' > "$DRAFT"
   _read
@@ -203,7 +212,7 @@ PY
     _refused "$at" "$text" || { echo "leg $n"; return 1; }
     printf '%s\n' "$text" >> "$seen"
   }
-  local form='(#N, owner/repo#N, an issue URL, a Jira key, disk:<N> or capture:<slug>)'
+  local form='(#N, owner/repo#N, an issue URL, a Jira key or disk:<N>)'
   _leg 4 "Blocked by: still holds the template's placeholder; write none or a list of references" \
     'Blocked by: <none, or a list: #12, owner/repo#12, an issue URL, a Jira key, disk:12>'
   _leg 3 'the ## Dependencies block has no Blocked by: line' ''
@@ -213,41 +222,43 @@ PY
   _leg 6 'a second ## Dependencies heading; the first is on line 3' 'Blocked by: none' '' '## Dependencies'
   _leg 5 'a second Blocked by: line; the first is on line 4' 'Blocked by: #1' 'blocked by: #2'
   _leg 5 'an unknown key; only Blocked by: and Not blocking: are read, each at the start of a line' 'Blocked by: none' 'Depends on: #5'
-  _leg 4 'text that belongs to no key' 'This waits for #5.'
+  _leg 4 'text that belongs to no key; start a line with Blocked by: or Not blocking:, without markup, or indent it to continue the line above' 'This waits for #5.'
   _leg 5 'a bullet list is not read; put the entries on the Blocked by: line, separated by commas' 'Blocked by:' '- #5'
   _leg 4 'a comment on a line with other text is not read; put it on its own line' 'Blocked by: #5 <!-- why -->'
   _leg 4 'Blocked by: none cannot be combined with entries' 'Blocked by: none, #5'
   _leg 5 'Not blocking: does not take none; leave the line out' 'Blocked by: none' 'Not blocking: none'
   _leg 4 "Blocked by: entry 2 is not a reference $form" 'Blocked by: #1, the parser issue'
-  _leg 4 'Blocked by: entry 1 has text after its reference' 'Blocked by: #1 #2'
+  _leg 4 'Blocked by: entry 1 has text after its reference; separate references with commas' 'Blocked by: #1 #2'
   _leg 5 'Not blocking: entry 1 needs a reason in parentheses' 'Blocked by: none' 'Not blocking: #5'
   _leg 4 'Blocked by: entry 1 takes no reason' 'Blocked by: #5 (it owns the parser)'
   _leg 5 'Not blocking: has an unclosed parenthesis' 'Blocked by: none' 'Not blocking: #5 (why'
   _leg 4 'Blocked by: entry 3 repeats entry 1' 'Blocked by: #1, #2, #1'
   _leg 5 'Not blocking: entry 1 is also entry 2 of Blocked by:' 'Blocked by: #1, #2' 'Not blocking: #2 (why)'
   _leg 4 'Blocked by: entry 1 is this capture itself' 'Blocked by: capture:own-slug'
-  [ "$n" -eq 21 ]
-  [ "$(sort -u "$seen" | wc -l)" -eq 21 ]
+  _leg 4 "Blocked by: entry 1 is not a reference $form; when nothing blocks this issue, write none" 'Blocked by: TBD'
+  _leg 5 "Not blocking: entry 1 is not a reference $form" 'Blocked by: none' 'Not blocking: TBD (why)'
+  [ "$n" -eq 23 ]
+  [ "$(sort -u "$seen" | wc -l)" -eq 23 ]
 }
 
 @test "reader: the shapes a writer slips into are refused" {
-  local n=0 line form='(#N, owner/repo#N, an issue URL, a Jira key, disk:<N> or capture:<slug>)'
+  local n=0 line form='(#N, owner/repo#N, an issue URL, a Jira key or disk:<N>)'
   # Not a reference: a pull request, a wrapped or linked URL, a trailing full stop.
   for line in 'https://github.com/o/r/pull/5' '<https://github.com/o/r/issues/5>' '[x](https://github.com/o/r/issues/5)' \
     '#5.' 'none.' 'proj-5' 'capture:A_b' 'disk:0' 'issue 5' 'a*b/c#5'; do
     n=$((n + 1))
     _block "Blocked by: $line"
     _read
-    _refused 4 "Blocked by: entry 1 is not a reference $form" || { echo "leg $n: $line"; return 1; }
+    _refused 4 "Blocked by: entry 1 is not a reference $form; when nothing blocks this issue, write none" || { echo "leg $n: $line"; return 1; }
   done
   [ "$n" -eq 10 ]
   # A bold key and a fence are stray text; an indented bullet is a bullet.
   _block '**Blocked by:** none'
   _read
-  _refused 4 'text that belongs to no key'
+  _refused 4 'text that belongs to no key; start a line with Blocked by: or Not blocking:, without markup, or indent it to continue the line above'
   _block 'Blocked by: none' '```' 'x' '```'
   _read
-  _refused 5 'text that belongs to no key'
+  _refused 5 'text that belongs to no key; start a line with Blocked by: or Not blocking:, without markup, or indent it to continue the line above'
   _block 'Blocked by:' '  - #5'
   _read
   _refused 5 'a bullet list is not read; put the entries on the Blocked by: line, separated by commas'
@@ -277,7 +288,7 @@ PY
   # At column 1 a wrapped entry is neither a continuation nor the block's end.
   _block 'Blocked by: #11,' '#12'
   _read
-  _refused 5 'text that belongs to no key'
+  _refused 5 'text that belongs to no key; start a line with Blocked by: or Not blocking:, without markup, or indent it to continue the line above'
 }
 
 @test "reader: one issue in two spellings is a duplicate" {
@@ -308,14 +319,14 @@ PY
 }
 
 @test "reader: hostile numbers and bytes" {
-  local n=0 ref form='(#N, owner/repo#N, an issue URL, a Jira key, disk:<N> or capture:<slug>)' long
+  local n=0 ref form='(#N, owner/repo#N, an issue URL, a Jira key or disk:<N>)' long
   long="$(printf '9%.0s' {1..5000})"
   for ref in '#0' '#007' '#12345678901' "#$long" 'o/r#0' 'PROJ-0' "PROJ-$long" 'disk:12345678901' \
     'https://github.com/o/r/issues/007' "https://github.com/o/r/issues/$long"; do
     n=$((n + 1))
     _block "Blocked by: $ref"
     _read
-    _refused 4 "Blocked by: entry 1 is not a reference $form" || { echo "leg $n"; return 1; }
+    _refused 4 "Blocked by: entry 1 is not a reference $form; when nothing blocks this issue, write none" || { echo "leg $n"; return 1; }
   done
   [ "$n" -eq 10 ]
   _block 'Blocked by: #1234567890'
@@ -327,7 +338,7 @@ PY
   # Control and non-ASCII bytes are no part of a reference.
   _block $'Blocked by: https://github.com/o/r/issues/5?\e[2J'
   _read
-  _refused 4 "Blocked by: entry 1 is not a reference $form"
+  _refused 4 "Blocked by: entry 1 is not a reference $form; when nothing blocks this issue, write none"
 }
 
 @test "reader: a refusal repeats no draft text" {
@@ -428,6 +439,12 @@ _door() {
   [ "$status" -eq 4 ]
   [ -z "$output" ]
   [ "$stderr" = 'deps.sh: draft.md has no ## Dependencies block' ]
+
+  # No project owns the devdoc: the block is checked, for a tracker of unknown name.
+  _capture 'Blocked by: #5, acme/widgets#5'
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.devdoc_dir "$BATS_TEST_TMPDIR/elsewhere"
+  _door check --slug idea
+  _rows "blocked${T}num${T}#5${T}4" "blocked${T}ref${T}acme/widgets#5${T}4"
 }
 
 @test "deps.sh: usage, a bad target key and a reader that cannot run" {
@@ -450,6 +467,15 @@ _door() {
   [ "$status" -eq 1 ]
   [ -z "$output" ]
   [ "$stderr" = 'deps.sh: cannot check the ## Dependencies block (deps-block.py exit 1)' ]
+
+  # A config that cannot be parsed is not a devdoc without a project.
+  cp "$DA_HOME/config.toml" "$BATS_TEST_TMPDIR/good.toml"
+  printf '[project.wid\n' > "$DA_HOME/config.toml"
+  _door check --slug idea
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ "$stderr" = 'deps.sh: cannot read config.toml; run /devagent:doctor' ]
+  cp "$BATS_TEST_TMPDIR/good.toml" "$DA_HOME/config.toml"
 
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.default_issue_source upstream
   _door check --slug idea

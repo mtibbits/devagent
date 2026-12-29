@@ -334,12 +334,14 @@ _dd_count() { git -C "${TMP_DEVDOC}" rev-list --count HEAD; }
   for t in 'a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed' \
            'was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue ' \
            'file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies' \
-           'cannot check the ## Dependencies block (deps-block.py exit ' \
-           '; nothing was filed'; do
+           'cannot check the ## Dependencies block (deps-block.py exit '; do
     [[ "$code" == *"$t"* ]] || { echo "the scripts lack: $t" >&2; return 1; }
     [[ "$file" == *"$t"* ]] || { echo "file.md lacks: $t" >&2; return 1; }
     [[ "$spec" == *"$t"* ]] || { echo "spec 6.5 lacks: $t" >&2; return 1; }
     n=$((n + 1))
   done
-  [ "$n" -eq 5 ]
+  [ "$n" -eq 4 ]
+  for t in "$file" "$spec"; do
+    [[ "$t" == *'(deps-block.py exit <rc>); nothing was filed'* ]]
+  done
 }

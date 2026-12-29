@@ -38,8 +38,10 @@ Args: `<capture-slug>`
    per-child summary lands (the skill forbids authoring the rest of the body).
    Write the entry's `blocked_by` in place of the placeholder on the
    template's `Blocked by:` line when it is `none` or bare references
-   separated by commas; any other value becomes `none`, and its words stay in
-   the summary. Name an unfiled sibling in prose, never as `capture:<slug>`,
+   separated by commas. With any other value leave the placeholder, which filing
+   refuses, and name the child and the value in step 4's list. When a project's
+   own template has no such line, add the `## Dependencies` section with it,
+   above `## Source`. Name an unfiled sibling in prose, never as `capture:<slug>`,
    which filing refuses until #1391.
    The template's `<!-- required-checks: … -->` marker line follows the
    rule `capture.sh` applies (#1097): run

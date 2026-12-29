@@ -588,8 +588,8 @@ _rc_capture() {
   [ "$status" -eq 0 ] || { echo "$output"; cat "$d"; return 1; }
 
   t="$(tr '\n' ' ' <<<"$t" | tr -s ' ')"
-  for p in 'scripts/capture/deps.sh" check --slug' 'until it exits 0' '`none` only after looking' \
-           'An epic gets no block' 'Name an unfiled sibling in prose, never as `capture:<slug>`' '#1391' '`Blocked by: none`'; do
+  for p in 'scripts/capture/deps.sh" check --slug' 'until this exits 0' '`none` only after looking' \
+           'An epic gets no block' 'filing checks every draft with this one' 'exit 1 or 2 means the check did not run' 'Name an unfiled sibling in prose, never as `capture:<slug>`' '#1391' '`Blocked by: none`'; do
     [[ "$t" == *"$p"* ]] || { echo "the section lacks: $p"; return 1; }
   done
   # The step list sends each issue draft there before the tier proposal.

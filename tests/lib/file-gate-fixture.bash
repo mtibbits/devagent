@@ -8,7 +8,7 @@
 #   fg_project <name>      a configured project that owns no devdoc of the test
 #   fg_stamp <slug> [<devdoc> [<blocking>]]
 #                          redteam.md, stamped by the real stamp-review.sh
-#   fg_deps <slug> [<devdoc> [<value>]]
+#   fg_deps <slug> [<devdoc>]
 #                          fill the Blocked by: placeholder of a draft written from
 #                          a template (#1105); before fg_stamp, which hashes the draft
 #   fg_ready <project> <backend> <repo>

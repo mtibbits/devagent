@@ -78,39 +78,39 @@ _filed() {
 }
 
 @test "a refused block files nothing" {
-  local forms='(#N, owner/repo#N, an issue URL, a Jira key, disk:<N> or capture:<slug>)'
+  local gate n=0 forms='(#N, owner/repo#N, an issue URL, a Jira key or disk:<N>)'
   local capture='a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed'
-  _draft '## Dependencies' 'Blocked by: <none, or a list: #12, owner/repo#12, an issue URL, a Jira key, disk:12>'
-  _file
-  _stopped "deps-block: line 4: Blocked by: still holds the template's placeholder; write none or a list of references
+  # At a closed permission gate too: the refusal comes first, and no plan is printed.
+  for gate in true false; do
+    export DEVAGENT_PERMISSION_PUSH_MR="$gate"
+    _draft '## Dependencies' 'Blocked by: <none, or a list: #12, owner/repo#12, an issue URL, a Jira key, disk:12>'
+    _file
+    _stopped "deps-block: line 4: Blocked by: still holds the template's placeholder; write none or a list of references
 $TAIL"
 
-  # A private name in a bad entry is not printed: the leak gate has not run yet.
-  _draft '## Dependencies' "Blocked by: #5, $FG_SENTINEL"
-  _file
-  _stopped "deps-block: line 4: Blocked by: entry 2 is not a reference $forms
+    # A private name in a bad entry is not printed: the leak gate has not run yet.
+    _draft '## Dependencies' "Blocked by: #5, $FG_SENTINEL"
+    _file
+    _stopped "deps-block: line 4: Blocked by: entry 2 is not a reference $forms
 $TAIL"
 
-  _draft '## Dependencies' '- Depends on #980 and #981.'
-  _file
-  _stopped "deps-block: line 4: a bullet list is not read; put the entries on the Blocked by: line, separated by commas
+    _draft '## Dependencies' '- Depends on #980 and #981.'
+    _file
+    _stopped "deps-block: line 4: a bullet list is not read; put the entries on the Blocked by: line, separated by commas
 $TAIL"
 
-  _draft '## Dependencies' 'Blocked by: #5, capture:a-sibling'
-  _file
-  _stopped "file.sh: draft.md line 4: $capture
+    _draft '## Dependencies' 'Blocked by: #5, capture:a-sibling'
+    _file
+    _stopped "file.sh: draft.md line 4: $capture
 $TAIL"
 
-  _draft '## Dependencies' 'Blocked by: none' 'Not blocking: capture:a-sibling (it reads the block)'
-  _file
-  _stopped "file.sh: draft.md line 5: $capture
+    _draft '## Dependencies' 'Blocked by: none' 'Not blocking: capture:a-sibling (it reads the block)'
+    _file
+    _stopped "file.sh: draft.md line 5: $capture
 $TAIL"
-
-  # At a closed permission gate too: no plan is printed.
-  export DEVAGENT_PERMISSION_PUSH_MR=false
-  _file
-  _stopped "file.sh: draft.md line 5: $capture
-$TAIL"
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
   [ ! -e "$CAP/filed.toml" ]
 
   # Control: the same capture files once its block is good.

@@ -62,10 +62,13 @@ Check the draft's `## Dependencies` block. Report a fault as a finding of the
 severity named here:
 
 1. In an issue draft, a promoted child included, the block is present and well
-   formed, else **Blocking**. Well formed means
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug <slug>`
-   exits 0, which until #1391 it does not for a `capture:` entry, because filing
-   refuses one. An epic needs none.
+   formed, else **Blocking**. Ask
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug <slug>`:
+   exit 0 is well formed, 4 is no block, and 3 is malformed, which until #1391
+   includes a `capture:` entry. Exit 1 or 2 means the check did not run
+   (`DEVAGENT_DEVDOC_DIR` unset, for example): run it again once that is fixed,
+   else report **Recommended**: "block not checked". An epic needs none, but one
+   that has the heading must not exit 3 either, because filing refuses it.
 2. A dependency named in the prose but missing from the block is
    **Recommended**, except, until #1391, an unfiled sibling capture, which is
    named in the prose only.

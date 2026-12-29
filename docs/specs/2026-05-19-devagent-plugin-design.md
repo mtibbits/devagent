@@ -2427,9 +2427,12 @@ because the leak gate has not read it yet.
 
 Which heading counts follows the `## Workflow flags` reader (`flags.sh`): one in
 an HTML comment or a backtick fence, or below `## Comments (`, does not. One
-that a fence or comment hides without ever closing is refused. Known limits: a
-tilde fence is not seen, and only the exact heading `## Dependencies` is read, so
-`## Depends on` reads as no block.
+that a fence or comment hides without ever closing is refused, and the message
+names the line that opened it. Known limits: a tilde fence is not seen; only the
+exact heading `## Dependencies` is read, so `## Depends on` reads as no block; and
+a `<!--` written as plain text hides everything up to the next `-->`, so a block
+between the two reads as no block although the tracker shows it. An epic needs no
+block, but one that has the heading is checked like any draft.
 
 `file.sh` checks the block after the question and tier checks and before the
 permission gate, for every target, a disk target included, and with or without

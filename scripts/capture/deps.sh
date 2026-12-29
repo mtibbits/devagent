@@ -37,7 +37,11 @@ draft="${dir}/draft.md"
 
 backend=github
 repo=""
-[[ ! -r "$(config_path)" ]] || config_prime_all   # one read for the lookups below
+cfg="$(config_path)"
+if [[ -e "${cfg}" ]]; then
+  _config_toml validate "${cfg}" >/dev/null 2>&1 || { echo 'deps.sh: cannot read config.toml; run /devagent:doctor' >&2; exit 1; }
+  config_prime_all   # one read for the lookups below
+fi
 project="$(trust_project_for_devdoc "${DEVAGENT_DEVDOC_DIR}")"
 if [[ -n "${project}" ]]; then
   issue_source_default "${project}" || { echo "deps.sh: ${ISRC_ERR}" >&2; exit 1; }

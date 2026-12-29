@@ -102,9 +102,10 @@ FULL="$T/redteam_issue_full.md"
   t="$(awk '/^## Dependencies block \(every tier\)$/{f=1; print; next} f && /^(## |---$)/{exit} f' "$SHARED" | _flat)"
   [ -n "$t" ] || { echo "no '## Dependencies block (every tier)' section" >&2; return 1; }
   _in 'the section' "$t" 'present and well formed, else **Blocking**' \
-    'scripts/capture/deps.sh" check --slug <slug>` exits 0' \
-    'until #1391 it does not for a `capture:` entry' \
-    'An epic needs none' \
+    'scripts/capture/deps.sh" check --slug <slug>`' \
+    '3 is malformed, which until #1391 includes a `capture:` entry' \
+    'Exit 1 or 2 means the check did not run' '**Recommended**: "block not checked"' \
+    'An epic needs none, but one that has the heading must not exit 3 either' \
     'named in the prose but missing from the block is **Recommended**' \
     'except, until #1391, an unfiled sibling capture' \
     'A cycle among the captures of the run is **Blocking**' \

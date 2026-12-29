@@ -72,7 +72,7 @@ CMD="${REPO_ROOT:-$(cd "$(dirname "${BATS_TEST_FILENAME}")/.." && pwd)}/commands
   t="$(awk '/^2\. /{f=1} /^3\. /{f=0} f' "${CMD}")"
   [[ "$t" == *'blocked_by: '* ]]
   t="$(awk '/^3\. /{f=1} /^4\. /{f=0} f' "${CMD}" | tr '\n' ' ' | tr -s ' ')"
-  for p in '`blocked_by`' '`Blocked by:`' 'any other value becomes `none`'; do
+  for p in '`blocked_by`' '`Blocked by:`' 'With any other value leave the placeholder' 'has no such line'; do
     [[ "$t" == *"$p"* ]] || { echo "step 3 lacks: $p"; return 1; }
   done
   for f in "${SKILL}" "${CMD}"; do

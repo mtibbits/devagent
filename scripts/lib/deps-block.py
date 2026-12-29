@@ -55,7 +55,7 @@ CAPTURE_RE = re.compile(r"capture:[a-z0-9-]+")
 REPO_RE = re.compile(r"[A-Za-z0-9._~/-]+")
 NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
 GITHUB_COM_RE = re.compile(r"https?://github\.com/", re.IGNORECASE)
-FORMS = "(#N, owner/repo#N, an issue URL, a Jira key, disk:<N> or capture:<slug>)"
+FORMS = "(#N, owner/repo#N, an issue URL, a Jira key or disk:<N>)"   # capture: is not offered until #1391
 
 
 class Refusal(Exception):
@@ -100,7 +100,8 @@ def _stray(line: int, text: str) -> Refusal:
         return Refusal(line, "a bullet list is not read; put the entries on the Blocked by: line, separated by commas")
     if KEYLIKE_RE.match(text):
         return Refusal(line, "an unknown key; only Blocked by: and Not blocking: are read, each at the start of a line")
-    return Refusal(line, "text that belongs to no key")
+    return Refusal(line, "text that belongs to no key; start a line with Blocked by: or Not blocking:, "
+                         "without markup, or indent it to continue the line above")
 
 
 def _scan(text: str) -> tuple[int, dict[str, Value]] | None:
@@ -108,6 +109,7 @@ def _scan(text: str) -> tuple[int, dict[str, Value]] | None:
     heading = 0          # line of the live heading
     inblock = comment = fence = False
     hidden_c = hidden_f = 0   # a heading inside the open comment, the open fence
+    comment_at = fence_at = 0   # the line that opened each
     values: dict[str, Value] = {}
     last = None
     for n, raw in enumerate(text.split("\n"), start=1):
@@ -116,6 +118,8 @@ def _scan(text: str) -> tuple[int, dict[str, Value]] | None:
             break
         # The order of these rules is flags_get's.
         opens = not comment and "<!--" in line
+        if opens:
+            comment_at = n
         if comment or opens:
             if inblock:
                 before = line.partition("<!--")[0] if opens else ""
@@ -131,7 +135,7 @@ def _scan(text: str) -> tuple[int, dict[str, Value]] | None:
         if FENCE_RE.match(line):
             if inblock:
                 raise _stray(n, line.strip(BLANK))
-            fence, hidden_f = not fence, 0
+            fence, hidden_f, fence_at = not fence, 0, n
             continue
         if fence:
             if HEADING_RE.fullmatch(line):
@@ -157,9 +161,12 @@ def _scan(text: str) -> tuple[int, dict[str, Value]] | None:
             last.parts.append(body)
         else:
             raise _stray(n, body)
-    hidden = hidden_c or hidden_f
-    if not heading and hidden:
-        raise Refusal(hidden, "the ## Dependencies heading is inside a fence or comment that never closes")
+    inside = "the ## Dependencies heading is inside a"
+    if not heading and hidden_c:
+        raise Refusal(hidden_c, f"{inside} comment that line {comment_at} opens and nothing closes; "
+                                f"close it above the heading, or on line {comment_at} when it is only text")
+    if not heading and hidden_f:
+        raise Refusal(hidden_f, f"{inside} code fence that line {fence_at} opens and nothing closes; close it above the heading")
     return (heading, values) if heading else None
 
 
@@ -242,6 +249,7 @@ def _entries(value: Value, backend: str, repo: str, slug: str) -> list[Entry]:
             raise Refusal(line, f"{key} none cannot be combined with entries")
         return [Entry(key, "none", "-", "", line, ("none",))]
     out: list[Entry] = []
+    seen: dict[tuple, int] = {}
     for k, part in enumerate(parts, start=1):
         at = f"{key} entry {k}"
         if not part:
@@ -249,10 +257,11 @@ def _entries(value: Value, backend: str, repo: str, slug: str) -> list[Entry]:
         ref, rest = ENTRY_RE.fullmatch(part).groups()
         found = _reference(ref, backend, repo)
         if found is None:
-            raise Refusal(line, f"{at} is not a reference {FORMS}")
+            hint = "; when nothing blocks this issue, write none" if key == BLOCKED and len(parts) == 1 else ""
+            raise Refusal(line, f"{at} is not a reference {FORMS}{hint}")
         reason, after = _reason(rest) if rest.startswith("(") else ("", rest)
         if after:
-            raise Refusal(line, f"{at} has text after its reference")
+            raise Refusal(line, f"{at} has text after its reference; separate references with commas")
         if key == NOT and not reason:
             raise Refusal(line, f"{at} needs a reason in parentheses")
         if key == BLOCKED and rest:
@@ -260,9 +269,9 @@ def _entries(value: Value, backend: str, repo: str, slug: str) -> list[Entry]:
         form, identity = found
         if slug and ref == f"capture:{slug}":
             raise Refusal(line, f"{at} is this capture itself")
-        for j, other in enumerate(out, start=1):
-            if other.identity == identity:
-                raise Refusal(line, f"{at} repeats entry {j}")
+        if identity in seen:
+            raise Refusal(line, f"{at} repeats entry {seen[identity]}")
+        seen[identity] = k
         out.append(Entry(key, form, ref, reason, line, identity))
     return out
 
@@ -279,10 +288,10 @@ def parse(text: str, backend: str = "", repo: str = "", slug: str = "") -> list[
     if BLOCKED not in values:
         raise Refusal(heading, "the ## Dependencies block has no Blocked by: line")
     by_key = {key: _entries(v, backend, repo, slug) for key, v in values.items()}
+    blockers = {entry.identity: j for j, entry in enumerate(by_key[BLOCKED], start=1)}
     for k, entry in enumerate(by_key.get(NOT, []), start=1):
-        for j, other in enumerate(by_key[BLOCKED], start=1):
-            if entry.identity == other.identity:
-                raise Refusal(entry.line, f"{NOT} entry {k} is also entry {j} of {BLOCKED}")
+        if entry.identity in blockers:
+            raise Refusal(entry.line, f"{NOT} entry {k} is also entry {blockers[entry.identity]} of {BLOCKED}")
     return [e for entries in by_key.values() for e in entries]
 
 
