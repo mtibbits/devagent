@@ -65,7 +65,13 @@ sync needs `timeout` too: without it every close skips the sync (`no-timeout`) a
 devDoc is no longer pushed (#1148); step 21's sync before the WBS reconcile skips
 the same way (#1149). `/devagent:ship` refuses to run without `timeout`, on every code
 backend, and `/devagent:mergetoall` skips its opt-in `all_prs_auto_push` push with a
-warning (#1064). A project with
+warning (#1064). The spike and branch steps refuse without `timeout` when the baseline's
+remote is configured, and draft and mergetoall then count their base-branch fetch as
+failed (#843). `DEVAGENT_FETCH_TIMEOUT` (seconds per fetch, default 30) bounds the fetches
+of all these steps, ship's fork-first check included, and none of them prompts: load the
+credential helper or the ssh key first. A healthy fetch that needs longer than the limit
+fails on every run until you raise it. On Windows, `/usr/bin` must come before `System32`
+on PATH, whose `timeout.exe` is another program. A project with
 `analyze = "shellcheck"` also needs `shellcheck` on PATH (step 13 stops without it);
 devAgent is tested against `shellcheck` 0.9.0 or newer, and nothing checks the version
 at run time — `commands/analyze.md` says where it is recorded. The backend and auth
@@ -654,7 +660,7 @@ With neither it refuses with `ISSUE UNSTATED` and writes nothing, rather than ta
 the issue from shared state another session can move (#659). It also refuses,
 writing nothing, a checkout that is not on a branch (`DETACHED HEAD`). It refuses a
 checkout that does not contain its origin's tip of that branch, asked under a
-per-call bound of `DEVAGENT_FETCH_TIMEOUT` seconds (default 30) (`BEHIND ORIGIN`). The
+per-call bound of `DEVAGENT_FETCH_TIMEOUT` seconds (see [Prerequisites](#install)) (`BEHIND ORIGIN`). The
 artifact records the `branch:` it measured and what `origin` said (`upstream:`)
 (#660). It also records where it ran, in a `platform:` line: the OS (`uname -s`), the
 kernel release (`uname -r`), the measured tree's filesystem type, and whether the

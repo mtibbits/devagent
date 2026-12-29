@@ -42,6 +42,8 @@ research/spike semantics — re-mark after revising if still wanted.
   the push returns: the step is finished, then the script exits 130, which
   stops a chain. When you run the script yourself with the flag set, give the
   Bash call the longest timeout (600000 ms).
+  The fetch of the base branch before the merge has `DEVAGENT_FETCH_TIMEOUT`
+  seconds (30); a failed or expired one only warns (#843).
   `all_prs_remote` defaults to `source_remote` (which defaults to
   `origin`).
 

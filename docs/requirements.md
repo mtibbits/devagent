@@ -296,7 +296,8 @@ tracker.
   {refines: SR-1}
 - FR-16: Before drafting, devagent re-derives the issue's named inputs at
   HEAD: whether the checkout is behind its base, which named files exist, and
-  what changed since the issue was filed. {refines: SR-1}
+  what changed since the issue was filed. The fetch behind the first has a time
+  limit, and an expired one is recorded as a failed fetch. {refines: SR-1}
 - FR-17: The draft step writes the implementation plan `imPlan.md`, with
   preconditions that dispose of every stale input, declared load-bearing
   unknowns, the matching potholes and any pending reviewer feedback, and
@@ -314,7 +315,9 @@ tracker.
 - FR-19: The spike step, when the issue flags it, runs each load-bearing
   unknown in a throwaway worktree, records a verified, falsified or
   inconclusive verdict with evidence, and always removes the worktree. A
-  falsified core bet sends the issue back to drafting. {refines: SR-1}
+  falsified core bet sends the issue back to drafting. Its baseline fetch
+  follows FR-24's rules for the time limit and for a failed fetch.
+  {refines: SR-1}
 - FR-20: The scope step appends a scope evaluation to the plan (in and out
   of scope, size, ambiguities, preconditions, success criteria). It holds the
   issue with a proposed split when production, or production plus tests, is
@@ -343,7 +346,10 @@ tracker.
 
 - FR-24: The branch step cuts the issue branch from the project's baseline,
   or from a per-issue baseline override, with a prefix from the issue's
-  type, and fails without a branch when an override does not resolve. On a
+  type, and fails without a branch when an override does not resolve. The
+  baseline fetch has a time limit and never prompts; when it fails or expires,
+  the step fails without a branch if the clone lacks the baseline ref, and
+  otherwise uses the last-known commit and warns that it may be behind. On a
   re-run with a recorded branch and no recorded worktree, it checks that
   branch out unchanged, and fails without a branch when the recorded branch
   is missing locally. Without a worktree, either checkout fails, with nothing
@@ -450,7 +456,8 @@ tracker.
   as a draft when the project or the issue asks, and, when permitted, commits
   the issue's devDoc folder alone. Each push and code-backend call has a time
   limit: an expired branch push or MR creation stops ship and says so, and the
-  latter says that the MR may exist.
+  latter says that the MR may exist. The fork-first check's fetches have one
+  too, and an expired one only warns.
   {refines: SR-1}
 - FR-41: devagent resolves each step's model from the per-issue marker, then
   a per-step override, then the step class's tier, then the default tier,
@@ -472,7 +479,8 @@ tracker.
   CI marks it stuck with the failing line, and so does an MR that was closed
   unmerged, with the reason. While CI is unfinished or unreadable it marks
   nothing and exits with a code of its own. Its optional push of that branch
-  has a time limit, and an expired push counts as a failed one: a warning.
+  has a time limit, and an expired push counts as a failed one: a warning. So
+  does its fetch of the base branch.
   It does not close the PR. {refines: SR-1}
 - FR-44: The mergemr step merges the PR only when the project's merge
   permission is exactly `true` and only at the head preship verified, or at a head

@@ -159,6 +159,22 @@ copy elsewhere or under another name rather than putting it back.
 The same flag applies when the branch is created in a recorded worktree. When
 step 8 creates the worktree itself, there are no ignored files in it.
 
+## Time limit on the baseline fetch (#843)
+
+The step fetches the baseline's remote first. The fetch has
+`DEVAGENT_FETCH_TIMEOUT` seconds (30) and never prompts: load the credential
+helper or the ssh key before the run. Ctrl-C takes effect when the fetch
+returns, and no branch is cut.
+
+- **No `timeout(1)` on PATH, remote configured:** the step refuses and creates
+  nothing. A remote that is not configured needs no fetch, so nothing changes.
+- **The fetch failed and the clone lacks the baseline ref:** the step refuses.
+  The message says which it was (the time limit, authentication, or the
+  network) and quotes git.
+- **The fetch failed and the clone has the ref:** the step warns, cuts the
+  branch from the last-known commit, which may be behind, and prints how to
+  pick up newer commits. The log line ends `baseline not refreshed: <why>`.
+
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/branch.sh" $ARGUMENTS`
 
 ## No commit happens here
