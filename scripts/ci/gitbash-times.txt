@@ -65,6 +65,9 @@
 # CI time yet. One laptop Git Bash run took 42, 162 and 174 s, the three at once; divided by
 # 2.65 as watchdog-fire.bats's row is. The PR's own first green run replaces them.
 #
+# file-links.bats (#1105): PROVISIONAL, an estimate on the same rule (Linux 15.0 s, scaled by 248/65
+# and rounded up), not a run's done: line. The PR's own first green run replaces it.
+#
 # checklist-readers.bats (#1290): the `done:` line of PR #1387's run 52423706434 (b37fb467).
 #
 # Refresh, from a green run of this workflow (every shard's log at once):
@@ -90,6 +93,7 @@ claims-check.bats 453
 commit-guard.bats 56
 devdoc-sync.bats 324
 evidence-stamp.bats 302
+file-links.bats 58
 floor.bats 39
 grant.bats 124
 heartbeat.bats 21
