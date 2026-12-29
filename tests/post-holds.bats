@@ -14,18 +14,6 @@ setup() {
   post_setup
 }
 
-# _code <id>: an exit code, read from the registry by id.
-_code() { ( . "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code "$1" ); }
-
-# _refused <id>: the last run exited 2 with one `post.sh: refused (<id>):` line
-# as its whole stderr, and printed nothing.
-_refused() {
-  [ "$status" -eq 2 ] || { echo "rc=$status, want 2; stderr: $stderr" >&2; return 1; }
-  [ "$(grep -c '' <<<"$stderr")" -eq 1 ] || { echo "stderr: $stderr" >&2; return 1; }
-  [[ "$stderr" == "post.sh: refused ($1): "* ]] || { echo "want id $1; stderr: $stderr" >&2; return 1; }
-  [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
-}
-
 @test "post: a malformed call is usage and writes nothing" {
   local before
   before="$(_snap)"
@@ -117,17 +105,6 @@ _refused() {
   [ ! -e "$GH_STUB_GATE_DIR/comment.posts" ]
 }
 
-# _seed <NN> <state> [<sha256> [<target>]]: a sidecar for the fixture post (its
-# hash unless one is given), and its staged copies.
-_seed() {
-  local sha="${3:-}"
-  [ -n "$sha" ] || sha="$("$PG" hash "$POST")"
-  mkdir -p "$D/posts"
-  printf '%-13s%s\n' State: "$2" Step: improve Kind: comment Target: "${4:-$POST_TARGET}" \
-    Sha256: "$sha" > "$D/posts/$1-comment.state"
-  cp "$POST" "$D/posts/$1-comment.md"
-  cp "$RECORD" "$D/posts/$1-comment.review.md"
-}
 ZEROS=0000000000000000000000000000000000000000000000000000000000000000
 
 @test "post: a taken number is never reused" {
@@ -253,31 +230,8 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
   [ "$(pg_gh_calls)" -eq 0 ]
 }
 
-# _backend <name>: alpha's issue_source.backend.
-_backend() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.alpha.issue_source.backend "\"$1\""; }
-
-# _stub_verb <body> [<verb>]: a _tree copy whose github.sh runs <body> for <verb>
-# (default post-comment) and is the real backend for every other verb, sourced or
-# run. Sets TREE.
-_stub_verb() {
-  _tree
-  mv "$TREE/scripts/issue/github.sh" "$TREE/scripts/issue/github.real.sh"
-  {
-    printf '%s\n' '#!/usr/bin/env bash' \
-      "source \"$TREE/scripts/issue/github.real.sh\"" \
-      'if [ "${BASH_SOURCE[0]}" = "$0" ]; then' \
-      "  if [ \"\${1:-}\" = ${2:-post-comment} ]; then"
-    printf '    %s\n' "$1"
-    printf '%s\n' '  fi' '  main "$@"' 'fi'
-  } > "$TREE/scripts/issue/github.sh"
-  chmod +x "$TREE/scripts/issue/github.sh"
-}
-
 # _tree_send: post_send through the _tree copy's post.sh.
 _tree_send() { POST_SH="$TREE/scripts/post.sh" post_send; }
-
-# _dead_pid: a pid that was this test's child and has ended.
-_dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
 
 @test "post: gitlab, jira, disk and custom trackers hold cannot-run and no outside backend runs" {
   local ext="$BATS_TEST_TMPDIR/ext" b n
@@ -380,15 +334,6 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   [ "$(pg_gh_calls)" -eq 0 ]
 }
 
-# _shim <command> <body>: a wrapper of <command>, first on PATH in SHIM, that
-# runs <body> and then the command. ${@: -1} is the target of an ln or mv.
-_shim() {
-  SHIM="$BATS_TEST_TMPDIR/shim-$1"
-  mkdir -p "$SHIM"
-  printf '%s\n' '#!/usr/bin/env bash' "$2" "exec \"$(command -v "$1")\" \"\$@\"" > "$SHIM/$1"
-  chmod +x "$SHIM/$1"
-}
-
 @test "post: a post sent by another session just before the marker is not sent again" {
   # the other session's last writes land after this run read `staged`
   _seed 01 staged
@@ -430,12 +375,6 @@ _shim() {
   grep -qE '^- [0-9-]+ [0-9:]+  improve: post 01 post-gate: names hold names-hit hits=1 lines=3$' "$CK"
   grep -qE '^- [0-9-]+ [0-9:]+  improve: post 01 held names-hit$' "$CK"
   post_clean
-}
-
-# _ids <question file>: its option ids in order, the recommended one marked *.
-_ids() {
-  sed -nE 's/^- `([a-z0-9-]+)`( \(recommended\))? .*$/\1\2/p' "$1" \
-    | sed 's/ (recommended)/*/' | tr '\n' ' ' | sed 's/ $//'
 }
 
 # _fresh: every knob of the options loop back to the fixture's.
@@ -533,26 +472,6 @@ _fresh() {
   [ -n "$(post_state 01 Question)" ]
 }
 
-# _crash: post.sh run by a launcher that records its pid, with a gh wrapper
-# that runs the stub and then kills post.sh once a comment is recorded.
-_crash() {
-  local w="$BATS_TEST_TMPDIR/wrap"
-  mkdir -p "$w"
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "\"$STUB_BIN/gh\" \"\$@\"; rc=\$?" \
-    "if [ -e \"$GH_STUB_GATE_DIR/comment.posts\" ]; then kill -9 \"\$(cat \"$BATS_TEST_TMPDIR/post.pid\")\"; fi" \
-    'exit "$rc"' > "$w/gh"
-  chmod +x "$w/gh"
-  # TMPDIR: a killed post.sh leaves its private directory behind.
-  run --separate-stderr env PATH="$w:$PATH" TMPDIR="$BATS_TEST_TMPDIR" bash -c 'echo "$$" > "$0"; exec "$@"' \
-    "$BATS_TEST_TMPDIR/post.pid" "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
-    --file "$POST" --review "$RECORD"
-  [ "$status" -eq 137 ] || { echo "crash: rc=$status: $stderr" >&2; return 1; }
-  [ -e "$D/posts/01-comment.pending" ]
-  [ -z "$(post_state 01 Url)" ]
-  [ "$(post_state 01 State)" = staged ]
-}
-
 @test "post: a crash after the write holds post-unconfirmed and is not sent again" {
   _crash
   post_send
@@ -614,9 +533,6 @@ _crash() {
   [ "$(sha256sum "$D/STUCK")" = "$before" ]
   [ ! -e "$D/posts" ]
 }
-
-# _qfiles: the question files' names and checksums.
-_qfiles() { find "$D" -maxdepth 2 \( -name STUCK -o -path '*/questions/*.md' \) -exec sha256sum {} + | sort; }
 
 @test "post: the same text held again reports the hold and asks nothing new" {
   local before
@@ -834,6 +750,42 @@ _stuck_src() {
   [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "02 posted unchanged" ]
   [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "post: a marker whose sender finished meanwhile settles by the State read after it" {
+  # the sender ends between this run's first State read and its look at the marker
+  _seed 01 staged
+  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  sed "s|^State:.*|State:       posted|; \$a Url:         $POST_URL" "$D/posts/01-comment.state" > "$BATS_TEST_TMPDIR/posted.state"
+  _shim uname "[ \"\${1:-}\" != -n ] || cp '$BATS_TEST_TMPDIR/posted.state' '$D/posts/01-comment.state'"
+  PATH="$SHIM:$PATH" post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 posted unchanged" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  [ "$(post_state 01 State)" = posted ]
+}
+
+@test "post: a marker gone after the State read is sent, not held" {
+  _seed 01 staged
+  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  _shim uname "[ \"\${1:-}\" != -n ] || rm -f '$D/posts/01-comment.pending'"
+  PATH="$SHIM:$PATH" post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $output $stderr" >&2; false; }
+  [ "$output" = "01 posted $POST_URL" ]
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "post: a staged post sent again from another step takes that step" {
+  _stub_verb "exit $(_code host)"
+  _tree_send
+  [ "$status" -eq "$(_code host)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(post_state 01 Step)" = improve ]
+  sed -i 's/^- \[~\]  5\. improve$/- [x]  5. improve/' "$CK"
+  _tree_send
+  [ "$status" -eq "$(_code host)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  # read while the post is staged: every later sidecar write sets Step anyway
+  [ "$(post_state 01 State)" = staged ]
+  [ "$(post_state 01 Step)" = prune ]
 }
 
 # --- body edits (#967) --------------------------------------------------------

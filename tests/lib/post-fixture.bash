@@ -143,3 +143,90 @@ post_clean() {
   printf '%s\n%s\n' "${output:-}" "${stderr:-}" | grep -qi zzq || rc=$?
   [ "$rc" -eq 1 ] || { echo "post_clean: zzq in the output (rc $rc)" >&2; return 1; }
 }
+
+# ---- shared by tests/post-holds.bats and tests/post-resume.bats (#1331) --------
+
+# _code <id>: an exit code, read from the registry by id.
+_code() { ( . "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code "$1" ); }
+
+# _refused <id>: the last run exited 2 with one `post.sh: refused (<id>):` line
+# as its whole stderr, and printed nothing.
+_refused() {
+  [ "$status" -eq 2 ] || { echo "rc=$status, want 2; stderr: $stderr" >&2; return 1; }
+  [ "$(grep -c '' <<<"$stderr")" -eq 1 ] || { echo "stderr: $stderr" >&2; return 1; }
+  [[ "$stderr" == "post.sh: refused ($1): "* ]] || { echo "want id $1; stderr: $stderr" >&2; return 1; }
+  [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
+}
+
+# _seed <NN> <state> [<sha256> [<target>]]: a sidecar for the fixture post (its
+# hash unless one is given), and its staged copies.
+_seed() {
+  local sha="${3:-}"
+  [ -n "$sha" ] || sha="$("$PG" hash "$POST")"
+  mkdir -p "$D/posts"
+  printf '%-13s%s\n' State: "$2" Step: improve Kind: comment Target: "${4:-$POST_TARGET}" \
+    Sha256: "$sha" > "$D/posts/$1-comment.state"
+  cp "$POST" "$D/posts/$1-comment.md"
+  cp "$RECORD" "$D/posts/$1-comment.review.md"
+}
+
+# _backend <name>: alpha's issue_source.backend.
+_backend() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.alpha.issue_source.backend "\"$1\""; }
+
+# _stub_verb <body> [<verb>]: a _tree copy whose github.sh runs <body> for <verb>
+# (default post-comment) and is the real backend for every other verb, sourced or
+# run. Sets TREE.
+_stub_verb() {
+  _tree
+  mv "$TREE/scripts/issue/github.sh" "$TREE/scripts/issue/github.real.sh"
+  {
+    printf '%s\n' '#!/usr/bin/env bash' \
+      "source \"$TREE/scripts/issue/github.real.sh\"" \
+      'if [ "${BASH_SOURCE[0]}" = "$0" ]; then' \
+      "  if [ \"\${1:-}\" = ${2:-post-comment} ]; then"
+    printf '    %s\n' "$1"
+    printf '%s\n' '  fi' '  main "$@"' 'fi'
+  } > "$TREE/scripts/issue/github.sh"
+  chmod +x "$TREE/scripts/issue/github.sh"
+}
+
+# _dead_pid: a pid that was this test's child and has ended.
+_dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
+
+# _shim <command> <body>: a wrapper of <command>, first on PATH in SHIM, that
+# runs <body> and then the command. ${@: -1} is the target of an ln or mv.
+_shim() {
+  SHIM="$BATS_TEST_TMPDIR/shim-$1"
+  mkdir -p "$SHIM"
+  printf '%s\n' '#!/usr/bin/env bash' "$2" "exec \"$(command -v "$1")\" \"\$@\"" > "$SHIM/$1"
+  chmod +x "$SHIM/$1"
+}
+
+# _ids <question file>: its option ids in order, the recommended one marked *.
+_ids() {
+  sed -nE 's/^- `([a-z0-9-]+)`( \(recommended\))? .*$/\1\2/p' "$1" \
+    | sed 's/ (recommended)/*/' | tr '\n' ' ' | sed 's/ $//'
+}
+
+# _crash: post.sh run by a launcher that records its pid, with a gh wrapper
+# that runs the stub and then kills post.sh once a comment is recorded.
+_crash() {
+  local w="$BATS_TEST_TMPDIR/wrap"
+  mkdir -p "$w"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "\"$STUB_BIN/gh\" \"\$@\"; rc=\$?" \
+    "if [ -e \"$GH_STUB_GATE_DIR/comment.posts\" ]; then kill -9 \"\$(cat \"$BATS_TEST_TMPDIR/post.pid\")\"; fi" \
+    'exit "$rc"' > "$w/gh"
+  chmod +x "$w/gh"
+  # TMPDIR: a killed post.sh leaves its private directory behind.
+  run --separate-stderr env PATH="$w:$PATH" TMPDIR="$BATS_TEST_TMPDIR" bash -c 'echo "$$" > "$0"; exec "$@"' \
+    "$BATS_TEST_TMPDIR/post.pid" "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
+    --file "$POST" --review "$RECORD"
+  [ "$status" -eq 137 ] || { echo "crash: rc=$status: $stderr" >&2; return 1; }
+  [ -e "$D/posts/01-comment.pending" ]
+  [ -z "$(post_state 01 Url)" ]
+  [ "$(post_state 01 State)" = staged ]
+}
+
+# _qfiles: the question files' names and checksums.
+_qfiles() { find "$D" -maxdepth 2 \( -name STUCK -o -path '*/questions/*.md' \) -exec sha256sum {} + | sort; }
