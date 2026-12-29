@@ -12,5 +12,8 @@ page; users report prompt fatigue and click through without reading.
 - [ ] One prompt per permission per wizard session.
 - [ ] Final page lists every cached grant.
 
+## Dependencies
+Blocked by: none
+
 ## Source
 Operator conversation, 2026-07-30.

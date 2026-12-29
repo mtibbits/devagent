@@ -11,5 +11,8 @@ early and the batch molds in the silo.
 ## Acceptance criteria
 - [ ] Post-calibration readings within ±0.5 of the lab meter at 60–90 % RH.
 
+## Dependencies
+Blocked by: none
+
 ## Source
 Binned from epic 2026-07-30-harvest-pipeline-reliability (river field).

@@ -8,6 +8,9 @@
 #   fg_project <name>      a configured project that owns no devdoc of the test
 #   fg_stamp <slug> [<devdoc> [<blocking>]]
 #                          redteam.md, stamped by the real stamp-review.sh
+#   fg_deps <slug> [<devdoc>]
+#                          fill the Blocked by: placeholder of a draft written from
+#                          a template (#1105); before fg_stamp, which hashes the draft
 #   fg_ready <project> <backend> <repo>
 #                          the real gate's tracker and names checks pass here
 #   fg_held                the leak-held exit code, from the registry
@@ -83,6 +86,13 @@ fg_stamp() {
   printf '%s\n' "# Red-team — $1" '' 'Run: 2026-12-24 10:00' '' "### Blocking (${3:-0})" '' \
     '### Recommended (0)' '' '### Nits (0)' '' 'Verdict: ship' > "$cap/redteam.md"
   bash "$stamp" --end "$cap/draft.md" > /dev/null
+}
+
+fg_deps() {
+  local draft="${2:-${DEVAGENT_DEVDOC_DIR:-}}/Captures/$1/draft.md"
+  grep -q '^Blocked by: <none, or a list' "$draft" || { echo "fg_deps: no placeholder in $draft" >&2; return 1; }
+  sed 's/^Blocked by: <none, or a list.*/Blocked by: none/' "$draft" > "$draft.new" \
+    && mv "$draft.new" "$draft"
 }
 
 # The text holds the canary, so a run that fell back to the default list holds.

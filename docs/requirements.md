@@ -697,19 +697,23 @@ tracker.
   (bug, feature, docs, perf or chore) or as an epic, and writes the capture's
   draft from the matching template without filing it; when the idea looks
   like several epics, it shows its recommendation and authors only the ones
-  the operator picks. {refines: SR-7}
+  the operator picks. An issue draft states what blocks it in a Dependencies
+  block, which capture fills. {refines: SR-7}
 - FR-78: devagent's scaffold bins an epic capture into ordered child drafts,
-  each of one subtype and shippable alone, and refuses to overwrite existing
-  children unless forced. {refines: SR-7}
+  each of one subtype, shippable alone and with its Dependencies block
+  filled, and refuses to overwrite existing children unless forced.
+  {refines: SR-7}
 - FR-79: devagent's redissue red-teams a capture draft at a triaged depth and
   writes a report with blocking, recommended and nit findings and a ship,
   revise or split verdict, stamped with a hash of the text it read, leaving
-  the draft unchanged. {refines: SR-7}
+  the draft unchanged. It checks the draft's Dependencies block and, from the
+  standard depth, that each blocking issue exists and is open. {refines: SR-7}
 - FR-80: devagent's file creates the tracker issue on the origin or the fork,
   records its number and URL in the capture, stops before any tracker write
   while the leak gate holds the draft (the tracker's owner, a private name, a
   review of this very text; skipped for the plugin's own disk folder),
-  while the filing gate is closed, or while the capture has an operator
+  while the filing gate is closed, while its Dependencies block is unfilled
+  or malformed, or while the capture has an operator
   question that is not done,
   never files one capture twice, and, when permitted, commits the capture's
   folder alone. {refines: SR-7}

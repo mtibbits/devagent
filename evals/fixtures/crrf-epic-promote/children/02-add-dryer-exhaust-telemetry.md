@@ -11,5 +11,8 @@ The dryer's exhaust temperature is invisible; gaps in telemetry hid a
 - [ ] Gauge visible in the dashboard; alert fires in the staged overheat
       drill.
 
+## Dependencies
+Blocked by: none
+
 ## Source
 Binned from epic 2026-07-30-harvest-pipeline-reliability.

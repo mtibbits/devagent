@@ -36,15 +36,37 @@ Args: `[issue|epic] <free-form text>`
 
    For epics, omit `--subtype`. The script prints the slug; record it.
 
-4. For each **issue** draft, after the draft body is written, run
-   **Propose model tiers** (below); rerun it when a revise changes the
-   scope. In a standalone capture, where the operator fills the body in
-   later, run it once the body is written, before `/devagent:redissue`.
+4. For each **issue** draft, after the draft body is written, do
+   **Fill the Dependencies block**, then **Propose model tiers** (both below);
+   redo both when a revise changes the scope. In a standalone capture, where
+   the operator fills the body in later, do them once the body is written,
+   before `/devagent:redissue`.
    An epic draft gets no tier proposal.
 
 5. Report each created `Captures/<slug>/draft.md` path to the operator
    and suggest the next step (`/devagent:redissue <slug>` or, for
    epics, `/devagent:scaffold <slug>`).
+
+## Fill the Dependencies block
+
+What an issue draft waits for:
+
+```markdown
+## Dependencies
+Blocked by: #12, owner/repo#34
+Not blocking: #56 (same parser, either order works), #78 (background)
+```
+
+Fill it from what you read while capturing; write `none` only after looking.
+A related issue that does not block goes on `Not blocking:` with its own reason.
+An epic gets no block; use another heading, as filing checks every draft
+with this one. Name an unfiled sibling in prose, never as `capture:<slug>`,
+refused until #1391; if it is the only one, write `Blocked by: none`.
+Correct the draft until this exits 0 (exit 1 or 2 means the check did not run):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug "<slug>"
+```
 
 ## Propose model tiers
 
@@ -85,7 +107,7 @@ yet, so for now the operator exports them in their shell.
 | `DEVAGENT_PROJECT` | names the project you are capturing FOR. `capture.sh`: optional — fills `{{project}}` and picks up a `[project.<name>.paths]` template override. `reap.sh`: **required** (exit 2), and it keys the ledger `<state>/$DEVAGENT_PROJECT.reaped.toml`. | You type it. |
 
 `stamp-review.sh`, which `/devagent:redissue` runs, needs none of them: it is
-given the absolute path of the draft.
+given the draft's absolute path. `deps.sh` needs `DEVAGENT_DEVDOC_DIR`.
 
 **Do not derive `DEVAGENT_PROJECT` from `~/.claude/devagent/state/_active.toml`.**
 That global pointer names whichever project was last made active, not the one

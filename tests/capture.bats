@@ -42,6 +42,24 @@ teardown() { teardown_tmp_devdoc; }
   assert_file_grep "${draft}" "## Estimated children"
 }
 
+@test "capture: every issue template carries one Dependencies block with the placeholder (#1105)" {
+  local reader="${REPO_ROOT}/scripts/lib/deps-block.py" sub n=0 draft
+  for sub in bug chore docs feature perf; do
+    "${REPO_ROOT}/scripts/capture/capture.sh" --type issue --subtype "$sub" --title "Corn $sub" >/dev/null
+    draft="${TMP_DEVDOC}/Captures/2026-05-19-corn-${sub}/draft.md"
+    [ "$(grep -c '^## Dependencies' "$draft")" -eq 1 ]
+    run --separate-stderr python3 "$reader" check "$draft"
+    [ "$status" -eq 3 ] || { echo "$sub: $status $output$stderr"; return 1; }
+    [[ "$stderr" == "deps-block: line "*": Blocked by: still holds the template's placeholder; write none or a list of references" ]]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 5 ]
+  # An epic states no dependencies.
+  "${REPO_ROOT}/scripts/capture/capture.sh" --type epic --title "Corn epic" >/dev/null
+  run python3 "$reader" check "${TMP_DEVDOC}/Captures/2026-05-19-corn-epic/draft.md"
+  [ "$status" -eq 4 ]
+}
+
 @test "capture: refuses to overwrite an existing draft without --force" {
   "${REPO_ROOT}/scripts/capture/capture.sh" \
     --type issue --subtype bug --title "Corn planting" >/dev/null
@@ -555,4 +573,26 @@ _rc_capture() {
   [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
   [[ "$stderr" == *"warn: required check 'Zeta --> check' contains '--'"* ]] || { echo "stderr: $stderr"; return 1; }
   run grep -ic 'required-check' "${DRAFT}"; [ "$status" -eq 1 ]
+}
+
+# #1105: the Dependencies block the drafter fills.
+@test "capture skill: fills the Dependencies block" {
+  local skill="${REPO_ROOT}/skills/capture/SKILL.md" t p d="${BATS_TEST_TMPDIR}/draft.md"
+  t="$(awk '/^## Fill the Dependencies block$/{f=1; print; next} f && /^## [A-Z]/ && !/^## Dependencies$/{exit} f' "$skill")"
+  [ -n "$t" ] || { echo "no '## Fill the Dependencies block' section"; return 1; }
+
+  # The example is one the filing check takes.
+  { printf '%s\n' '# A captured idea' ''; awk '/^```markdown$/{f=1; next} /^```$/{f=0} f' <<<"$t"; } > "$d"
+  grep -q '^Not blocking: ' "$d"
+  run python3 "${REPO_ROOT}/scripts/lib/deps-block.py" check "$d" --repo o/r --backend github
+  [ "$status" -eq 0 ] || { echo "$output"; cat "$d"; return 1; }
+
+  t="$(tr '\n' ' ' <<<"$t" | tr -s ' ')"
+  for p in 'scripts/capture/deps.sh" check --slug' 'until this exits 0' '`none` only after looking' \
+           'An epic gets no block' 'filing checks every draft with this one' 'exit 1 or 2 means the check did not run' 'Name an unfiled sibling in prose, never as `capture:<slug>`' '#1391' '`Blocked by: none`'; do
+    [[ "$t" == *"$p"* ]] || { echo "the section lacks: $p"; return 1; }
+  done
+  # The step list sends each issue draft there before the tier proposal.
+  t="$(awk '/^4\. /{f=1} /^5\. /{f=0} f' "$skill" | tr '\n' ' ' | tr -s ' ')"
+  [[ "$t" == *'**Fill the Dependencies block**'*'**Propose model tiers**'* ]]
 }
