@@ -36,15 +36,36 @@ Args: `[issue|epic] <free-form text>`
 
    For epics, omit `--subtype`. The script prints the slug; record it.
 
-4. For each **issue** draft, after the draft body is written, run
-   **Propose model tiers** (below); rerun it when a revise changes the
-   scope. In a standalone capture, where the operator fills the body in
-   later, run it once the body is written, before `/devagent:redissue`.
-   An epic draft gets no tier proposal.
+4. For each **issue** draft, after the draft body is written, do
+   **Fill the Dependencies block**, then **Propose model tiers** (both below);
+   redo both when a revise changes the scope. In a standalone capture, where
+   the operator fills the body in later, do them once the body is written,
+   before `/devagent:redissue`. An epic draft gets neither.
 
 5. Report each created `Captures/<slug>/draft.md` path to the operator
    and suggest the next step (`/devagent:redissue <slug>` or, for
    epics, `/devagent:scaffold <slug>`).
+
+## Fill the Dependencies block
+
+An issue draft states what it waits for:
+
+```markdown
+## Dependencies
+Blocked by: #12, owner/repo#34
+Not blocking: #56 (same parser, either order works)
+```
+
+Fill it from what you read while capturing; write `none` only after looking.
+A related issue that does not block goes on `Not blocking:` with a reason. An
+epic gets no block. Name an unfiled sibling in prose, never as
+`capture:<slug>`, which filing refuses until #1391; when it is the only
+dependency, write `Blocked by: none`. Run this and correct the draft until it
+exits 0:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug "<slug>"
+```
 
 ## Propose model tiers
 

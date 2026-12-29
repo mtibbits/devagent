@@ -21,6 +21,7 @@ Args: `<capture-slug>`
    - subtype: bug | feature | docs | perf | chore
      title:   <imperative title>
      summary: <one paragraph>
+     blocked_by: <none, or references to filed issues>
    ```
 
 3. For each entry (1-indexed N), write the file:
@@ -35,6 +36,11 @@ Args: `<capture-slug>`
    (`## Summary` for bug, `## Motivation` for feature, `## Affected docs` for
    docs, `## Hot path` for perf, `## Scope` for chore). That is where the
    per-child summary lands (the skill forbids authoring the rest of the body).
+   Write the entry's `blocked_by` in place of the placeholder on the
+   template's `Blocked by:` line when it is `none` or bare references
+   separated by commas; any other value becomes `none`, and its words stay in
+   the summary. Name an unfiled sibling in prose, never as `capture:<slug>`,
+   which filing refuses until #1391.
    The template's `<!-- required-checks: … -->` marker line follows the
    rule `capture.sh` applies (#1097): run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/required-checks.sh" "$DEVAGENT_PROJECT"`;

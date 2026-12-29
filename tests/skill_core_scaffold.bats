@@ -61,3 +61,24 @@ CMD="${REPO_ROOT:-$(cd "$(dirname "${BATS_TEST_FILENAME}")/.." && pwd)}/commands
     [[ "$t" == *"$p"* ]] || { echo "step 3 lacks: $p"; return 1; }
   done
 }
+
+# #1105: a child says what it waits for.
+@test "scaffold: each child gets a Dependencies block" {
+  local t p f
+  # one blocked_by: for each entry of the output format.
+  t="$(awk '/^CHILDREN:$/{f=1} f && /^```$/{exit} f' "${SKILL}")"
+  [ "$(grep -c 'subtype:' <<<"$t")" -eq 2 ]
+  [ "$(grep -c '^  blocked_by: ' <<<"$t")" -eq 2 ]
+  t="$(awk '/^2\. /{f=1} /^3\. /{f=0} f' "${CMD}")"
+  [[ "$t" == *'blocked_by: '* ]]
+  t="$(awk '/^3\. /{f=1} /^4\. /{f=0} f' "${CMD}" | tr '\n' ' ' | tr -s ' ')"
+  for p in '`blocked_by`' '`Blocked by:`' 'any other value becomes `none`'; do
+    [[ "$t" == *"$p"* ]] || { echo "step 3 lacks: $p"; return 1; }
+  done
+  for f in "${SKILL}" "${CMD}"; do
+    t="$(tr '\n' ' ' < "$f" | tr -s ' ')"
+    for p in 'unfiled sibling in prose, never as `capture:<slug>`' '#1391'; do
+      [[ "$t" == *"$p"* ]] || { echo "${f##*/} lacks: $p"; return 1; }
+    done
+  done
+}

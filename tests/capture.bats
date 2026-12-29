@@ -574,3 +574,25 @@ _rc_capture() {
   [[ "$stderr" == *"warn: required check 'Zeta --> check' contains '--'"* ]] || { echo "stderr: $stderr"; return 1; }
   run grep -ic 'required-check' "${DRAFT}"; [ "$status" -eq 1 ]
 }
+
+# #1105: the Dependencies block the drafter fills.
+@test "capture skill: fills the Dependencies block" {
+  local skill="${REPO_ROOT}/skills/capture/SKILL.md" t p d="${BATS_TEST_TMPDIR}/draft.md"
+  t="$(awk '/^## Fill the Dependencies block$/{f=1; print; next} f && /^## [A-Z]/ && !/^## Dependencies$/{exit} f' "$skill")"
+  [ -n "$t" ] || { echo "no '## Fill the Dependencies block' section"; return 1; }
+
+  # The example is one the filing check takes.
+  { printf '%s\n' '# A captured idea' ''; awk '/^```markdown$/{f=1; next} /^```$/{f=0} f' <<<"$t"; } > "$d"
+  grep -q '^Not blocking: ' "$d"
+  run python3 "${REPO_ROOT}/scripts/lib/deps-block.py" check "$d" --repo o/r --backend github
+  [ "$status" -eq 0 ] || { echo "$output"; cat "$d"; return 1; }
+
+  t="$(tr '\n' ' ' <<<"$t" | tr -s ' ')"
+  for p in 'scripts/capture/deps.sh" check --slug' 'until it exits 0' '`none` only after looking' \
+           'An epic gets no block' 'Name an unfiled sibling in prose, never as `capture:<slug>`' '#1391' '`Blocked by: none`'; do
+    [[ "$t" == *"$p"* ]] || { echo "the section lacks: $p"; return 1; }
+  done
+  # The step list sends each issue draft there before the tier proposal.
+  t="$(awk '/^4\. /{f=1} /^5\. /{f=0} f' "$skill" | tr '\n' ' ' | tr -s ' ')"
+  [[ "$t" == *'**Fill the Dependencies block**'*'**Propose model tiers**'* ]]
+}
