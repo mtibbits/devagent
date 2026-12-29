@@ -5,18 +5,25 @@
 # Task 1 legs: the CLI grammar and exit codes, the entry key, the value groups
 # and their fixed rules, row rendering through wbs-parser.py's own
 # render_document (U2), line endings, and the no-new-parser-warning check.
+# Task 2 legs: placement (parents, moves, additions, deletions), trailers and
+# the preamble, the sibling-order weave, depth, and absent sides.
 #
 # Helpers:
 #   _m <base> <ours> <theirs>   write the sides (printf %b; '-' = absent at its
 #                               commit), run a one-line 'wbs' manifest for
 #                               proj/WBS.md with theirs named origin/main; sets
-#                               rc and out (stdout and stderr together)
+#                               rc and out (stdout and stderr together); on
+#                               rc 0 it also fails unless every row of either
+#                               side is in the output, or was deleted on one
+#                               side and unchanged on the other (_kept)
 #   _rows <file> [<key>]        the file's rows through the merger's reader
 #                               (wbs-parser.py parse_text): key -> [glyph, text,
 #                               meta, parent] as JSON, sorted keys; with <key>,
 #                               that row only
 #   _sym <base> <ours> <theirs> _m both ways round; both rc 0 and equal _rows,
 #                               else it fails; leaves the (theirs, ours) run
+#   _kept <b> <o> <t> <out>     the no-row-goes-missing check (files or '-')
+#   _ord <file>                 wbs-parser.py order_text's warnings, digits as N
 # Only the manifest-path leg needs Git Bash (an MSYS mktemp -d path); it carries
 # the per-test gitbash tag. The CRLF legs are byte checks any shell can run.
 
@@ -36,6 +43,24 @@ PYROWS="$PYLOAD"'
 d = m.read_wbs(rd(sys.argv[2]), "here")
 rows = {m.key_text(r.key): [r.glyph, r.text, r.meta, m.key_text(r.parent)] for r in d.rows}
 sys.stdout.write(json.dumps(rows if len(sys.argv) < 4 else rows.get(sys.argv[3]), sort_keys=True))'
+# Every row of ours or theirs is in the output, unless the base has it, the
+# other side deleted it and this side left its values and parent unchanged.
+PYKEPT="$PYLOAD"'
+B, O, T, M = (m.read_wbs(None if p == "-" else rd(p), "x") for p in sys.argv[2:6])
+lost = []
+for side, other in ((O, T), (T, O)):
+    for r in side.rows:
+        rb = B.by_key.get(r.key)
+        gone = (rb is not None and r.key not in other.by_key
+                and (rb.values(), rb.parent) == (r.values(), r.parent))
+        if r.key not in M.by_key and not gone:
+            lost.append(m.key_text(r.key))
+if lost:
+    sys.exit("rows gone missing: " + ", ".join(sorted(set(lost))))'
+PYORD="$PYLOAD"'
+import re
+_new, ws = m.wbs_parser.order_text(rd(sys.argv[2]))
+sys.stdout.write(json.dumps([re.sub(r"[0-9]+", "N", w) for w in ws]))'
 
 setup() {
   D="$BATS_TEST_TMPDIR/m"
@@ -56,6 +81,21 @@ _m() {
   printf 'wbs\tproj/WBS.md\t%s\t%s\t%s\tout\n' "$b" "$o" "$t" > "$D/manifest"
   run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
   rc="$status"; out="$output"
+  if [ "$rc" -eq 0 ]; then
+    _kept "$(_at "$b")" "$(_at "$o")" "$(_at "$t")" "$D/out"
+  fi
+}
+
+_at() {   # a manifest field as a path for _kept
+  if [ "$1" = - ]; then printf -- '-'; else printf '%s' "$D/$1"; fi
+}
+
+_kept() {
+  python3 -I -X utf8 -c "$PYKEPT" "$MERGE" "$@"
+}
+
+_ord() {
+  python3 -I -X utf8 -c "$PYORD" "$MERGE" "$1"
 }
 
 _rows() {
@@ -290,7 +330,7 @@ sys.stdout.write(json.dumps(m.new_warnings(merged, rd(sys.argv[3]), rd(sys.argv[
   [ ! -e "$D/out" ]
 }
 
-@test "#1365 wbs: one issue on two rows refuses naming the side" {
+@test "#1365 wbs: one issue on two rows refuses and loses nothing" {
   local one='- [ ] T {issue: Issue-1}\n' two='- [ ] T {issue: Issue-1}\n- [ ] U {issue: Issue-1}\n'
   _m "$one" "$two" "$one"
   _is "$rc:$out" "1:proj/WBS.md: Issue-1 is on two rows here"
@@ -319,10 +359,227 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   [ "$status" -eq 0 ] || { echo "$output"; false; }
 }
 
-@test "#1365 merger: rows added, removed or moved are not merged yet (exit 2)" {
-  _m '- [ ] A {issue: Issue-1}\n' '- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n' '- [x] A {issue: Issue-1}\n'
+# ---------------------------------------------------------------- Task 2
+
+@test "#1365 wbs: row moved on one side and edited on the other appears once in its new place" {
+  local b='- [ ] Epic A\n  - [ ] Row {issue: Issue-1}\n  - [ ] Stay {issue: Issue-3}\n- [ ] Epic B\n  - [ ] Other {issue: Issue-2}\n'
+  local mv='- [ ] Epic A\n  - [ ] Stay {issue: Issue-3}\n- [ ] Epic B\n  - [ ] Other {issue: Issue-2}\n  - [ ] Row {issue: Issue-1}\n'
+  local ed='- [ ] Epic A\n  - [~] Row {issue: Issue-1, priority: P1}\n  - [ ] Stay {issue: Issue-3}\n- [ ] Epic B\n  - [ ] Other {issue: Issue-2}\n'
+  local want='- [ ] Epic A\n  - [ ] Stay {issue: Issue-3}\n- [ ] Epic B\n  - [ ] Other {issue: Issue-2}\n  - [~] Row {issue: Issue-1, priority: P1}'
+  local pair
+  for pair in "$mv|$ed" "$ed|$mv"; do
+    _m "$b" "${pair%%|*}" "${pair#*|}"
+    [ "$rc" -eq 0 ] || { echo "$out"; false; }
+    _is "$(grep -c 'Issue-1' "$D/out")" 1
+    _is "$(_rows "$D/out" Issue-1)" "[\"~\", \"Row\", {\"issue\": \"Issue-1\", \"priority\": \"P1\"}, \"row 'Epic B' #1 under top\"]"
+    _is "$(cat "$D/out")" "$(printf '%b' "$want")"
+  done
+  # A subtree moved and re-indented on one side: the other side's edit to a
+  # row inside it is written at the mover's indentation.
+  b='- [ ] Epic A {issue: Issue-10}\n- [ ] Epic B {issue: Issue-20}\n  - [ ] Child {issue: Issue-21}\n'
+  mv='- [ ] Epic A {issue: Issue-10}\n  - [ ] Epic B {issue: Issue-20}\n    - [ ] Child {issue: Issue-21}\n'
+  ed='- [ ] Epic A {issue: Issue-10}\n- [ ] Epic B {issue: Issue-20}\n  - [x] Child {issue: Issue-21, status_src: tracker}\n'
+  want='- [ ] Epic A {issue: Issue-10}\n  - [ ] Epic B {issue: Issue-20}\n    - [x] Child {issue: Issue-21, status_src: tracker}'
+  for pair in "$mv|$ed" "$ed|$mv"; do
+    _m "$b" "${pair%%|*}" "${pair#*|}"
+    [ "$rc" -eq 0 ] || { echo "$out"; false; }
+    _is "$(cat "$D/out")" "$(printf '%b' "$want")"
+  done
+}
+
+@test "#1365 wbs: same row moved to two places refuses" {
+  local b='- [ ] Epic A\n  - [ ] Row {issue: Issue-1}\n- [ ] Epic B\n- [ ] Epic C\n'
+  _m "$b" '- [ ] Epic A\n- [ ] Epic B\n  - [ ] Row {issue: Issue-1}\n- [ ] Epic C\n' \
+          '- [ ] Epic A\n- [ ] Epic B\n- [ ] Epic C\n  - [ ] Row {issue: Issue-1}\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-1 parent: 'Epic B' here, 'Epic C' on origin/main (merge base: 'Epic A')"
+  [ ! -e "$D/out" ]
+  # Each side moved one row under the other: no place holds them, it refuses.
+  _m '- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n' \
+     '- [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n' \
+     '- [ ] B {issue: Issue-2}\n  - [ ] A {issue: Issue-1}\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-1 parent: it would be placed under its own row ('Issue-2')"
+}
+
+@test "#1365 wbs: rows added on each side all kept; same issue added on both is one row" {
+  local b='- [ ] Epic\n  - [ ] A {issue: Issue-1}\n'
+  local o='- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n  - [ ] D {issue: Issue-4}\n- [ ] Top {issue: Issue-5}\n'
+  local t='- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] C {issue: Issue-3}\n  - [ ] D {issue: Issue-4}\n'
+  _sym "$b" "$o" "$t"
+  _m "$b" "$o" "$t"
+  local i
+  for i in 1 2 3 4 5; do _is "$i:$(grep -c "issue: Issue-$i}" "$D/out")" "$i:1"; done
+  _is "$(cat "$D/out")" "$(printf '%b' '- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n  - [ ] D {issue: Issue-4}\n- [ ] Top {issue: Issue-5}')"
+}
+
+@test "#1365 wbs: deleted and unchanged is dropped; deleted vs changed refuses" {
+  local b='- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n- [ ] C {issue: Issue-3}\n'
+  _sym "$b" '- [ ] A {issue: Issue-1}\n- [ ] C {issue: Issue-3}\n' \
+            '- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n- [x] C {issue: Issue-3}\n'
+  _is "$(cat "$D/out")" "$(printf '%b' '- [ ] A {issue: Issue-1}\n- [x] C {issue: Issue-3}')"
+  _m "$b" '- [ ] A {issue: Issue-1}\n- [ ] C {issue: Issue-3}\n' \
+          '- [ ] A {issue: Issue-1}\n- [~] B {issue: Issue-2}\n- [ ] C {issue: Issue-3}\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-2 is deleted here and changed on origin/main"
+  _m "$b" '- [ ] A {issue: Issue-1}\n- [~] B {issue: Issue-2}\n- [ ] C {issue: Issue-3}\n' \
+          '- [ ] A {issue: Issue-1}\n- [ ] C {issue: Issue-3}\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-2 is changed here and deleted on origin/main"
+  [ ! -e "$D/out" ]
+  # A row dropped on one side while the other gave it a new child.
+  _m '- [ ] Epic {issue: Issue-5}\n- [ ] Other {issue: Issue-6}\n' \
+     '- [ ] Other {issue: Issue-6}\n' \
+     '- [ ] Epic {issue: Issue-5}\n  - [ ] New {issue: Issue-7}\n- [ ] Other {issue: Issue-6}\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-5 is deleted on one side and has a new row under it"
+}
+
+@test "#1365 wbs: placeholder under Unassigned vs real title under epic gives one row under the epic" {
+  local b='- [ ] Epic {issue: Issue-1}\n- [ ] Unassigned\n'
+  local o='- [ ] Epic {issue: Issue-1}\n- [ ] Unassigned\n  - [x] Issue-7 {issue: Issue-7, status_src: tracker}\n'
+  local t='- [ ] Epic {issue: Issue-1}\n  - [~] Real title {issue: Issue-7}\n- [ ] Unassigned\n'
+  local want='["x", "Real title", {"issue": "Issue-7", "status_src": "tracker"}, "Issue-1"]'
+  _sym "$b" "$o" "$t"
+  _is "$(_rows "$D/out" Issue-7)" "$want"
+  _is "$(grep -c 'Issue-7' "$D/out")" 1
+  _m "$b" "$o" "$t"
+  _is "$(_rows "$D/out" Issue-7)" "$want"
+  _is "$(cat "$D/out")" "$(printf '%b' '- [ ] Epic {issue: Issue-1}\n  - [x] Real title {issue: Issue-7, status_src: tracker}\n- [ ] Unassigned')"
+}
+
+@test "#1365 wbs: two top-level sections of the same name keep their own children" {
+  local b='- [ ] Unassigned\n  - [ ] A {issue: Issue-1}\n- [ ] Unassigned\n  - [ ] B {issue: Issue-2}\n'
+  local o='- [ ] Unassigned\n  - [ ] A {issue: Issue-1}\n  - [ ] C {issue: Issue-3}\n- [ ] Unassigned\n  - [ ] B {issue: Issue-2}\n'
+  local t='- [ ] Unassigned\n  - [ ] A {issue: Issue-1}\n- [ ] Unassigned\n  - [ ] B {issue: Issue-2}\n  - [ ] D {issue: Issue-4}\n'
+  _sym "$b" "$o" "$t"
+  _is "$(_rows "$D/out" Issue-3)" "[\" \", \"C\", {\"issue\": \"Issue-3\"}, \"row 'Unassigned' #1 under top\"]"
+  _is "$(_rows "$D/out" Issue-4)" "[\" \", \"D\", {\"issue\": \"Issue-4\"}, \"row 'Unassigned' #2 under top\"]"
+  _is "$(cat "$D/out")" "$(printf '%b' '- [ ] Unassigned\n  - [ ] A {issue: Issue-1}\n  - [ ] C {issue: Issue-3}\n- [ ] Unassigned\n  - [ ] B {issue: Issue-2}\n  - [ ] D {issue: Issue-4}')"
+}
+
+@test "#1365 wbs: prose fence and directives travel with their row; changed on both sides refuses" {
+  local note='    Some prose about A.\n    ~~~\n    - [ ] not a row\n    ~~~\n    <!-- wbs-exclude: Issue-9 -->\n    <!-- wbs-scope: 2026 -->\n'
+  local b="# WBS\n\n- [ ] Epic\n  - [ ] A {issue: Issue-1}\n$note  - [ ] B {issue: Issue-2}\n- [ ] Other\n"
+  local o="# WBS\n\n- [ ] Epic\n  - [ ] B {issue: Issue-2}\n- [ ] Other\n  - [ ] A {issue: Issue-1}\n$note"
+  local t="# WBS\n\n- [ ] Epic\n  - [ ] A {issue: Issue-1}\n$note  - [x] B {issue: Issue-2}\n- [ ] Other\n"
+  local want="# WBS\n\n- [ ] Epic\n  - [x] B {issue: Issue-2}\n- [ ] Other\n  - [ ] A {issue: Issue-1}\n$note"
+  printf '%b' "$want" > "$D/want"
+  _m "$b" "$o" "$t"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  cmp "$D/out" "$D/want"
+  _m "$b" "$t" "$o"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  cmp "$D/out" "$D/want"
+  # The fenced bullet stays code: it is no row of the merged file.
+  _is "$(_rows "$D/out" | grep -c 'not a row')" 0
+  # Changed on one side: taken. Changed on both: refused.
+  _m "$b" "${b/about A/about the row A}" "$t"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  grep -qF 'Some prose about the row A.' "$D/out"
+  _m "$b" "${b/about A/one}" "${b/about A/two}"
+  _is "$rc:$out" "1:proj/WBS.md: the lines after Issue-1 differ on both sides"
+  [ ! -e "$D/out" ]
+}
+
+@test "#1365 wbs: preamble changed on both sides refuses" {
+  local b='# WBS\n\nIntro.\n- [ ] A {issue: Issue-1}\n'
+  _sym "$b" '# WBS\n\nIntro, ours.\n- [ ] A {issue: Issue-1}\n' '# WBS\n\nIntro.\n- [x] A {issue: Issue-1}\n'
+  _is "$(cat "$D/out")" "$(printf '%b' '# WBS\n\nIntro, ours.\n- [x] A {issue: Issue-1}')"
+  _m "$b" '# WBS\n\nIntro, ours.\n- [ ] A {issue: Issue-1}\n' '# WBS\n\nIntro, theirs.\n- [ ] A {issue: Issue-1}\n'
+  _is "$rc:$out" "1:proj/WBS.md: the text before the first row differs on both sides"
+  [ ! -e "$D/out" ]
+}
+
+@test "#1365 wbs: no row of either side goes missing" {
+  # _m runs _kept after every fixture in this file that exits 0. Here, the
+  # control: _kept fails on an output that lost a row, and passes when the
+  # only row missing was deleted on one side and unchanged on the other.
+  printf '%b' '- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n' > "$D/b"
+  printf '%b' '- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n- [ ] C {issue: Issue-3}\n' > "$D/o"
+  printf '%b' '- [ ] A {issue: Issue-1}\n' > "$D/t"
+  printf '%b' '- [ ] A {issue: Issue-1}\n' > "$D/lost"
+  printf '%b' '- [ ] A {issue: Issue-1}\n- [ ] C {issue: Issue-3}\n' > "$D/good"
+  run _kept "$D/b" "$D/o" "$D/t" "$D/lost"
+  _is "$status:$output" "1:rows gone missing: Issue-3"
+  run _kept "$D/b" "$D/o" "$D/t" "$D/good"
+  _is "$status:$output" "0:"
+  run _kept - "$D/o" - "$D/good"
+  _is "$status:$output" "1:rows gone missing: Issue-2"
+  # And the merger itself on that fixture.
+  _m '- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n' \
+     '- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n- [ ] C {issue: Issue-3}\n' \
+     '- [ ] A {issue: Issue-1}\n'
+  [ "$rc" -eq 0 ]
+  cmp "$D/out" "$D/good"
+}
+
+@test "#1365 wbs: both sides reordered one set: every row once in ours' order" {
+  local b='- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n'
+  local o='- [ ] Epic\n  - [ ] C {issue: Issue-3}\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n'
+  local t='- [ ] Epic\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n  - [ ] A {issue: Issue-1}\n'
+  printf '%b' "$o" > "$D/want_o"; printf '%b' "$t" > "$D/want_t"
+  _m "$b" "$o" "$t"
+  [ "$rc" -eq 0 ]
+  cmp "$D/out" "$D/want_o"
+  _m "$b" "$t" "$o"
+  [ "$rc" -eq 0 ]
+  cmp "$D/out" "$D/want_t"
+  # Only theirs reordered: its order is kept, and ours' new row goes after
+  # its nearest preceding row in ours.
+  _m "$b" '- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] D {issue: Issue-4}\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n' \
+          '- [ ] Epic\n  - [ ] C {issue: Issue-3}\n  - [ ] B {issue: Issue-2}\n  - [ ] A {issue: Issue-1}\n'
+  [ "$rc" -eq 0 ]
+  _is "$(cat "$D/out")" "$(printf '%b' '- [ ] Epic\n  - [ ] C {issue: Issue-3}\n  - [ ] B {issue: Issue-2}\n  - [ ] A {issue: Issue-1}\n  - [ ] D {issue: Issue-4}')"
+}
+
+@test "#1365 wbs: both sides append at the end of a blank-separated section: no blank line between siblings" {
+  local A='# WBS\n\n- [ ] Epic A\n  - [ ] a1 {issue: Issue-1}\n  - [ ] a2 {issue: Issue-2}\n'
+  local Bs='\n- [ ] Epic B\n  - [ ] b1 {issue: Issue-3}\n'
+  local b="$A$Bs\n"
+  local o="$A  - [ ] a3 {issue: Issue-4}\n$Bs  - [ ] b2 {issue: Issue-6}\n\n"
+  local t="$A  - [ ] a4 {issue: Issue-5}\n$Bs  - [ ] b3 {issue: Issue-7}\n\n"
+  printf '%b' "$A  - [ ] a3 {issue: Issue-4}\n  - [ ] a4 {issue: Issue-5}\n$Bs  - [ ] b2 {issue: Issue-6}\n  - [ ] b3 {issue: Issue-7}\n\n" > "$D/want"
+  _m "$b" "$o" "$t"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  cmp "$D/out" "$D/want" || { cat -A "$D/out"; false; }
+  # The parser's order warnings for the merged file equal the sides'.
+  _is "$(_ord "$D/out")" "$(_ord "$D/o")"
+  _is "$(_ord "$D/out")" "$(_ord "$D/t")"
+  _sym "$b" "$o" "$t"
+  _is "$(_ord "$D/out")" '[]'
+  _is "$(grep -c '^$' "$D/out")" 3
+  # Control: the order pass does warn on a blank line between siblings.
+  printf '%b' "$A  - [ ] a3 {issue: Issue-4}\n\n  - [ ] a4 {issue: Issue-5}\n" > "$D/gap"
+  [[ "$(_ord "$D/gap")" == *"separates two of them"* ]]
+  # One side appends while the other deletes the section's last row: the
+  # closing blank line stays after the section.
+  _m "$b" "$A  - [ ] a3 {issue: Issue-4}\n$Bs\n" "# WBS\n\n- [ ] Epic A\n  - [ ] a1 {issue: Issue-1}\n$Bs\n"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  printf '%b' "# WBS\n\n- [ ] Epic A\n  - [ ] a1 {issue: Issue-1}\n  - [ ] a3 {issue: Issue-4}\n$Bs\n" > "$D/want"
+  cmp "$D/out" "$D/want" || { cat -A "$D/out"; false; }
+}
+
+@test "#1365 wbs: a row whose line would sit at another depth refuses" {
+  # Ours moved Epic B's subtree under Epic A (re-indented); theirs gave Epic B
+  # a new child at the old indentation, which would not nest under it.
+  _m '- [ ] Epic A {issue: Issue-10}\n- [ ] Epic B {issue: Issue-20}\n  - [ ] Child {issue: Issue-21}\n' \
+     '- [ ] Epic A {issue: Issue-10}\n  - [ ] Epic B {issue: Issue-20}\n    - [ ] Child {issue: Issue-21}\n' \
+     '- [ ] Epic A {issue: Issue-10}\n- [ ] Epic B {issue: Issue-20}\n  - [ ] Child {issue: Issue-21}\n  - [ ] New {issue: Issue-22}\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-22 would change depth"
+  [ ! -e "$D/out" ]
+}
+
+@test "#1365 wbs: an absent side is an empty document; absent on both sides is left to git" {
+  # Added on both sides (no base): both sides' rows kept.
+  _sym - '- [ ] A {issue: Issue-1}\n' '- [ ] B {issue: Issue-2}\n'
+  _is "$(cat "$D/out")" "$(printf '%b' '- [ ] B {issue: Issue-2}\n- [ ] A {issue: Issue-1}')"
+  # Deleted here: every base row is deleted on that side.
+  local b='- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n'
+  _m "$b" - '- [ ] A {issue: Issue-1}\n- [x] B {issue: Issue-2}\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-2 is deleted here and changed on origin/main"
+  _m "$b" - "$b- [ ] C {issue: Issue-3}\n"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  _is "$(cat "$D/out")" '- [ ] C {issue: Issue-3}'
+  # Absent on both sides: git's result stands, so it is not merged (exit 2).
+  _m "$b" - -
   [ "$rc" -eq 2 ]
-  [[ "$out" == *"not merged yet"* ]]
+  [[ "$out" == *"git's result stands"* ]]
   [ ! -e "$D/out" ]
 }
 

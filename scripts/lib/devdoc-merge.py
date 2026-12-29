@@ -30,7 +30,8 @@ Exit codes:
     0  every <out> was written
     1  a refusal: nothing was written, and stdout is exactly one line,
        `<repo path>: <detail>`
-    2  usage, a case not merged yet, or any internal error, on stderr. The CLI
+    2  usage, a kind not merged yet, or any internal error (a merged text that
+       would not re-parse to the computed rows included), on stderr. The CLI
        catches every exception, so exit 1 is always a well-formed refusal.
 
 I/O is bytes decoded as UTF-8; nothing is written in text mode.
@@ -49,11 +50,22 @@ one-line document by wbs-parser.py's render_document (U2). Every output line
 takes the sides' dominant line ending; sides that disagree refuse. The merged
 text must add no parser warning neither side had (new_warnings).
 
-Extension points: placement (Task 2) replaces _layout, which today merges only
-when both sides kept one row structure and one set of non-row lines, and
-exits 2 otherwise (NotMerged), so nothing a later rule would keep is dropped.
-Ownership (Task 3) and potholes (Task 4) are dispatched from _merge_line; they
-exit 2 until their task lands.
+WBS structure (Task 2). Each row carries its trailer (the non-node lines after
+its line) and its end (the blank lines that close its subtree, Doc). The
+preamble (the lines before the first row), each trailer and each end merge as
+whole values, three-way; changed on both sides, they refuse. The parent merges
+three-way; changed on both sides it refuses, except that a real title picked
+over a placeholder brings its side's parent (the row stays under its epic). A
+row deleted on one side and unchanged on the other is dropped; deleted against
+changed refuses, and so does a dropped row with a merged row under it. Each
+parent's children are ordered by weave(). A row whose line would sit at
+another depth than its body side gives it refuses. The merged text is
+re-parsed and must hold exactly the computed rows (_post_check), else exit 2.
+An absent side is an empty document; a path absent on both sides is a usage
+error (git's result stands, so it is never in the manifest).
+
+Extension points: ownership (Task 3) and potholes (Task 4) are dispatched from
+_merge_line; they exit 2 (NotMerged) until their task lands.
 """
 
 from __future__ import annotations
@@ -105,7 +117,7 @@ class Row:
     """One node line of a WBS.md side."""
 
     __slots__ = ("key", "glyph", "text", "meta", "parent", "depth", "index",
-                 "body", "trailer")
+                 "body", "trailer", "end")
 
     def __init__(self, key, node: dict, parent):
         self.key = key
@@ -117,13 +129,26 @@ class Row:
         self.index: int = node["source_line"] - 1
         self.body = ""          # the line without its terminator
         self.trailer: list[str] = []  # the non-node lines after it, bodies
+        self.end: list[str] = []      # the blank lines that close its subtree
 
     def values(self) -> tuple:
         return (self.glyph, self.text, self.meta)
 
+    def indent(self) -> str:
+        return self.body[: len(self.body) - len(self.body.lstrip(" \t"))]
+
 
 class Doc:
-    """One side of a WBS.md: its rows in line order, and the lines around them."""
+    """One side of a WBS.md: its rows in line order, and the lines around them.
+
+    `kids` maps a parent key (None: the top level) to its children's keys in
+    line order. Each row's `trailer` is the non-node lines after its line, up
+    to the next node line (prose, a fenced block, directives). Blank lines at
+    the end of a trailer that the next row does not nest under (the next row
+    is no deeper, or there is none) close a subtree instead: they are the
+    `end` of the outermost row they close, and are written after that row's
+    subtree. So a section's closing blank line stays after the section when
+    rows are appended to it, moved out of it or deleted from it (#1365)."""
 
     def __init__(self, text: str, where: str):
         self.where = where
@@ -136,6 +161,7 @@ class Doc:
         self.open_end = bool(lines) and not terms[-1]
         self.rows: list[Row] = []
         self.by_key: dict = {}
+        self.kids: dict = {}
         self._walk(self.tree, None, Counter())
         self.rows.sort(key=lambda r: r.index)
         starts = [r.index for r in self.rows] + [len(lines)]
@@ -143,6 +169,23 @@ class Doc:
         for row, nxt in zip(self.rows, starts[1:]):
             row.body = bodies[row.index]
             row.trailer = bodies[row.index + 1 : nxt]
+        self._split_ends()
+
+    def _split_ends(self) -> None:
+        for i, row in enumerate(self.rows):
+            nxt = self.rows[i + 1].depth if i + 1 < len(self.rows) else 0
+            if row.depth < nxt:
+                continue  # the next row nests under it: the trailer leads its children
+            k = len(row.trailer)
+            while k and not row.trailer[k - 1].strip():
+                k -= 1
+            if k == len(row.trailer):
+                continue
+            closer = row
+            while closer.parent is not None and self.by_key[closer.parent].depth >= nxt:
+                closer = self.by_key[closer.parent]
+            closer.end = row.trailer[k:]
+            row.trailer = row.trailer[:k]
 
     def _walk(self, parent: dict, parent_key, seen: Counter) -> None:
         for node in parent.get("children", []):
@@ -157,6 +200,7 @@ class Doc:
             row = Row(key, node, parent_key)
             self.rows.append(row)
             self.by_key[key] = row
+            self.kids.setdefault(parent_key, []).append(key)
             self._walk(node, key, seen)
 
 
@@ -327,10 +371,12 @@ def merge_row(key, rb: Row | None, ro: Row, rt: Row, theirs: str) -> dict:
     return merged
 
 
-def _merged_meta(merged: dict, body: Row, other: Row) -> dict:
+def _merged_meta(merged: dict, body: Row, other: Row | None) -> dict:
     """The merged meta in the body side's key order, then the other side's."""
     meta: dict = {}
     for row in (body, other):
+        if row is None:
+            continue
         for k in row.meta:
             if k not in meta and merged.get(k) is not None:
                 meta[k] = merged[k]
@@ -364,28 +410,227 @@ def _check_same_text(B: Doc, O: Doc, T: Doc, theirs: str) -> None:
                 )
 
 
-# ------------------------------------------------------------------ layout
+# --------------------------------------------------------------- placement
 
-def _shape(doc: Doc) -> tuple:
-    return (tuple(doc.preamble),
-            tuple((r.key, r.parent, r.depth, tuple(r.trailer)) for r in doc.rows))
+class MergeBug(RuntimeError):
+    """The merged text does not re-parse to the computed rows: exit 2."""
 
 
-def _layout(B: Doc, O: Doc, T: Doc, theirs: str):
-    """Where each merged row goes: (preamble, [(key, body side's Row)]), each
-    row followed by its body side's trailer.
+class Placed:
+    """One merged row: its values, parent, trailer and end, and the sides whose
+    line may carry it, as (row, other side's row or None, side doc) in order of
+    preference (the first whose indentation fits the merged depth is used)."""
 
-    Task 1 merges rows that stay in place: both sides must hold the same rows
-    under the same parents, in the same order and at the same depth, with the
-    same lines between them. Anything else is NotMerged (exit 2), so no row or
-    line either side kept is dropped. Task 2 replaces this with the placement
-    rules (trailers, parents, sibling weave, additions and deletions)."""
-    if _shape(O) != _shape(T):
-        raise NotMerged(
-            "rows were added, removed or moved, or the lines between rows "
-            "changed: placement is not merged yet (#1365 Task 2)"
-        )
-    return O.preamble, [(row.key, row) for row in O.rows]
+    __slots__ = ("key", "values", "parent", "sides", "trailer", "end")
+
+    def __init__(self, key, values, parent, sides, trailer, end):
+        self.key, self.values, self.parent = key, values, parent
+        self.sides, self.trailer, self.end = sides, trailer, end
+
+
+def _whole(vb, vo, vt, refusal):
+    """A value merged whole, three-way (vb _NO_ROW: added on both sides)."""
+    if vo == vt:
+        return vo
+    if vb is not _NO_ROW and vb == vo:
+        return vt
+    if vb is not _NO_ROW and vb == vt:
+        return vo
+    raise refusal()
+
+
+def _parent_name(key):
+    """A parent as a refusal shows it: its issue id or its text; None at the top."""
+    if key is None or key is _NO_ROW:
+        return None
+    return key[1] if key[0] == "issue" else key[2]
+
+
+def _row_values(row: Row) -> dict:
+    return {"glyph": row.glyph, "text": row.text, **row.meta}
+
+
+def _same_row(rb: Row, row: Row) -> bool:
+    """Unchanged in every group, its parent and its trailer."""
+    return (rb.values() == row.values() and rb.parent == row.parent
+            and rb.trailer == row.trailer and rb.end == row.end)
+
+
+def _real_title(key, rb, ro: Row, rt: Row):
+    """The side whose real title the text rule picked over the other side's
+    placeholder (both sides changed the title), or None."""
+    if key[0] != "issue" or ro.text == rt.text:
+        return None
+    if rb is not None and rb.text in (ro.text, rt.text):
+        return None
+    if ro.text == key[1]:
+        return rt
+    if rt.text == key[1]:
+        return ro
+    return None
+
+
+def _parent(key, rb, ro: Row, rt: Row, O: Doc, T: Doc, theirs: str):
+    """The merged parent of a row both sides hold, and its candidate sides."""
+    both = [(ro, rt, O), (rt, ro, T)]
+    po, pt = ro.parent, rt.parent
+    if po == pt:
+        return po, both
+    pb = _NO_ROW if rb is None else rb.parent
+    if pb == po:
+        return pt, both[1:]
+    if pb == pt:
+        return po, both[:1]
+    real = _real_title(key, rb, ro, rt)
+    if real is not None:  # the row stays under its epic
+        return real.parent, both[:1] if real is ro else both[1:]
+    raise Refusal(
+        f"{_label(key)} parent: {_show('parent', _parent_name(po))} here, "
+        f"{_show('parent', _parent_name(pt))} on {theirs} "
+        f"(merge base: {_show('parent', _parent_name(pb))})"
+    )
+
+
+def _place(B: Doc, O: Doc, T: Doc, theirs: str) -> dict:
+    """Every merged row (key -> Placed), in ours' then theirs' line order.
+
+    A row on both sides merges its values (merge_row), its parent, its
+    trailer and its end. A row on one side only is kept when the base lacks
+    it (added), dropped when the other side deleted it and this side left it
+    unchanged, and refused when this side changed it. Rows deleted on both
+    sides are gone. A dropped row with a merged row under it refuses."""
+    placed: dict = {}
+    dropped: set = set()
+    keys = dict.fromkeys([r.key for r in O.rows] + [r.key for r in T.rows])
+    for key in keys:
+        rb, ro, rt = B.by_key.get(key), O.by_key.get(key), T.by_key.get(key)
+        if ro is not None and rt is not None:
+            values = merge_row(key, rb, ro, rt, theirs)
+            parent, sides = _parent(key, rb, ro, rt, O, T, theirs)
+
+            def lines_after(key=key):
+                return Refusal(f"the lines after {_label(key)} differ on both sides")
+
+            trailer = _whole(_NO_ROW if rb is None else rb.trailer,
+                             ro.trailer, rt.trailer, lines_after)
+            end = _whole(_NO_ROW if rb is None else rb.end, ro.end, rt.end, lines_after)
+            placed[key] = Placed(key, values, parent, sides, trailer, end)
+            continue
+        row, doc = (ro, O) if ro is not None else (rt, T)
+        if rb is not None:
+            if _same_row(rb, row):
+                dropped.add(key)
+                continue
+            if row is ro:
+                raise Refusal(f"{_label(key)} is changed here and deleted on {theirs}")
+            raise Refusal(f"{_label(key)} is deleted here and changed on {theirs}")
+        placed[key] = Placed(key, _row_values(row), row.parent, [(row, None, doc)],
+                             row.trailer, row.end)
+    for p in placed.values():
+        if p.parent in dropped:
+            raise Refusal(
+                f"{_label(p.parent)} is deleted on one side and has a new row under it"
+            )
+    return placed
+
+
+def _kept_order(side: list, base: list) -> bool:
+    shared = set(side) & set(base)
+    return [k for k in side if k in shared] == [k for k in base if k in shared]
+
+
+def weave(keys: set, base: list, ours: list, other: list) -> list:
+    """The merged order of one parent's children `keys`.
+
+    If theirs kept the base's relative order of the entries it shares with
+    the base, ours is primary; else if ours kept it, theirs is primary; else
+    ours is (the next `wbs update` order pass sorts the set again). The
+    result is the primary sequence, with each entry it lacks inserted after
+    its nearest preceding entry in the other side's sequence (first when there
+    is none), past any entries the other side lacks there, so that rows both
+    sides appended after one row come out contiguous, ours then theirs."""
+    if _kept_order(other, base):
+        primary, second = ours, other
+    elif _kept_order(ours, base):
+        primary, second = other, ours
+    else:
+        primary, second = ours, other
+    res = [k for k in primary if k in keys]
+    in_second = set(second)
+    for i, k in enumerate(second):
+        if k not in keys or k in res:
+            continue
+        pos = 0
+        for j in range(i - 1, -1, -1):
+            if second[j] in res:
+                pos = res.index(second[j]) + 1
+                break
+        while pos < len(res) and res[pos] not in in_second:
+            pos += 1
+        res.insert(pos, k)
+    if set(res) != keys:
+        raise MergeBug(f"weave lost {sorted(map(key_text, keys - set(res)))}")
+    return res
+
+
+def _layout(B: Doc, O: Doc, T: Doc, placed: dict, theirs: str):
+    """The merged row lines (bodies) and the rows the merged text must parse
+    to: {key: (glyph, text, meta, parent)}. Rows are placed only by these
+    rules; the parser's order pass is never run on the result.
+
+    Each row is written as its line, its trailer, its children (in the weave
+    order), then its end. A row's line comes from the first candidate side
+    whose line for the row's parent sits at the parent's merged depth, so
+    the row's own indentation is right; with none, it refuses (`would change
+    depth`)."""
+    kids: dict = {}
+    for key, p in placed.items():
+        kids.setdefault(p.parent, set()).add(key)
+    depth: dict = {}
+    expect: dict = {}
+    out: list[str] = []
+
+    def visit(parent) -> None:
+        order = weave(kids.get(parent, set()), B.kids.get(parent, []),
+                      O.kids.get(parent, []), T.kids.get(parent, []))
+        for key in order:
+            p = placed[key]
+            fit = next(((row, other) for row, other, doc in p.sides
+                        if parent is None or doc.by_key[parent].depth == depth[parent]),
+                       None)
+            if fit is None:
+                raise Refusal(f"{_label(key)} would change depth")
+            body, other = fit
+            depth[key] = body.depth
+            line, meta = _row_body(p.values, body, other)
+            expect[key] = (p.values["glyph"], p.values["text"], meta, parent)
+            out.append(line)
+            out.extend(p.trailer)
+            visit(key)
+            out.extend(p.end)
+
+    visit(None)
+    for key, p in placed.items():
+        if key not in expect:  # a cycle: each row moved under the other
+            raise Refusal(
+                f"{_label(key)} parent: it would be placed under its own row "
+                f"('{_parent_name(p.parent)}')"
+            )
+    return out, expect
+
+
+def _post_check(text: str, expect: dict) -> None:
+    """The merged text re-parses to exactly the computed rows, or MergeBug."""
+    try:
+        got = read_wbs(text, "in the merged file")
+    except Refusal as r:
+        raise MergeBug(r.detail) from None
+    if set(got.by_key) != set(expect):
+        diff = set(got.by_key) ^ set(expect)
+        raise MergeBug(f"merged rows differ: {sorted(map(key_text, diff))}")
+    for key, row in got.by_key.items():
+        if (row.glyph, row.text, row.meta, row.parent) != expect[key]:
+            raise MergeBug(f"merged row {key_text(key)} re-parses differently")
 
 
 # --------------------------------------------------------------- rendering
@@ -410,13 +655,16 @@ def render_row(line: str, glyph: str, text: str, meta: dict) -> str:
     return out
 
 
-def _row_body(merged: dict, body: Row, other: Row) -> str:
+def _row_body(merged: dict, body: Row, other: Row | None) -> tuple[str, dict]:
+    """The merged row's line (no terminator) and its meta. A side's line that
+    already holds the merged values at the body side's indentation is kept
+    verbatim; else the body side's line is re-rendered."""
     meta = _merged_meta(merged, body, other)
     values = (merged["glyph"], merged["text"], meta)
     for row in (body, other):
-        if row.values() == values:
-            return row.body  # verbatim: that side's line already holds it
-    return wbs_parser._body(render_row(body.body + "\n", *values))
+        if row is not None and row.values() == values and row.indent() == body.indent():
+            return row.body, meta  # verbatim: that side's line already holds it
+    return wbs_parser._body(render_row(body.body + "\n", *values)), meta
 
 
 def _eol_name(eol: str) -> str:
@@ -441,8 +689,10 @@ def new_warnings(merged: str, o: str | None, t: str | None) -> list[str]:
 
 def merge_wbs(path: str, b: str | None, o: str | None, t: str | None,
               theirs: str) -> str:
-    """The merged WBS.md text of one path (None: absent side). Raises Refusal,
-    or NotMerged for a structure change Task 1 does not place."""
+    """The merged WBS.md text of one path. An absent side (None) is an empty
+    document, so a file added or deleted on one side is all rows added or
+    deleted there. Raises Refusal; MergeBug when the result would not
+    re-parse to the computed rows."""
     O = read_wbs(o, "here")
     T = read_wbs(t, f"on {theirs}")
     B = read_wbs(b, "in the merge base")
@@ -452,19 +702,15 @@ def merge_wbs(path: str, b: str | None, o: str | None, t: str | None,
         )
     eol = O.eol or T.eol or B.eol or "\n"
     _check_same_text(B, O, T, theirs)
-    merged = {
-        key: merge_row(key, B.by_key.get(key), O.by_key[key], T.by_key[key], theirs)
-        for key in O.by_key if key in T.by_key
-    }
-    preamble, placed = _layout(B, O, T, theirs)
-    out: list[str] = list(preamble)
-    for key, body in placed:
-        other = (T if body is O.by_key.get(key) else O).by_key[key]
-        out.append(_row_body(merged[key], body, other))
-        out.extend(body.trailer)
+    preamble = _whole(B.preamble, O.preamble, T.preamble, lambda: Refusal(
+        "the text before the first row differs on both sides"))
+    placed = _place(B, O, T, theirs)
+    rows, expect = _layout(B, O, T, placed, theirs)
+    out = list(preamble) + rows
     text = "".join(line + eol for line in out)
-    if out and O.open_end:
+    if out and (O if o else T).open_end:
         text = text[: -len(eol)]
+    _post_check(text, expect)
     added = new_warnings(text, o, t)
     if added:
         raise Refusal(f"the merged file would add the parser warning: {added[0]}")
@@ -522,6 +768,11 @@ def _merge_line(entry: dict, theirs: str, cite_re: str, context: dict) -> str | 
     b, o, t = (_read(f) for f in entry["sides"])
     folder = os.path.dirname(path)
     if kind == "wbs":
+        if o is None and t is None:
+            raise UsageError(
+                f"manifest line {entry['n']}: {path} is absent on both sides: "
+                "git's result stands, so the path is not merged"
+            )
         merged = merge_wbs(path, b, o, t, theirs)
         context[folder] = (b, o, t, merged)
         return merged
