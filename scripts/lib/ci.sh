@@ -116,7 +116,7 @@ _ci_unknown() { CI_LINE="CI UNKNOWN: $1: $2"; _CI_REASON="$2"; }
 # _CALL_RC (its exit code; 127 when timeout(1) is not on PATH), _CALL_ERRS (its
 # non-blank stderr lines) and _CALL_ERR (a bare reason: `timed out after Ns`, the
 # last of those lines, else `<cmd> exited <rc>`). Never fails. Shared by _ci_fetch,
-# mergemr.sh's backend calls and ship.sh's stacked-parent reads.
+# _call and ship.sh's stacked-parent reads.
 _ci_call() {
   local knob="$1" def="$2" errf; shift 2
   _CALL_OUT=""; _CALL_RC=0; _CALL_ERRS=""; _CALL_ERR=""
@@ -136,6 +136,21 @@ _ci_call() {
   esac
   [ "$errf" = /dev/null ] || rm -f "$errf"
   return 0
+}
+
+# _call <knob> <default> <cmd> [args...]: one bounded backend call (_ci_call: _CALL_OUT,
+# _CALL_RC, _CALL_ERR), CRs stripped from _CALL_OUT. Shared by mergemr.sh and
+# lib/depends.sh's depends_decide (#1092).
+_call() {
+  _ci_call "$@"
+  _CALL_OUT="${_CALL_OUT//$'\r'/}"
+}
+
+# _mr_state <script> <url>: one bounded mr-state read (_call) by the code backend
+# <script>; _ST is its output, blanks stripped and lowercased.
+_mr_state() {
+  _call DEVAGENT_MERGEMR_READ_SECS 20 "$1" mr-state "$2"
+  _ST="$(printf '%s' "$_CALL_OUT" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
 }
 
 # _ci_backend <project>: sets _CI_BACKEND to the project's code backend, CR-stripped

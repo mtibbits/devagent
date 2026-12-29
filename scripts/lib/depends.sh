@@ -9,7 +9,7 @@
 #
 # #78: self-source paths/io/config (DEVAGENT_ROOT from BASH_SOURCE, the #81
 # template_resolve.sh precedent) so this lib's path resolver works no matter how
-# the caller is wired. grep.sh/history.sh source only this file, so without this
+# the caller is wired: scripts/depends.sh sources this file first, and without this
 # `config_get_project_field`/`die` would be undefined and devdoc resolution would
 # silently fall back to $HOME/devdoc (Catalog B2 = A1). All three are safe to
 # source multiple times.
@@ -57,6 +57,133 @@ depends_list() {
       exit
     }
   ' "${file}"
+}
+
+# _depends_unknown <dep> <reason>: record that a read decided nothing about <dep>. The
+# first one is DEPS_STOP.
+_depends_unknown() {
+  DEPS_STATUS[$1]=unknown DEPS_REASON[$1]="$2"
+  [ -n "$DEPS_STOP" ] || DEPS_STOP="$2"
+}
+
+# depends_decide <project> <issue> [first-unknown] (#1092): is each dependency <issue>
+# records satisfied? The one decision behind the merge step's rule 7 (mergemr.sh) and
+# `depends.sh check`. For each dependency the first source that answers decides: (1) its
+# recorded PR (mr-state), (2) its linked PRs (one issue-mrs call per tracker repo; a
+# GitHub tracker only, as issue-mrs reads GitHub issue numbers), (3) its tracker issue
+# (state-class). Sets:
+#   DEPS_ORDER[]         the dependencies, in depends_list order
+#   DEPS_STATUS[<dep>]   satisfied | waiting | unknown (a read that decided nothing)
+#   DEPS_REASON[<dep>]   empty for satisfied, else one line of text
+# With first-unknown it returns right after the first read that decided nothing, with no
+# backend read after it, and two more globals have a meaning:
+#   DEPS_STOP            that read's reason, else empty
+#   DEPS_NO_CLASS        its dependency, when the tracker has no state-class (exit 78 or
+#                        2), which no retry changes; else empty
+# A dependency it did not reach has no status, so only the word `satisfied` satisfies.
+# Only the github code backend is decided (as rule 7): on any other every dependency is
+# unknown. An issue with no dependencies reads no config and no backend.
+#
+# A setter: call it bare, never in $(...), an `if` or left of `||`. It returns 0, prints
+# nothing and writes nothing. Needs lib/ci.sh, lib/state.sh and lib/transition.sh at
+# call time; this file does not source them, since ship.sh needs only the graph.
+# shellcheck disable=SC2034  # the DEPS_* globals are the return channel
+depends_decide() {
+  local project="$1" issue="$2" first="${3:-}"
+  local deps dep url rc script st repo n line cls why
+  local -A nums=() batch=() dep_of=() r_be=() r_repo=() r_num=()
+  declare -gA DEPS_STATUS=() DEPS_REASON=()
+  DEPS_ORDER=() DEPS_STOP="" DEPS_NO_CLASS=""
+  deps="$(depends_list "$project" "$issue")"
+  for dep in $deps; do DEPS_ORDER+=("$dep"); done
+  [ "${#DEPS_ORDER[@]}" -gt 0 ] || return 0
+
+  _ci_backend "$project"
+  script="$_CI_SCRIPT"
+  if [ "$_CI_BACKEND" != github ]; then
+    for dep in "${DEPS_ORDER[@]}"; do
+      _depends_unknown "$dep" "dependencies are not decided on the ${_CI_BACKEND:-(none)} code backend"
+    done
+    return 0
+  fi
+
+  for dep in "${DEPS_ORDER[@]}"; do
+    # rc 2 is a state file that cannot be read, which is not "no PR recorded".
+    rc=0; url="$(state_issue_get "$project" "$dep" mr_url 2>/dev/null)" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      _depends_unknown "$dep" "could not read $dep PR state: the state file cannot be read"
+      [ -z "$first" ] || return 0
+      continue
+    fi
+    url="${url//$'\r'/}"
+    if [ -n "$url" ]; then
+      _mr_state "$script" "$url"
+      if [ "$_CALL_RC" -ne 0 ]; then
+        _depends_unknown "$dep" "could not read $dep PR state: $_CALL_ERR"
+      else
+        case "$_ST" in
+          merged)     DEPS_STATUS[$dep]=satisfied DEPS_REASON[$dep]="" ;;
+          open|draft) DEPS_STATUS[$dep]=waiting   DEPS_REASON[$dep]="PR open" ;;
+          closed)     DEPS_STATUS[$dep]=waiting   DEPS_REASON[$dep]="PR closed unmerged" ;;
+          *) _depends_unknown "$dep" "could not read $dep PR state: unrecognised mr-state output '$_ST'" ;;
+        esac
+      fi
+      if [ -n "$first" ] && [ -n "$DEPS_STOP" ]; then return 0; fi
+      continue
+    fi
+    transition_route "$project" "$dep"
+    r_be[$dep]="$TR_BACKEND" r_repo[$dep]="$TR_REPO" r_num[$dep]="$TR_NUM"
+    if [ "$TR_BACKEND" = github ] && [ -n "$TR_REPO" ] && [[ "$TR_NUM" =~ ^[0-9]+$ ]]; then
+      nums[$TR_REPO]+=" $TR_NUM"
+      batch[$TR_REPO]+=", $dep"
+      dep_of["$TR_REPO#$TR_NUM"]="$dep"
+    fi
+  done
+
+  for repo in "${!nums[@]}"; do
+    # shellcheck disable=SC2086  # the numbers are digits only
+    _call DEVAGENT_MERGEMR_READ_SECS 20 "$script" issue-mrs "$repo" ${nums[$repo]}
+    if [ "$_CALL_RC" -ne 0 ]; then
+      line="could not read ${batch[$repo]#, } linked PRs: $_CALL_ERR"
+      for dep in ${batch[$repo]//,/ }; do _depends_unknown "$dep" "$line"; done
+      [ -z "$first" ] || return 0
+      continue
+    fi
+    while IFS=$'\t' read -r line n st; do
+      if [ "$line" != issue ] || [ -z "${dep_of["$repo#$n"]:-}" ]; then continue; fi
+      dep="${dep_of["$repo#$n"]}"
+      case "$st" in
+        merged)     DEPS_STATUS[$dep]=satisfied DEPS_REASON[$dep]="" ;;
+        open|draft) DEPS_STATUS[$dep]=waiting   DEPS_REASON[$dep]="PR open" ;;
+      esac
+    done <<<"$_CALL_OUT"
+  done
+
+  for dep in "${DEPS_ORDER[@]}"; do
+    [ -z "${DEPS_STATUS[$dep]:-}" ] || continue
+    if [ -z "${r_be[$dep]}" ] || [ -z "${r_repo[$dep]}" ]; then
+      _depends_unknown "$dep" "could not read $dep tracker state: no issue tracker configured"
+    else
+      _call DEVAGENT_MERGEMR_READ_SECS 20 "$(transition_backend_sh "${r_be[$dep]}")" state-class "${r_repo[$dep]}" "${r_num[$dep]}"
+      case "$_CALL_RC" in
+        0)
+          IFS=$'\t' read -r cls why <<<"$_CALL_OUT"
+          case "$cls" in
+            done) DEPS_STATUS[$dep]=satisfied DEPS_REASON[$dep]="" ;;
+            open|in_progress) DEPS_STATUS[$dep]=waiting DEPS_REASON[$dep]="open, no PR" ;;
+            ?*) [ "${why:--}" != - ] || why="$cls"
+                DEPS_STATUS[$dep]=waiting DEPS_REASON[$dep]="closed: $why" ;;
+            *) _depends_unknown "$dep" "could not read $dep tracker state: unrecognised state-class output" ;;
+          esac ;;
+        78|2)
+          [ -n "$DEPS_STOP" ] || DEPS_NO_CLASS="$dep"
+          _depends_unknown "$dep" "cannot read $dep tracker state on ${r_be[$dep]}" ;;
+        *) _depends_unknown "$dep" "could not read $dep tracker state: $_CALL_ERR" ;;
+      esac
+    fi
+    if [ -n "$first" ] && [ -n "$DEPS_STOP" ]; then return 0; fi
+  done
+  return 0
 }
 
 # depends_add <project> <dependent> <dependency>
