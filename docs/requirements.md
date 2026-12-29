@@ -276,7 +276,9 @@ tracker.
 - FR-12: devagent records that one issue depends on another, refuses a
   self-dependency or a cycle, and lists a project's dependency graph. Ship
   warns about unmerged dependencies, and refuses on request. Either issue
-  may be named by a bare number, including one not yet pulled.
+  may be named by a bare number, including one not yet pulled. A read-only
+  check says, by the merge step's own rule, whether each dependency of an
+  issue is satisfied, waiting or could not be read.
   {refines: SR-1}
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a

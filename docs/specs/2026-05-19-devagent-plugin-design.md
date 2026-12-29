@@ -2296,6 +2296,7 @@ omits.
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
 | `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps. A bare number with no local dir names the default source's issue (#1098) |
+| `/devagent:depends check <issue> [--origin\|--fork]` | Read-only (#1092): one `<dep><TAB><status><TAB><reason>` row per recorded dependency, `satisfied`, `waiting` or `unknown`, decided by the function mergemr's rule 7 uses (`depends_decide`). Exits 0 when every row is `satisfied` or there are none, else 3. Rows, reasons and the other exits: `commands/depends.md` |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
 | `/devagent:history [project] [issue [--origin\|--fork]]` | Concatenated log view |
@@ -2616,7 +2617,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   later re-reads the PR. mergetoall (19) holds on pending CI before mergemr
   runs, so an `--auto` chain reaches mergemr only with mergetoall `[-]` or
   CI green. Knobs: `DEVAGENT_MERGEMR_READ_SECS` (20 s, each PR or dependency
-  read, and rule 14's behind read, #1077) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
+  read, `depends.sh check`'s included, and rule 14's behind read, #1077) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
   `DEVAGENT_MERGEMR_FETCH_SECS` (20 s) bounds rule 14's base fetch (#1125);
   `DEVAGENT_REBASELINE_FETCH_SECS` (20 s) bounds `rebaseline.sh`'s base fetch
   and `preship-verified-head.sh forward`'s.
@@ -6422,10 +6423,11 @@ lowercased with `_` as a space (`completed`, `not planned`), or `-` when
 there is none. GitHub makes one `gh issue view --json
 number,state,stateReason,labels` call. Exit `0` is success; `1` a CLI
 failure or bad arguments, never `2`; `5` an unrecognised state or
-unreadable JSON; `78` and `2` mean "no state lookup". The merge step
-(`mergemr.sh`, step 20) is its only caller: a dependency whose class is
-`done` is satisfied, `open`/`in_progress` waits `open, no PR`, anything else
-waits `closed: <reason>`.
+unreadable JSON; `78` and `2` mean "no state lookup". Its one
+caller is `depends_decide` (`scripts/lib/depends.sh`), for the merge step
+(`mergemr.sh`, step 20) and `depends.sh check` (#1092): a dependency whose
+class is `done` is satisfied, `open`/`in_progress` waits `open, no PR`,
+anything else waits `closed: <reason>`.
 
 **The disk backend (#1009).** `scripts/issue/disk.sh` answers this contract
 from `<N>.md` files in one folder, with no account and no network; the file
@@ -7117,8 +7119,9 @@ lookup"; `1` is a transport or CLI failure or bad arguments (never `2`),
 `3` an authentication failure (HTTP 401/403) and `5` an unrecognised
 record, non-JSON, a repeated page cursor or a full GitLab page. Any exit
 but `0`, `2` and `78` aborts the `wbs update` MR phase (§13.2).
-Three callers read the verb: `wbs update` and `mergemr` read the `issue`
-lines, and `milestones` (§13.5) reads the `mr` lines, URL and base included.
+Four callers read the verb: `wbs update`, `mergemr` and `depends.sh check`
+(#1092) read the `issue` lines, and `milestones` (§13.5) reads the `mr`
+lines, URL and base included.
 
 `mr-checks` MAY be implemented (#782; GitHub does). It reports the MR's
 state, the head SHA as the forge reports it, and one line per check,
