@@ -451,7 +451,7 @@ _door() {
   [ -z "$output" ]
   [ "$stderr" = 'deps.sh: cannot check the ## Dependencies block (deps-block.py exit 1)' ]
 
-  sed -i 's/^source_dir/default_issue_source = "upstream"\nsource_dir/' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.default_issue_source upstream
   _door check --slug idea
   [ "$status" -eq 1 ]
   [[ "$stderr" == *'default_issue_source must be "origin" or "fork"'* ]]

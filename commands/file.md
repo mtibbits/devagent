@@ -158,7 +158,11 @@ names a source with no `backend`, STOP and report the key —
 
    A draft with no block, an epic's included, is filed, with
    `file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies`
-   on stderr. Check a draft first with `scripts/capture/deps.sh check --slug <slug>`.
+   on stderr. To check a draft without filing it:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug <slug>
+   ```
 
    **Tier proposal (#1101).** When `Captures/<slug>/tiers.toml` exists
    (capture's *Propose model tiers* step writes it):
