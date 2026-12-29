@@ -95,10 +95,6 @@ def check(baseline):
             bad = tools & (CEILING - own)
             if bad:
                 errs.append(f"runs[{i}]: interactive background PASS carries {sorted(bad)}")
-            # An Agent-tool dispatch gets the session's hand-back tool; the rc-2
-            # skill fork (dispatch: skill-fork) does not, by measurement.
-            if r.get("dispatch", "agent") == "agent" and "SubagentHandback" not in tools:
-                errs.append(f"runs[{i}]: interactive Agent-tool background PASS lacks SubagentHandback")
     if "linux" not in background_hosts:
         errs.append("no linux interactive background run")
     for i, c in enumerate(baseline.get("controls", []) or []):

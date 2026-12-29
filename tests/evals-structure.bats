@@ -173,10 +173,11 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "#1220 the record check accepts a skill-fork PASS without SubagentHandback and rejects path or session-id labels, a PASS without Read, and a pass_rate that does not match the runs" {
+@test "#1220 the record check accepts a PASS without SubagentHandback and rejects path or session-id labels, a PASS without Read, and a pass_rate that does not match the runs" {
   # Synthetic records through the same helper the baseline test uses. The rc-2
   # core-* skill fork runs as an interactive background child yet gets no
-  # SubagentHandback (measured at #1220, U3); an Agent-tool dispatch must have it.
+  # SubagentHandback (measured at #1220, U3). An Agent-tool dispatch gets it in some
+  # sessions and not in others since CC 2.1.347 (#1358), so it is recorded, not required.
   run python3 - "$BATS_TEST_DIRNAME/helpers" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -195,8 +196,8 @@ fork = run(dispatch="skill-fork", resolved_tools=["Bash", "Read", "ToolSearch"])
 errs = []
 fork_errs = check(base(fork))
 if fork_errs: errs.append(f"skill-fork PASS rejected: {fork_errs}")
-if not check(base(run(resolved_tools=["Bash", "Read", "ToolSearch"]))):
-    errs.append("Agent-tool PASS without SubagentHandback accepted")
+agent_errs = check(base(run(resolved_tools=["Bash", "Read", "ToolSearch"])))
+if agent_errs: errs.append(f"Agent-tool PASS without SubagentHandback rejected: {agent_errs}")
 # Every label below is fabricated; none comes from a real run.
 for label in (r"C:\Users\x\.claude\projects\p\s.jsonl", "host 00000000-0000-4000-8000-000000000000",
               "/home/x/raw/run"):
