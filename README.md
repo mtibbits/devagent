@@ -229,10 +229,11 @@ There is nothing to configure.
 
 - **Permission prompts.** In the default permission mode a newer Claude Code than
   the version this README names asks you to approve the commands and the file reads
-  that the planner or the checker makes after the matcher has replied. Approve them,
-  or use auto mode, which does not ask; `claude -p` does not either. When you decline
-  the read of a matched-entries file, improve stops, and a draft lists no matches;
-  that read is not tried again.
+  that the planner or the checker makes after the matcher has replied. When a refused
+  reply makes them start the matcher a second time, it asks about that matcher's page
+  reads too, one for each page. Approve them, or use auto mode, which does not ask;
+  `claude -p` does not either. When you decline the read of a matched-entries file,
+  improve stops, and a draft lists no matches; that read is not tried again.
 - **What stays on disk.** The matched entries stay in
   `~/.claude/devagent/state/pothole-pages/` for 24 hours; the next run after that
   removes them. The register's pages and the copies of the issue and the plan go

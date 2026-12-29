@@ -324,6 +324,7 @@ _planned_route() {
 @test "#1358 the README names the prompt, its remedy, and where the matched entries stay" {
   _in 'the README' "$(_section "$R/README.md" '## The pothole matcher' | _flat)" \
     'asks you to approve the commands and the file reads' 'or use auto mode' \
+    "start the matcher a second time, it asks about that matcher's page reads too" \
     'improve stops, and a draft lists no matches; that read is not tried again' \
     'The match is tried twice, except after a declined read.' \
     '`~/.claude/devagent/state/pothole-pages/` for 24 hours' 'With a small register that saves little'
