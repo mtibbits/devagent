@@ -207,6 +207,7 @@ long-run.bats 20
 longrun-sweep.bats 10
 longrun-wsl.bats 10
 marker-files.bats 2
+matcher-only-guard.bats 3
 mawk-portability.bats 2
 merge-forward-config.bats 26
 merge-forward.bats 87
