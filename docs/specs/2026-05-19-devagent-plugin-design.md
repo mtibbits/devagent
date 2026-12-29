@@ -105,7 +105,11 @@ devAgent/
 │                            #   #1221: + plan-drafter, the step-2 planner the draft dispatch
 │                            #   contract names: a WRITING agent (`tools:` = the checkers' list
 │                            #   + Write, Edit), with no model, effort or disallowedTools line.
-├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352); hooks.json
+│                            #   #1358: + pothole-matcher (`tools:` Read and SubagentHandback),
+│                            #   which plan-improver and plan-drafter start with the Agent tool
+│                            #   that only those two have (§5.2; limited by §8.1's matcher-only-guard.sh).
+├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352),
+│                            #   matcher-only-guard.sh (always on, #1358); hooks.json (§8.1)
 ├── libexec/                 # #932: long-run.sh, the long-run wrapper (§7.3). Outside scripts/ on purpose:
 │                            #   the `scripts/*` grants of every command and skill must not reach a
 │                            #   script that runs any command
@@ -192,6 +196,7 @@ devAgent/
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
+│   │   pothole-pages.sh (#1358; lib/pothole_pages.py) — cuts the pothole register into coded pages for the matcher and checks its reply (§5.2),
 │   │   issue-context.sh (#751) — one issue's tree, branch, baseline and pending comments, for every model-run step (§7.5), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
@@ -1543,25 +1548,46 @@ its class: `--class improve`, `--class review` (the `<B> blocking` count line)
 or `--class redmr` (the Summary count line and its tagged headings), each with
 `--kind full|recheck` and, on a re-check, `--prev` and its ledger.
 
-**The register line** (#1355). The improver and the planner read the pothole
-register whole and say so in one line, at the start of its line: the improver
+**The register line** (#1355, #1358). The improver and the planner say how the
+pothole register was checked in one line, at the start of its line: the improver
 right after the count line under `## Summary`, the planner first in the plan's
-`## Potholes considered`. Its two forms are
+`## Potholes considered`. Its three forms are
 
+    Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>
     Pothole register: read whole, <N> entries
     Pothole register: not read whole: <reason>
 
-`<N>` counts the register's lines that start `- `. The second form also covers a
-register that could not be resolved. The line is the agent's statement, not proof.
-A planner that could not read it all marks its matches incomplete and finishes the
-plan. An improver that could not stops the pothole tripwire. The lint requires
+`<N>` counts the register's lines that start `- `.
+
+*Matched* is the normal form (#1358). `pothole-pages.sh write` takes a snapshot of
+the resolved register, cuts it into pages of at most 28,000 characters, whole
+entries only, gives each entry an id and ends each page with a random code. The
+caller starts `devagent:pothole-matcher` on them, on the caller's own model. The
+matcher reads every page and replies with the ids that fit and every page's code.
+`pothole-pages.sh check` refuses a reply with a missing or wrong code, an unknown
+or repeated id or a wrong count; otherwise it writes the matched entries, whole,
+to files that the caller reads and judges, and prints the line. After a refusal,
+or a matcher that did not return, the caller starts again once. A second failure
+gives the third form, `the matcher failed twice: <reason>`. `check` removes the
+pages; the matched entries, and a run that was never checked, stay under
+`$(devagent_home)/state/pothole-pages/` until the first `write` after 24 hours.
+Limits: a code shows that a page was opened, not that it was judged well; the
+lint does not look up the run behind a line; the matcher can miss an entry that
+fits, as a reader of the whole register can (measured on #1358).
+
+*Read whole* is the fallback where no agent can be started (no Agent tool, or
+nested agents not available): the caller reads the register itself. *Not read
+whole* also covers a register that could not be resolved. Those two are the
+agent's statement, not proof. A planner whose matcher failed twice lists no
+matches, one that read only part marks its matches incomplete, and both finish
+the plan. An improver in either case stops the pothole tripwire. The lint requires
 exactly one such line, inside `## Summary`, in an improve report of `--kind full`;
 a re-check reads no register and needs none. A report adopted before the line
 existed has none either, so improve passes `--adopted` whenever it lints an
 adopted report again (on a resume, for an at-once answer, and for the cap
 question's counts), and the flag drops only this requirement; a first adoption
 never passes it, and a `--prev` report is never checked for the line. For the
-second form the lint passes and prints `bugs=<B> register=partial`. Improve
+`not read whole` form the lint passes and prints `bugs=<B> register=partial`. Improve
 then stops before the run is recorded: it runs `--retire improve`, leaves a STUCK
 with the reason when unattended, and stops. No round was recorded, so
 `checklist-round.sh status` still says `kind=full` and the next start dispatches
@@ -2137,10 +2163,10 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 |---|---|---|---|
 | 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716). Last, the screen (#717): one isolated, tool-less `claude -p` call on the policy's `screen_model`, which can only add a quarantine (`screen`, `screen-failed`) and leaves `screen.md` |
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
-| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
+| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; the entries of the pothole register that fit come from `devagent:pothole-matcher` (#1358, §5.2); writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan; then the split rules (§13.9, #1318), which can hold the issue on a question or, on the answer `split-by-hand`, mark the step `[!]` |
-| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; a first run that did not read the whole register stops the step before it is recorded (#1355, §5.2); the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
+| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register through `devagent:pothole-matcher` (#1358, §5.2). A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; a first run whose register line says `not read whole` stops the step before it is recorded (#1355, §5.2); the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
 | 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); an issue with a recorded worktree is branched in that tree, never in `source_dir`, and a dead, dirty or other-branch one is refused (#944); `superpowers:using-git-worktrees` |
@@ -4048,7 +4074,9 @@ the agent, attempt a Write, and confirm the Write/Edit TOOLS are absent from the
 fork's schema (a structural refusal — measured as tool-denial, not "cannot
 write", since Bash is retained per the #529 residual below), and that under
 the agent's `tools:` allowlist (#1220) Artifact, Agent and Skill are absent too
-while Bash and Read remain. This gate is
+while Bash and Read remain. One exception (#1358): plan-improver and plan-drafter
+have Agent, to start `devagent:pothole-matcher`; §8.1's `matcher-only-guard.sh`
+refuses them every other agent. This gate is
 MECHANIZED as the `evals/smoke/` rungs (#530: `binding-honoured` +
 `disallowed-tools-enforced` + `model-routing-observable`, run every CC
 upgrade/plugin reinstall); the rung `measured` fields are the normative
@@ -4104,7 +4132,7 @@ skill files, summarized here so the mechanism is discoverable:
   `<issue-dir>/intent.md` (goals / constraints / rejected alternatives /
   answers), never pasted as conversation. Every planner dispatch uses the
   `devagent:plan-drafter` agent (#1221), whose `tools:` allowlist drops the
-  session's other tool schemas. Because a dispatched planner
+  session's other tool schemas; it keeps Agent for the pothole matcher alone (#1358). Because a dispatched planner
   cannot ask the operator, it uses the two-round **question-return
   protocol** (writes `## Open questions`, the main session answers into
   `intent.md`, bounded at two rounds then inline fallback). This protocol
@@ -5412,7 +5440,8 @@ behavior, enforce with a hook*). Adding a hook EXTENDS `hooks.json`, never repla
 - **Fail-open.** exit 0 = allow, exit 2 = deny. Every error / unreadable / timeout /
   uncertain path returns the fail-safe (allow); ONLY a confirmed match denies. No
   `set -e` in a hook.
-- **Opt-in, default-off.** Gated by a `[defaults].<key>` / `[project.<active>].<key>`
+- **Opt-in, default-off**, with one exception, `matcher-only-guard.sh` (#1358, below).
+  Gated by a `[defaults].<key>` / `[project.<active>].<key>`
   config bool (`hook_enabled`, env-pin > pointer per #433, anchored-strict per #432);
   absent/unreadable ⇒ disabled. Enabling one never changes behavior for a
   non-opted-in session. git-guard.sh's `git_guard` is the reference gate. The four
@@ -5477,6 +5506,18 @@ never string comparison); moving it is not part of #944.
   `c://x` is not under `c:/x` in the fallback. The walk stops after 64
   candidates and answers not under. On a POSIX host rule (1) also rewrites a `\`
   inside a directory name, so the walk can start from a different directory.
+
+**Registered hook, always on:**
+- `matcher-only-guard.sh` (no config key, #1358) — PreToolUse/Agent; when the caller
+  is `devagent:plan-improver` or `devagent:plan-drafter`, denies every agent but
+  `devagent:pothole-matcher`. It leaves every other caller alone, the main session
+  included, so it has no key, no stamp and no override. An input that names neither
+  caller is allowed before any parse. Fail-open as every hook is, and the gap is
+  accepted: when it crashes, is missing or times out, when the user turns hooks off,
+  or when `python3` is not on PATH, only the two agents' instructions hold the limit.
+  `onFailure` stays unset, because a broken hook would then refuse every Agent call of
+  the session. It matches the Agent tool only: a Bash command that starts `claude` is
+  not seen.
 
 **Registered hooks (opt-in, default-off):**
 - `git-guard.sh` (`git_guard`, #352) — PreToolUse/Bash; denies reflexive destructive

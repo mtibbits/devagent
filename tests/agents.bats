@@ -433,6 +433,11 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
   awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF "$name"
   # shellcheck disable=SC2016  # literal backticks: the spec table's code span
   grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF "devagent:$name"
+  # #1358: the matcher and its hook joined the tree; steps 2 and 5 name the matcher.
+  awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF 'pothole-matcher'
+  awk '/^├── hooks\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF 'matcher-only-guard.sh'
+  grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF 'devagent:pothole-matcher'
+  grep -E '^\| 5 \| `/devagent:improve` ' "$spec" | grep -qF 'devagent:pothole-matcher'
   # The step table and the thinking-steps bullet.
   run grep -c "devagent:$name" "$spec"
   [ "$output" -ge 2 ]

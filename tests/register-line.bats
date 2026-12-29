@@ -318,6 +318,29 @@ _planned_route() {
     'before the run is recorded' '`--retire improve`' 'a new first run'
 }
 
+@test "#1358 the spec states the third form and the always-on hook" {
+  local spec="$R/docs/specs/2026-05-19-devagent-plugin-design.md" five eight
+  five="$(awk '/^### 5\.2/{on=1; print; next} on && /^### /{exit} on' "$spec" | _flat)"
+  _in 'spec §5.2' "$five" "$MATCH_FORM" '`devagent:pothole-matcher`' 'the matcher failed twice: <reason>' \
+    'a code shows that a page was opened' 'does not look up the run behind a line'
+  eight="$(awk '/^### 8\.1/{on=1; print; next} on && /^### /{exit} on' "$spec" | _flat)"
+  _in 'spec §8.1' "$eight" '**Registered hook, always on:** - `matcher-only-guard.sh`' '`onFailure` stays unset' \
+    'a Bash command that starts `claude` is not seen' 'with one exception, `matcher-only-guard.sh`'
+  _in 'the requirements' "$(_flat "$R/docs/requirements.md")" 'FR-154: An always-on hook refuses the plan improver and the planner every agent but the pothole matcher'
+}
+
+@test "#1358 the README names the prompt, its remedy, and where the matched entries stay" {
+  _in 'the README' "$(_section "$R/README.md" '## The pothole matcher' | _flat)" \
+    'asks you to approve the script call' 'or use auto mode' \
+    '`~/.claude/devagent/state/pothole-pages/` for 24 hours' 'With a small register that saves little'
+}
+
+@test "#1358 a changelog entry describes the matcher" {
+  local cl
+  cl="$(changelog_text "$R")"
+  [ -n "$(_cl_entry '(#1358)' 'devagent:pothole-matcher' 'always on' 'restart' <<< "$cl")" ]
+}
+
 @test "#1355 a changelog entry describes the change" {
   local cl
   cl="$(changelog_text "$R")"
