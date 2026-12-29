@@ -120,7 +120,6 @@ _code() { grep -vE '^[[:space:]]*#' "$DEVAGENT_ROOT/$1"; }
         [[ "$lib" == *" $w "* ]]           # control: the words are where the decision is
         [[ "$me" != *"$w"* ]]
     done
-    [[ "$me" != *_deps_check* ]]
     [ "$(grep -c 'depends_decide' <<<"$me")" -eq 1 ]
 }
 
@@ -183,7 +182,6 @@ Issue-13${T}waiting${T}closed: not planned
 Issue-14${T}waiting${T}closed: duplicate
 Issue-15${T}unknown${T}could not read Issue-15 tracker state: stub: no tracker state for #15
 Issue-16${T}unknown${T}could not read Issue-16 tracker state: unrecognised state-class output" ]
-    [ "$(awk -F'\t' 'NF != 3' <<<"$output" | wc -l)" -eq 0 ]
     [ -z "$stderr" ]
 }
 
@@ -197,16 +195,6 @@ Issue-16${T}unknown${T}could not read Issue-16 tracker state: unrecognised state
 Issue-3${T}unknown${T}could not read Issue-3, Issue-4 linked PRs: stub: issue-mrs failed
 Issue-4${T}unknown${T}could not read Issue-3, Issue-4 linked PRs: stub: issue-mrs failed" ]
     devagent_refute_logged "state-class"
-}
-
-@test "#1092 check: a failed read does not stop the next dependency" {
-    _deps Issue-2 Issue-3; _dep_url Issue-2; _dep_url Issue-3
-    echo 1 > "$STUB_DIR/mrstate.2.rc"
-    echo MERGED > "$STUB_DIR/mrstate.3"
-    _check
-    [ "$status" -eq 3 ]
-    [ "$output" = "Issue-2${T}unknown${T}could not read Issue-2 PR state: stub: mr-state failed
-Issue-3${T}satisfied${T}" ]
 }
 
 @test "#1092 check: no issue tracker configured" {

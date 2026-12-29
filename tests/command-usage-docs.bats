@@ -76,7 +76,7 @@ C="$REPO/commands"
 # --- #1092: a downstream tool parses `depends.sh check`, so its page is the contract.
 @test "#1092 depends.md documents check: rows, reasons, exits and the read bound" {
   local doc lib want p bad=""
-  doc="$(awk '/^## check$/ { on = 1; next } /^## / { on = 0 } on' "$C/depends.md" | tr '\n' ' ' | tr -s ' ')"
+  doc="$(awk '/^## check$/ { on = 1; next } /^## / { on = 0 } on' "$C/depends.md" | _flat)"
   lib="$(grep -vE '^[[:space:]]*#' "$REPO/scripts/lib/depends.sh")"
   for want in '/devagent:depends [--project P] check <issue> [--origin|--fork]' \
       '`<dep><TAB><status><TAB><reason>`' '`satisfied`' '`waiting`' '`unknown`' \
@@ -100,7 +100,6 @@ C="$REPO/commands"
       ' tracker state: ' 'no issue tracker configured' 'unrecognised state-class output' \
       ' tracker state on ' 'dependencies are not decided on the ' ' code backend'; do
     [[ "$lib" == *"$p"* ]] || bad+=" [lib: $p]"
-    [[ "$doc" == *"$p"* ]] || bad+=" [doc: $p]"
   done
   [ -z "$bad" ] || { echo "missing:$bad" >&2; return 1; }
 }

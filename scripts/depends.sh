@@ -78,9 +78,7 @@ fi
 # #1098: an optional source flag right after an issue (a bare number only).
 _is_src_flag() { [ "$1" = --origin ] || [ "$1" = --fork ]; }
 
-# #1092: `check`. It writes nothing, and prints one `<dep><TAB><status><TAB><reason>` row
-# per dependency: exit 0 when every row is satisfied (or there is none), else 3. Usage is
-# settled first, since the trust check can make a call.
+# #1092: `check`. Usage is settled first, since the trust check can make a call.
 if [ "${ARGS[0]}" = "check" ]; then
   if [ "${#ARGS[@]}" -lt 2 ] || [ "${#ARGS[@]}" -gt 3 ]; then usage; fi
   if [ "${#ARGS[@]}" -eq 3 ] && ! _is_src_flag "${ARGS[2]}"; then usage; fi
@@ -94,7 +92,7 @@ if [ "${ARGS[0]}" = "check" ]; then
     *) printf 'depends: expected "check <issue>" got: %s\n' "${ARGS[*]}" >&2; usage ;;
   esac
   # shellcheck source=/dev/null
-  . "${SCRIPT_DIR}/lib/ci.sh"
+  for lib in ci transition; do . "${SCRIPT_DIR}/lib/$lib.sh"; done
 # At column 0: the entry-point censuses grep for these calls anchored. The marker-only
 # guard is deliberate: in trust scope quarantine_guard can re-apply the label and write
 # the marker, and this verb only reads.

@@ -59,11 +59,11 @@ depends_list() {
   ' "${file}"
 }
 
-# _depends_unknown <dep> <reason>: record that a read decided nothing about <dep>. The
-# first one is DEPS_STOP.
-_depends_unknown() {
-  DEPS_STATUS[$1]=unknown DEPS_REASON[$1]="$2"
-  [ -n "$DEPS_STOP" ] || DEPS_STOP="$2"
+# _depends_set <dep> <status> [<reason>]: record what was decided about <dep>. The
+# reason of the first `unknown` is DEPS_STOP.
+_depends_set() {
+  DEPS_STATUS[$1]="$2" DEPS_REASON[$1]="${3:-}"
+  if [ "$2" = unknown ] && [ -z "$DEPS_STOP" ]; then DEPS_STOP="$3"; fi
 }
 
 # depends_decide <project> <issue> [first-unknown] (#1092): is each dependency <issue>
@@ -93,16 +93,16 @@ depends_decide() {
   local deps dep url rc script st repo n line cls why
   local -A nums=() batch=() dep_of=() r_be=() r_repo=() r_num=()
   declare -gA DEPS_STATUS=() DEPS_REASON=()
-  DEPS_ORDER=() DEPS_STOP="" DEPS_NO_CLASS=""
+  DEPS_STOP="" DEPS_NO_CLASS=""
   deps="$(depends_list "$project" "$issue")"
-  for dep in $deps; do DEPS_ORDER+=("$dep"); done
+  read -ra DEPS_ORDER <<<"$deps"
   [ "${#DEPS_ORDER[@]}" -gt 0 ] || return 0
 
   _ci_backend "$project"
   script="$_CI_SCRIPT"
   if [ "$_CI_BACKEND" != github ]; then
     for dep in "${DEPS_ORDER[@]}"; do
-      _depends_unknown "$dep" "dependencies are not decided on the ${_CI_BACKEND:-(none)} code backend"
+      _depends_set "$dep" unknown "dependencies are not decided on the ${_CI_BACKEND:-(none)} code backend"
     done
     return 0
   fi
@@ -110,34 +110,28 @@ depends_decide() {
   for dep in "${DEPS_ORDER[@]}"; do
     # rc 2 is a state file that cannot be read, which is not "no PR recorded".
     rc=0; url="$(state_issue_get "$project" "$dep" mr_url 2>/dev/null)" || rc=$?
-    if [ "$rc" -eq 2 ]; then
-      _depends_unknown "$dep" "could not read $dep PR state: the state file cannot be read"
-      [ -z "$first" ] || return 0
-      continue
-    fi
     url="${url//$'\r'/}"
-    if [ -n "$url" ]; then
+    if [ "$rc" -eq 2 ]; then
+      _depends_set "$dep" unknown "could not read $dep PR state: the state file cannot be read"
+    elif [ -n "$url" ]; then
       _mr_state "$script" "$url"
-      if [ "$_CALL_RC" -ne 0 ]; then
-        _depends_unknown "$dep" "could not read $dep PR state: $_CALL_ERR"
-      else
-        case "$_ST" in
-          merged)     DEPS_STATUS[$dep]=satisfied DEPS_REASON[$dep]="" ;;
-          open|draft) DEPS_STATUS[$dep]=waiting   DEPS_REASON[$dep]="PR open" ;;
-          closed)     DEPS_STATUS[$dep]=waiting   DEPS_REASON[$dep]="PR closed unmerged" ;;
-          *) _depends_unknown "$dep" "could not read $dep PR state: unrecognised mr-state output '$_ST'" ;;
-        esac
+      case "$_CALL_RC:$_ST" in
+        0:merged)       _depends_set "$dep" satisfied ;;
+        0:open|0:draft) _depends_set "$dep" waiting "PR open" ;;
+        0:closed)       _depends_set "$dep" waiting "PR closed unmerged" ;;
+        0:*) _depends_set "$dep" unknown "could not read $dep PR state: unrecognised mr-state output '$_ST'" ;;
+        *)   _depends_set "$dep" unknown "could not read $dep PR state: $_CALL_ERR" ;;
+      esac
+    else
+      transition_route "$project" "$dep"
+      r_be[$dep]="$TR_BACKEND" r_repo[$dep]="$TR_REPO" r_num[$dep]="$TR_NUM"
+      if [ "$TR_BACKEND" = github ] && [ -n "$TR_REPO" ] && [[ "$TR_NUM" =~ ^[0-9]+$ ]]; then
+        nums[$TR_REPO]+=" $TR_NUM"
+        batch[$TR_REPO]+=", $dep"
+        dep_of["$TR_REPO#$TR_NUM"]="$dep"
       fi
-      if [ -n "$first" ] && [ -n "$DEPS_STOP" ]; then return 0; fi
-      continue
     fi
-    transition_route "$project" "$dep"
-    r_be[$dep]="$TR_BACKEND" r_repo[$dep]="$TR_REPO" r_num[$dep]="$TR_NUM"
-    if [ "$TR_BACKEND" = github ] && [ -n "$TR_REPO" ] && [[ "$TR_NUM" =~ ^[0-9]+$ ]]; then
-      nums[$TR_REPO]+=" $TR_NUM"
-      batch[$TR_REPO]+=", $dep"
-      dep_of["$TR_REPO#$TR_NUM"]="$dep"
-    fi
+    if [ -n "$first" ] && [ -n "$DEPS_STOP" ]; then return 0; fi
   done
 
   for repo in "${!nums[@]}"; do
@@ -145,7 +139,7 @@ depends_decide() {
     _call DEVAGENT_MERGEMR_READ_SECS 20 "$script" issue-mrs "$repo" ${nums[$repo]}
     if [ "$_CALL_RC" -ne 0 ]; then
       line="could not read ${batch[$repo]#, } linked PRs: $_CALL_ERR"
-      for dep in ${batch[$repo]//,/ }; do _depends_unknown "$dep" "$line"; done
+      for dep in ${batch[$repo]//,/ }; do _depends_set "$dep" unknown "$line"; done
       [ -z "$first" ] || return 0
       continue
     fi
@@ -153,8 +147,8 @@ depends_decide() {
       if [ "$line" != issue ] || [ -z "${dep_of["$repo#$n"]:-}" ]; then continue; fi
       dep="${dep_of["$repo#$n"]}"
       case "$st" in
-        merged)     DEPS_STATUS[$dep]=satisfied DEPS_REASON[$dep]="" ;;
-        open|draft) DEPS_STATUS[$dep]=waiting   DEPS_REASON[$dep]="PR open" ;;
+        merged)     _depends_set "$dep" satisfied ;;
+        open|draft) _depends_set "$dep" waiting "PR open" ;;
       esac
     done <<<"$_CALL_OUT"
   done
@@ -162,23 +156,23 @@ depends_decide() {
   for dep in "${DEPS_ORDER[@]}"; do
     [ -z "${DEPS_STATUS[$dep]:-}" ] || continue
     if [ -z "${r_be[$dep]}" ] || [ -z "${r_repo[$dep]}" ]; then
-      _depends_unknown "$dep" "could not read $dep tracker state: no issue tracker configured"
+      _depends_set "$dep" unknown "could not read $dep tracker state: no issue tracker configured"
     else
       _call DEVAGENT_MERGEMR_READ_SECS 20 "$(transition_backend_sh "${r_be[$dep]}")" state-class "${r_repo[$dep]}" "${r_num[$dep]}"
       case "$_CALL_RC" in
         0)
           IFS=$'\t' read -r cls why <<<"$_CALL_OUT"
           case "$cls" in
-            done) DEPS_STATUS[$dep]=satisfied DEPS_REASON[$dep]="" ;;
-            open|in_progress) DEPS_STATUS[$dep]=waiting DEPS_REASON[$dep]="open, no PR" ;;
+            done) _depends_set "$dep" satisfied ;;
+            open|in_progress) _depends_set "$dep" waiting "open, no PR" ;;
             ?*) [ "${why:--}" != - ] || why="$cls"
-                DEPS_STATUS[$dep]=waiting DEPS_REASON[$dep]="closed: $why" ;;
-            *) _depends_unknown "$dep" "could not read $dep tracker state: unrecognised state-class output" ;;
+                _depends_set "$dep" waiting "closed: $why" ;;
+            *) _depends_set "$dep" unknown "could not read $dep tracker state: unrecognised state-class output" ;;
           esac ;;
         78|2)
           [ -n "$DEPS_STOP" ] || DEPS_NO_CLASS="$dep"
-          _depends_unknown "$dep" "cannot read $dep tracker state on ${r_be[$dep]}" ;;
-        *) _depends_unknown "$dep" "could not read $dep tracker state: $_CALL_ERR" ;;
+          _depends_set "$dep" unknown "cannot read $dep tracker state on ${r_be[$dep]}" ;;
+        *) _depends_set "$dep" unknown "could not read $dep tracker state: $_CALL_ERR" ;;
       esac
     fi
     if [ -n "$first" ] && [ -n "$DEPS_STOP" ]; then return 0; fi
