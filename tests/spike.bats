@@ -279,6 +279,7 @@ PY2
     [ "${lines[-1]}" = "$(_wt_root)/issue-1-spike" ]           # stdout still ends with the path
     [[ "$output" != *"could not refresh"* ]]
     [ "$(git -C "${lines[-1]}" rev-parse HEAD)" = "$held" ]
+    # shellcheck disable=SC2154  # $stderr is set by run --separate-stderr
     [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' ("*"using the last-known commit ${held:0:7} "* ]]
     [[ "$stderr" == *"to use newer commits, re-run this step once 'origin' answers"* ]]
 }

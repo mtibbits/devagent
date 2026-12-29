@@ -1300,7 +1300,9 @@ _origin_moves() {
 # _step8_apart: _step8 with stdout in $output and stderr in $stderr.
 _step8_apart() {
     run --separate-stderr "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
-    echo "$output"; echo "$stderr"
+    echo "$output"
+    # shellcheck disable=SC2154  # $stderr is set by run --separate-stderr
+    echo "$stderr"
 }
 
 @test "#843 a dead remote with origin/main in the clone: cut at the last-known commit, with a warning" {
