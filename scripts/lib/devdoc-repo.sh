@@ -669,13 +669,11 @@ _devdoc_sync_entry() {
     done
     # 5. Each merged register passes potholes_file_check, adding no violation (Issue-915).
     for p in "${eset[@]}"; do
-        case "$p" in
-            templates/potholes.md|*/templates/potholes.md)
-                if ! _dse_register "$p"; then
-                    if [ -n "${conf[$p]+x}" ]; then _dse_refuse "$_DSE_WHY"; return 1; fi
-                    continue                         # merged cleanly by git: git's blob stays
-                fi ;;
-        esac
+        _dse_kind "$p"
+        if [ "$_DSE_K" = potholes ] && ! _dse_register "$p"; then
+            if [ -n "${conf[$p]+x}" ]; then _dse_refuse "$_DSE_WHY"; return 1; fi
+            continue                                 # merged cleanly by git: git's blob stays
+        fi
         E+=("$p")
     done
     eset=("${E[@]}"); E=()
@@ -690,10 +688,10 @@ _devdoc_sync_entry() {
     # 7. git's merged tree with those blobs replaced, in a temporary index (U1).
     GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" read-tree "$MF_MTREE" 2>"$_DS_ERR" \
         || { _dse_git read-tree $?; return; }
-    for p in "${E[@]}"; do
-        GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" update-index --cacheinfo "${fmode[$p]},${noid[$p]},$p" 2>"$_DS_ERR" \
-            || { _dse_git update-index $?; return; }
-    done
+    for p in "${E[@]}"; do printf '%s %s\t%s\n' "${fmode[$p]}" "${noid[$p]}" "$p"; done >"$e/info" \
+        || { _dse_failed "the index list could not be written"; return; }
+    GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" update-index --index-info <"$e/info" 2>"$_DS_ERR" \
+        || { _dse_git update-index $?; return; }
     rc=0; _DS_ETREE="$(GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" write-tree 2>"$_DS_ERR")" || rc=$?
     if [ "$rc" -ne 0 ] || [ -z "$_DS_ETREE" ]; then _DS_ETREE=""; _dse_git write-tree "$rc"; return; fi
     mapfile -t _DS_EPATHS < <(printf '%s\n' "${E[@]}" | LC_ALL=C sort)
@@ -706,7 +704,7 @@ _devdoc_sync_entry() {
 # [paths].potholes_workflow) name it as one layer. Fills _devdoc_sync_entry's layer[]
 # once; each project's lookup runs in its own subshell (a failed lookup dies there).
 _dse_kind_ok() {
-    case "$2" in templates/potholes.md|*/templates/potholes.md) ;; *) return 0 ;; esac
+    _dse_kind "$2"; [ "$_DSE_K" = potholes ] || return 0
     declare -F potholes_file_check >/dev/null && declare -F potholes_workflow_path >/dev/null \
         && declare -F config_list_projects >/dev/null || return 1
     if [ "$layers_read" -eq 0 ]; then
@@ -728,12 +726,22 @@ _dse_kind_ok() {
     return 1
 }
 
+# _dse_kind <path> — _DSE_K: the merger's kind (wbs, ownership, potholes) of an
+# ENTRY_PATH_RE path.
+_dse_kind() {
+    case "$1" in
+        WBS.md|*/WBS.md) _DSE_K=wbs ;;
+        WBS-ownership.jsonl|*/WBS-ownership.jsonl) _DSE_K=ownership ;;
+        *) _DSE_K=potholes ;;
+    esac
+}
+
 # _dse_entry <top> <rev> <path> — rc 0: <path> is a file in <rev> (_DSE_M its mode,
 # _DSE_O its object id); rc 1: it is not; rc 2: ls-tree failed (_DSE_RC).
 _dse_entry() {
     local rec="" info ty
     _DSE_M=""; _DSE_O=""; _DSE_RC=0
-    "$DEVAGENT_GIT" -C "$1" ls-tree -z "$2" -- "$3" >"$_DS_LIST" 2>"$_DS_ERR" || { _DSE_RC=$?; return 2; }
+    "$DEVAGENT_GIT" --literal-pathspecs -C "$1" ls-tree -z "$2" -- "$3" >"$_DS_LIST" 2>"$_DS_ERR" || { _DSE_RC=$?; return 2; }
     IFS= read -r -d '' rec <"$_DS_LIST" || [ -n "$rec" ] || return 1
     info="${rec%%$'\t'*}"
     read -r _DSE_M ty _DSE_O <<<"$info"
@@ -777,12 +785,7 @@ _dse_manifest() {
     for p in "${eset[@]}"; do has[$p]=1; done
     : >"$e/manifest" || { _dse_failed "the manifest could not be written"; return; }
     for p in "${eset[@]}"; do
-        n="${ix[$p]}"
-        case "$p" in
-            */WBS.md|WBS.md) k=wbs ;;
-            */WBS-ownership.jsonl|WBS-ownership.jsonl) k=ownership ;;
-            *) k=potholes ;;
-        esac
+        n="${ix[$p]}"; _dse_kind "$p"; k="$_DSE_K"
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$p" "${sb[$p]}" "${so[$p]}" "${st[$p]}" "$n.m" >>"$e/manifest"
         [ "$k" = ownership ] || continue
         case "$p" in */*) w="${p%/*}/WBS.md" ;; *) w=WBS.md ;; esac
@@ -804,9 +807,9 @@ _dse_manifest() {
 # _DSE_WHY is the refusal (an added violation, or the check could not run: its rc 2).
 _dse_register() {
     local p="$1" lay="${layer[$1]}" s f r l vrc
-    local -A cb=() co=() ct=() cm=()
+    local -A c=()
     _DSE_WHY=""
-    for s in b o t m; do
+    for s in m b o t; do
         case "$s" in b) f="${sb[$p]}" ;; o) f="${so[$p]}" ;; t) f="${st[$p]}" ;; *) f="${ix[$p]}.m" ;; esac
         [ "$f" != - ] || continue
         vrc=0; potholes_file_check "$lay" "$e/$f" "$p" >/dev/null 2>"$e/v" || vrc=$?
@@ -814,21 +817,19 @@ _dse_register() {
             _DSE_WHY="$p: the register check could not run (potholes_file_check exited $vrc)"
             return 1
         fi
+        [ "$s" != m ] || [ -s "$e/v" ] || return 0   # the merged register has no violation
         while IFS= read -r l || [ -n "$l" ]; do
             r="${l#"$p":}"; r="${r#*: }"
-            case "$s" in
-                b) cb[$r]=$(( ${cb[$r]:-0} + 1 )) ;;
-                o) co[$r]=$(( ${co[$r]:-0} + 1 )) ;;
-                t) ct[$r]=$(( ${ct[$r]:-0} + 1 )) ;;
-                *) cm[$r]=$(( ${cm[$r]:-0} + 1 )) ;;
-            esac
+            c[$s:$r]=$(( ${c[$s:$r]:-0} + 1 ))
         done <"$e/v"
     done
-    for r in "${!cm[@]}"; do
-        l=$(( ${co[$r]:-0} + ${ct[$r]:-0} - ${cb[$r]:-0} ))
-        [ "$l" -ge "${co[$r]:-0}" ] || l="${co[$r]:-0}"
-        [ "$l" -ge "${ct[$r]:-0}" ] || l="${ct[$r]:-0}"
-        if [ "${cm[$r]}" -gt "$l" ]; then
+    for r in "${!c[@]}"; do
+        [[ $r == m:* ]] || continue
+        r="${r#m:}"
+        l=$(( ${c[o:$r]:-0} + ${c[t:$r]:-0} - ${c[b:$r]:-0} ))
+        [ "$l" -ge "${c[o:$r]:-0}" ] || l="${c[o:$r]:-0}"
+        [ "$l" -ge "${c[t:$r]:-0}" ] || l="${c[t:$r]:-0}"
+        if [ "${c[m:$r]}" -gt "$l" ]; then
             _DSE_WHY="$p: the merged register would add the violation: $r"
             return 1
         fi

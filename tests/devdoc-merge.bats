@@ -66,12 +66,16 @@ import re
 _new, ws = m.wbs_parser.order_text(rd(sys.argv[2]))
 sys.stdout.write(json.dumps([re.sub(r"[0-9]+", "N", w) for w in ws]))'
 
-setup() {
-  D="$BATS_TEST_TMPDIR/m"
-  mkdir -p "$D"
+setup_file() {
   # The real citation grammar, spelled once in potholes.sh (Issue-585).
   CITE="$(. "$REPO/scripts/lib/potholes.sh" && printf '%s' "$POTHOLES_CITE_TAIL_RE")"
   [ -n "$CITE" ]
+  export CITE
+}
+
+setup() {
+  D="$BATS_TEST_TMPDIR/m"
+  mkdir -p "$D"
 }
 
 _side() {   # _side <content|-> <name>: print the manifest field
@@ -83,11 +87,15 @@ _m() {
   local b o t
   b="$(_side "$1" b)"; o="$(_side "$2" o)"; t="$(_side "$3" t)"
   printf 'wbs\tproj/WBS.md\t%s\t%s\t%s\tout\n' "$b" "$o" "$t" > "$D/manifest"
-  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
-  rc="$status"; out="$output"
+  _merge
   if [ "$rc" -eq 0 ]; then
     _kept "$(_at "$b")" "$(_at "$o")" "$(_at "$t")" "$D/out"
   fi
+}
+
+_merge() {   # run $D/manifest with theirs named origin/main; sets rc and out
+  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
+  rc="$status"; out="$output"
 }
 
 _at() {   # a manifest field as a path for _kept
@@ -301,7 +309,8 @@ sys.stdout.write(json.dumps(ws))' "$MERGE" "$D/out"
   # Control for the refusal branch: a merged text with a third warning.
   run python3 -I -X utf8 -c "$PYLOAD"'
 merged = rd(sys.argv[2]) + "- [ ] C {issue: Issue-3, thinking: bogus}\n"
-sys.stdout.write(json.dumps(m.new_warnings(merged, rd(sys.argv[3]), rd(sys.argv[4]))))' "$MERGE" "$D/out" "$D/o" "$D/t"
+trees = [m.wbs_parser.parse_text(s) for s in (merged, rd(sys.argv[3]), rd(sys.argv[4]))]
+sys.stdout.write(json.dumps(m.new_warnings(*trees)))' "$MERGE" "$D/out" "$D/o" "$D/t"
   [ "$status" -eq 0 ]
   [[ "$output" == '["thinking '"'bogus'"' is not one of: '*'"]' ]] || { echo "$output"; false; }
 }
@@ -691,8 +700,7 @@ _own() {
   ob="$(_side "$4" ob)"; oo="$(_side "$5" oo)"; ot="$(_side "$6" ot)"
   printf 'ownership\tproj/WBS-ownership.jsonl\t%s\t%s\t%s\tout\nwbs\tproj/WBS.md\t%s\t%s\t%s\twout\n' \
     "$ob" "$oo" "$ot" "$wb" "$wo" "$wt" > "$D/manifest"
-  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
-  rc="$status"; out="$output"
+  _merge
 }
 
 _osym() {
@@ -871,8 +879,7 @@ _p() {
   local b o t
   b="$(_side "$1" b)"; o="$(_side "$2" o)"; t="$(_side "$3" t)"
   printf 'potholes\ttemplates/potholes.md\t%s\t%s\t%s\tout\n' "$b" "$o" "$t" > "$D/manifest"
-  run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
-  rc="$status"; out="$output"
+  _merge
 }
 
 _pins() {

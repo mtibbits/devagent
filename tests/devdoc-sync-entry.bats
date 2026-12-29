@@ -413,7 +413,7 @@ _argv_wrapper() {
     [ -n "$a" ] && [ -n "$z" ] && [ "$a" -lt "$z" ]
     span="$(sed -n "${a},${z}p" "$d/argv")"
     for c in 'merge-base --all' 'diff --name-only --no-renames -z' 'ls-tree -z' 'cat-file blob' \
-             'hash-object -w --no-filters --stdin' 'read-tree' 'update-index --cacheinfo' 'write-tree' 'commit-tree'; do
+             'hash-object -w --no-filters --stdin' 'read-tree' 'update-index --index-info' 'write-tree' 'commit-tree'; do
         [ "$(_count "$span" " $c")" -ge 1 ] || { echo "no '$c' call in the hold:" >&2; echo "$span" >&2; false; }
     done
     for c in 'merge-base --all' 'ls-tree -z' 'hash-object' 'read-tree' 'update-index' 'write-tree'; do
