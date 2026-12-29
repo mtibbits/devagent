@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # scripts/post.sh — post a tracker comment (#927), or replace an issue's body
-# (#967), after the leak gate.
+# (#967), after the leak gate; act on the operator's answers to the comments it
+# held (#1331).
 #
 #   post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
+#   post.sh <project> <issue> --resume
 #
 # Spec §9.1 ("post.sh"). Refusals are `post.sh: refused (<id>): <rule>` on
 # stderr, exit 2, nothing written.
@@ -31,7 +33,7 @@ source "$PLUGIN_ROOT/scripts/lib/transition.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
-POST_USAGE='post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>'
+POST_USAGE='post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record> | post.sh <project> <issue> --resume'
 
 # The rule printed with each refusal id; busy, state and step-held pass their
 # own.
@@ -68,7 +70,7 @@ _gh_repo_ok() {
 }
 
 # ---- argv ------------------------------------------------------------------
-project="" issue="" kind="" base="" target="" file="" review=""
+project="" issue="" kind="" base="" target="" file="" review="" resume=0
 _pos=()
 # A value flag's value is never empty, so a set variable is a repeated flag.
 while (( $# )); do
@@ -83,37 +85,49 @@ while (( $# )); do
         --review) [[ -z "$review" ]] || _refuse usage; review="$2" ;;
       esac
       shift 2 ;;
-    -*) _refuse usage ;;   # --resume included, until #1331
+    --resume) (( ! resume )) || _refuse usage; resume=1; shift ;;
+    -*) _refuse usage ;;
     *) _pos+=("$1"); shift ;;
   esac
 done
 (( ${#_pos[@]} == 2 )) || _refuse usage
 project="${_pos[0]}" issue="${_pos[1]}"
-[[ -n "$project" && -n "$issue" && -n "$target" && -n "$file" && -n "$review" ]] || _refuse usage
-# What differs by kind: the backend verb; noun, what the log, the hold reason and
-# stderr call the post, so posts of two kinds are told apart there; the
-# question's words; and answered_by, the issue that will act on the answer to a
-# held one.
-case "$kind" in
-  comment)
-    [[ -z "$base" ]] || _refuse usage
-    verb=post-comment noun=post thing=comment act="post this comment"
-    a_post="a comment to $target" answered_by=1331 ;;
-  edit-body)
-    [[ -n "$base" ]] || _refuse usage
-    verb=edit-body noun=edit thing=edit act="make this edit"
-    a_post="an edit of the body of $target" answered_by=1374 ;;
-  *) _refuse usage ;;
-esac
-_target_ok "$target" || _refuse usage
-repo="${target%#*}"
+[[ -n "$project" && -n "$issue" ]] || _refuse usage
+
+# _kind_words: what differs by kind, for the post in kind and target: the backend
+# verb; noun, what the log, the hold reason and stderr call the post, so posts of
+# two kinds are told apart there; the question's words; and the target's two
+# parts. 1 for a kind that is not known.
+_kind_words() {
+  case "$kind" in
+    comment)
+      verb=post-comment noun=post thing=comment act="post this comment"
+      a_post="a comment to $target" ;;
+    edit-body)
+      verb=edit-body noun=edit thing=edit act="make this edit"
+      a_post="an edit of the body of $target" ;;
+    *) return 1 ;;
+  esac
+  repo="${target%#*}" num="${target##*#}"
+}
+
+if (( resume )); then
+  # --resume takes no flag of the send form.
+  [[ -z "$kind$base$target$file$review" ]] || _refuse usage
+else
+  [[ -n "$target" && -n "$file" && -n "$review" ]] || _refuse usage
+  _kind_words || _refuse usage
+  # An edit has a base, and a comment has none.
+  if [[ "$kind" == edit-body ]]; then [[ -n "$base" ]] || _refuse usage; else [[ -z "$base" ]] || _refuse usage; fi
+  _target_ok "$target" || _refuse usage
+fi
 # hold.sh's id shape (the notifications file's issue rule).
 if ! [[ "$issue" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || ! _state_issue_id_ok "$issue"; then _refuse usage; fi
 config_is_project "$project" || _refuse usage
 # The backend, read once (C4). A GitHub target must also pass the verb's own
 # repo shape, so a malformed one is refused here and never becomes a hold.
 backend="$(config_get_project_field "$project" issue_source.backend 2>/dev/null)" || backend=""
-if [[ "$backend" == github ]]; then _gh_repo_ok "$repo" || _refuse usage; fi
+if (( ! resume )) && [[ "$backend" == github ]]; then _gh_repo_ok "$repo" || _refuse usage; fi
 
 trust_entry_check "post" "$project"
 quarantine_guard "post" "$project" "$issue"
@@ -127,16 +141,17 @@ step_num="$(checklist_current_step "$checklist" 2>/dev/null)" || _refuse no-step
 [[ "$step_num" != "done" ]] || _refuse no-step
 step="$(checklist_step_name "$checklist" "$step_num" 2>/dev/null)" || _refuse no-step
 [[ -n "$step" ]] || _refuse no-step
-[[ -f "$file" && -r "$file" && -f "$review" && -r "$review" ]] || _refuse file
-[[ -z "$base" || ( -f "$base" && -r "$base" ) ]] || _refuse file '--base must name a readable regular file'
-if [[ "$kind" == edit-body ]] && ! LC_ALL=C grep -qa '[^[:space:]]' -- "$file"; then
-  _refuse file 'the --file of an edit must have text: without any it would clear the issue'
+if (( ! resume )); then
+  [[ -f "$file" && -r "$file" && -f "$review" && -r "$review" ]] || _refuse file
+  [[ -z "$base" || ( -f "$base" && -r "$base" ) ]] || _refuse file '--base must name a readable regular file'
+  if [[ "$kind" == edit-body ]] && ! LC_ALL=C grep -qa '[^[:space:]]' -- "$file"; then
+    _refuse file 'the --file of an edit must have text: without any it would clear the issue'
+  fi
 fi
 
 # ---- the post's record (C2) -------------------------------------------------
 posts_dir="$issue_dir/posts"
 issue_name="${issue_dir##*/}"
-num="${target##*#}"
 
 # The private temps (copies of the text and the base, the verb's stderr),
 # removed on every exit by the one EXIT trap.
@@ -150,15 +165,14 @@ trap _post_exit EXIT
 _POST_TMPD="$(mktemp -d "${TMPDIR:-/tmp}/post.XXXXXX")" \
   || die "cannot make a private temp directory"
 
-# The text, copied once: the bytes hashed are the bytes staged.
-text_copy="$_POST_TMPD/text"
-cp -- "$file" "$text_copy" || die "cannot copy $file"
-sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$text_copy")" \
-  || die "cannot hash $file"
-
-# The body an edit was made from, copied once like the text; nothing for a
-# comment.
-base_copy="" base_sha=""
+# The send form's text, copied once: the bytes hashed are the bytes staged. The
+# body an edit was made from is copied once like it; nothing for a comment.
+text_copy="$_POST_TMPD/text" sha="" base_copy="" base_sha=""
+if (( ! resume )); then
+  cp -- "$file" "$text_copy" || die "cannot copy $file"
+  sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$text_copy")" \
+    || die "cannot hash $file"
+fi
 if [[ -n "$base" ]]; then
   base_copy="$_POST_TMPD/base"
   cp -- "$base" "$base_copy" || die "cannot copy $base"
@@ -446,10 +460,12 @@ _stuck_is_ours() {
   _SQ_NN="$(question_number "$stuck" 2>/dev/null)" || return 1
 }
 
-# _ask_lines <record> <step>: the ASK block (next.sh's, less the line #1331
-# adds).
+# _ask_lines <record> <step>: the ASK block (next.sh's, with this script's
+# --resume in the place of next). The model follows an ASK: line wherever it
+# sees one, so --resume prints it once, last, from its main shell alone.
 _ask_lines() {
   _say "ASK: $1"
+  _say "  After the reply is recorded, continue: post.sh $project $issue --resume"
   _say "  No answer in the session: hold.sh $project $issue --step $2 --no-ask"
 }
 
@@ -463,6 +479,14 @@ _held_no_question() {
   exit 1
 }
 
+# _wait_behind <token>: --resume alone: the post stays held while the step's live
+# question (_live_question) is another's; the exit is that question's.
+_wait_behind() {
+  _say "$nn held $1"
+  [[ "$_LQ_PATH" != */STUCK ]] || exit "$LEAK_HELD"
+  exit 3
+}
+
 # _ask <cause>: one operator question for the held post, through hold.sh.
 _ask() {
   local cause="$1" token="${1%% *}" qf out rc=0 rec qq
@@ -470,6 +494,7 @@ _ask() {
   # no question is written.
   if _live_question; then
     echo "post.sh: question ${_LQ_NN:-(unnumbered)} of step $step is live ($_LQ_PATH)" >&2
+    (( ! resume )) || _wait_behind "$token"
     _held_no_question "$token"
   fi
   qf="$_POST_TMPD/question.md"
@@ -481,7 +506,7 @@ _ask() {
     qq="${rec##*/}"; qq="${qq%%-*}"
     _sidecar_save held "$cause" "$qq"
     _say "$nn held $token"
-    _ask_lines "$rec" "$step"
+    (( resume )) || _ask_lines "$rec" "$step"
     exit 3
   fi
   if _stuck_is_ours; then
@@ -507,8 +532,10 @@ _held_again() {
     _ask_lines "$rec" "$qstep"
     exit 3
   fi
-  if [[ "$qstate" == "done" ]]; then
-    echo "post.sh: question $qq is answered; $noun $nn stays held until the answer is acted on (#$answered_by)" >&2
+  if [[ "$qstate" == "done" && "$kind" == comment ]]; then
+    echo "post.sh: question $qq is answered; run post.sh $project $issue --resume to act on it" >&2
+  elif [[ "$qstate" == "done" ]]; then
+    echo "post.sh: question $qq is answered; $noun $nn stays held until the answer is acted on (#1374)" >&2
   else
     echo "post.sh: issue $issue is held on question $qq" >&2
   fi
@@ -524,6 +551,17 @@ _settle() {
   _refuse state "$noun $nn has a state this version does not know; look at $sidecar"
 }
 
+# _sender_alive: 0 iff the post has a marker whose sender is alive on this host.
+# Sets _SENDER, its pid.
+_sender_alive() {
+  local k v host=""
+  _SENDER=""
+  while read -r k v; do
+    case "$k" in pid) _SENDER="$v" ;; host) host="$v" ;; esac
+  done 2>/dev/null < "$pending" || true
+  [[ "$host" == "$(_host)" && "$_SENDER" =~ ^[1-9][0-9]*$ ]] && kill -0 "$_SENDER" 2>/dev/null
+}
+
 # _pending_check: a marker this post already has. Its sender alive on this
 # host is another session sending it (`busy`, nothing written). Otherwise the
 # sender has ended, and it wrote the sidecar before it removed the marker: so
@@ -531,13 +569,10 @@ _settle() {
 # marker there, the post may be on the tracker, and holds `post-unconfirmed`
 # with no call.
 _pending_check() {
-  local k v pid="" host="" st
+  local st
   [[ -e "$pending" || -L "$pending" ]] || return 0
-  while read -r k v; do
-    case "$k" in pid) pid="$v" ;; host) host="$v" ;; esac
-  done < "$pending" 2>/dev/null || true
-  if [[ "$host" == "$(_host)" && "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
-    _refuse busy "$noun $nn is being sent by process $pid on this host; wait for it to end"
+  if _sender_alive; then
+    _refuse busy "$noun $nn is being sent by process $_SENDER on this host; wait for it to end"
   fi
   st="$(_sc State)"
   [[ "$st" == staged ]] || _settle "$st"
@@ -601,7 +636,163 @@ _send() {
   _hold_post post-unconfirmed
 }
 
+# ---- --resume (#1331) -----------------------------------------------------------
+# _held_still: 0 iff the post is still held on question <own>, with no live
+# sender. Read under the question lock: the marker before the State, since a
+# sender writes the State before it removes its marker.
+_held_still() {
+  if _sender_alive; then
+    echo "post.sh: $noun $nn is being sent by process $_SENDER on this host; left alone" >&2
+    return 1
+  fi
+  if [[ "$(_sc State)" != held || "$(_sc Question)" != "$own" ]]; then
+    echo "post.sh: another session has changed $noun $nn; left alone" >&2
+    return 1
+  fi
+}
+
+# _bound: the question the post is held on. It is the newest question of the step
+# that names this post and has at least the number in the sidecar (own): a
+# higher number is a question whose number a crash kept out of the sidecar. A
+# file of the sidecar's number that names something else is another question's,
+# whose record is gone from under it, and never decides. Sets _BQ (the number,
+# or empty), _BQ_PATH and _BQ_STATE: open, unfinished, unreadable, done, or none.
+# 1 when the questions cannot be listed.
+_bound() {
+  local list state n st k path
+  _BQ="" _BQ_PATH="" _BQ_STATE=none
+  list="$(question_list "$issue_dir")" || return 1
+  while IFS=$'\t' read -r state n st k path; do
+    [[ "$st" == "$step" && "$k" == blocking && "$n" =~ ^[0-9]{2,4}$ ]] || continue
+    # The list is in number order, a STUCK before the record of its number.
+    (( 10#$n >= 10#${own:-0} )) && [[ -z "$_BQ" || "$n" != "$_BQ" ]] || continue
+    if [[ ! -r "$path" ]]; then
+      [[ "$n" == "$own" ]] || continue
+      state=unreadable
+    else
+      question_post "$path" && [[ "$_QP_PATH" == "posts/$nn-$kind.md" ]] || continue
+    fi
+    _BQ="$n" _BQ_PATH="$path" _BQ_STATE="$state"
+  done <<< "$list"
+}
+
+# _still <rc>: the post stays as it is: its line, and the exit.
+_still() { _say "$nn held ${cause%% *}"; exit "$1"; }
+
+# _ask_again: the post's answer is used, or it has no question: ask, or wait
+# behind the step's live question. No session can send it meanwhile, but one
+# that is sending it now has used the answer too.
+_ask_again() {
+  question_lock "$issue_dir" || exit 1
+  _held_still || exit 1
+  question_unlock
+  ! _live_question || _wait_behind "${cause%% *}"
+  _hold_post "$cause"
+}
+
+# _resume_post <sidecar>: one held post, in a subshell of its own (the hold and
+# the send end in an exit). A post that is not held is nothing to do.
+_resume_post() {
+  local name="${1##*/}" by bad="" own cause rc=0
+  rm -f "$errf"   # the last post's gate lines
+  nn="${name%%-*}" kind="${name#*-}"
+  kind="${kind%.state}"
+  _paths "$nn"
+  if [[ ! -f "$sidecar" || ! -r "$sidecar" ]]; then
+    echo "post.sh: cannot read $sidecar" >&2
+    exit 1
+  fi
+  [[ "$(_sc State)" == held ]] || exit 0
+  by="$(_sc Step)" target="$(_sc Target)" sha="$(_sc Sha256)" base_sha="$(_sc Base-sha256)"
+  if [[ "$(_sc Kind)" != "$kind" ]] || ! _kind_words; then bad=Kind
+  elif [[ -z "$by" ]]; then bad=Step
+  elif ! _target_ok "$target"; then bad=Target
+  elif ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then bad=Sha256; fi
+  if [[ -n "$bad" ]]; then
+    echo "post.sh: $sidecar has no usable $bad; the post is left alone" >&2
+    exit 1
+  fi
+  if [[ "$kind" == edit-body ]]; then
+    echo "post.sh: edit $nn is held; --resume leaves a body edit alone until #1374" >&2
+    exit 0
+  fi
+  if [[ "$by" != "$step" ]]; then
+    echo "post.sh: post $nn is held by step $by, not by $step; left alone" >&2
+    exit 0
+  fi
+  own="$(_sc Question)" cause="$(_sc Cause)"
+  # A marker with no URL: the post may be on the tracker, whatever held it.
+  if [[ ( -e "$pending" || -L "$pending" ) && -z "$(_sc Url)" ]]; then cause=post-unconfirmed; fi
+  if ! _bound; then
+    echo "post.sh: the questions of issue $issue cannot be listed; $noun $nn is left alone" >&2
+    exit 1
+  fi
+  if [[ -n "$_BQ" && "$_BQ" != "$own" ]]; then
+    question_lock "$issue_dir" || exit 1
+    _held_still || exit 1
+    _sidecar_save held "$(_sc Cause)" "$_BQ"
+    own="$_BQ"
+    question_unlock
+  fi
+  case "$_BQ_STATE" in
+    none) _ask_again ;;
+    open)
+      [[ "$_BQ_PATH" != */STUCK ]] || _still "$LEAK_HELD"
+      _still 3 ;;
+    done) ;;
+    *)
+      echo "post.sh: the answer to question $_BQ is $_BQ_STATE ($_BQ_PATH); $noun $nn stays held" >&2
+      _still "$LEAK_HELD" ;;
+  esac
+  question_acted_logged "$issue_dir" "$_BQ" || rc=$?
+  (( rc != 0 )) || _ask_again
+  if (( rc != 1 )); then
+    echo "post.sh: cannot tell whether question $_BQ was acted on; $noun $nn is left alone" >&2
+    exit 1
+  fi
+  echo "post.sh: question $_BQ is answered" >&2
+  _still "$LEAK_HELD"
+}
+
+# _worse <rc>: take a post's status into the run's (_RUN_RC). The order is by what
+# the caller must do, not by number: a trust or quarantine code (the first seen),
+# any other failure as 1, leak-held, 3, 0.
+_RUN_RC=0 _RUN_RANK=0
+_worse() {
+  local rc="$1" rank=3
+  case "$rc" in
+    0) rank=0 ;;
+    3) rank=1 ;;
+    "$LEAK_HELD") rank=2 ;;
+    "$HOST_CODE"|"$TRY_LATER"|"$QUARANTINE_CODE") rank=4 ;;
+    *) rc=1 ;;
+  esac
+  if (( rank > _RUN_RANK )); then _RUN_RC="$rc" _RUN_RANK="$rank"; fi
+}
+
+# _resume: every held post of the issue, each reported before the next starts.
+_resume() {
+  local f rc
+  for f in "$posts_dir"/*.state; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    [[ "${f##*/}" =~ ^[0-9]{2,4}-[a-z][a-z-]*\.state$ ]] || continue
+    # Not `( … ) || rc=$?`: errexit would be off inside.
+    set +e
+    ( set -e; trap question_unlock EXIT; _resume_post "$f" )
+    rc=$?
+    set -e
+    _worse "$rc"
+  done
+  # The one live question of the step, a post's or its own. Answered meanwhile,
+  # there is nothing to ask, and the next --resume acts on it.
+  if (( _RUN_RC == 3 )) && _live_question && [[ "$_LQ_PATH" != */STUCK ]]; then
+    _ask_lines "$_LQ_PATH" "$step"
+  fi
+  exit "$_RUN_RC"
+}
+
 # ---- main ----------------------------------------------------------------------
+(( ! resume )) || _resume
 _same_post
 if [[ -n "$match" ]]; then
   _paths "$match"

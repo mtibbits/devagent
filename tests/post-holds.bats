@@ -544,6 +544,7 @@ _fresh() {
   [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "01 held names-hit
 ASK: $D/questions/01-improve.md
+  After the reply is recorded, continue: post.sh alpha Issue-7 --resume
   No answer in the session: hold.sh alpha Issue-7 --step improve --no-ask" ]
   [ "$(_qfiles)" = "$before" ]
   # once the answer is recorded: leak-held, and nothing is sent.
@@ -685,15 +686,6 @@ _writer() {
     [ -z "$(post_state 01 Question)" ]
     [ "$(_qfiles)" = "$before" ]
   done
-}
-
-# _stub_hold <file> <rc>: a _tree copy whose hold.sh copies <file> to the
-# issue's STUCK (when <file> is not -) and exits <rc>. Sets TREE.
-_stub_hold() {
-  _tree
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "[ \"$1\" = - ] || cp \"$1\" \"$D/STUCK\"" "exit $2" > "$TREE/scripts/hold.sh"
-  chmod +x "$TREE/scripts/hold.sh"
 }
 
 # _stuck_src <out> <step> <N> <evidence> [answered]: a rendered question STUCK.

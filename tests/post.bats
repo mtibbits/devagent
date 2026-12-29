@@ -101,6 +101,7 @@ _options_of() { grep -E '^- `' "$1"; }
   [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "01 held names-hit
 ASK: $D/questions/01-improve.md
+  After the reply is recorded, continue: post.sh alpha Issue-7 --resume
   No answer in the session: hold.sh alpha Issue-7 --step improve --no-ask" ]
   [ ! -e "$D/STUCK" ]
   [ "$(_parks)" -eq 0 ]

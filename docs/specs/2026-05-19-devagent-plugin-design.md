@@ -6898,6 +6898,7 @@ uses it until #1331, which acts on its answers (`--resume`) and writes the
 rule that steps post through it; #1374 does both for a body edit.
 
     post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
+    post.sh <project> <issue> --resume
 
 **The door.** `--flag value` only, each flag once, no empty value; an unknown
 `--*` (`--resume` included, until #1331) or an extra positional is usage.
@@ -7010,10 +7011,11 @@ when the post has no question.
 
 **Output and exits.** Stdout has one line for the post acted on:
 `<NN> posted <url>`, `<NN> held <cause>` or `<NN> <state> unchanged`. With
-exit 3 two lines of the block `next.sh` prints follow (#1331 adds the third,
-which names `--resume`):
+exit 3 the block `next.sh` prints follows, with `--resume` in the place of
+`/devagent:next`:
 
     ASK: <record path>
+      After the reply is recorded, continue: post.sh <project> <issue> --resume
       No answer in the session: hold.sh <project> <issue> --step <step> --no-ask
 
 Stderr has the verb's stderr as it came, then a line naming the question

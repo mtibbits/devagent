@@ -230,3 +230,66 @@ _crash() {
 
 # _qfiles: the question files' names and checksums.
 _qfiles() { find "$D" -maxdepth 2 \( -name STUCK -o -path '*/questions/*.md' \) -exec sha256sum {} + | sort; }
+
+# _stub_hold <file> <rc>: a _tree copy whose hold.sh copies <file> to the
+# issue's STUCK (when <file> is not -) and exits <rc>. Sets TREE.
+_stub_hold() {
+  _tree
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "[ \"$1\" = - ] || cp \"$1\" \"$D/STUCK\"" "exit $2" > "$TREE/scripts/hold.sh"
+  chmod +x "$TREE/scripts/hold.sh"
+}
+
+# ---- --resume (#1331) -----------------------------------------------------------
+
+# _resume: post.sh's --resume form, through pg_run.
+_resume() { pg_run "$POST_SH" alpha Issue-7 --resume; }
+
+# _held <NN> <cause> [<QQ>]: a held comment with a text of its own, bound to
+# question <QQ> when one is given.
+_held() {
+  # shellcheck disable=SC2119  # the fixture post and record, at their defaults
+  pg_post
+  printf 'Comment %s.\n' "$1" >> "$POST"
+  # shellcheck disable=SC2119
+  pg_record
+  _seed "$1" held
+  printf '%-13s%s\n' Cause: "$2" >> "$D/posts/$1-comment.state"
+  [ -z "${3:-}" ] || printf '%-13s%s\n' Question: "$3" >> "$D/posts/$1-comment.state"
+}
+
+# _pq <QQ> <NN> [<option> [<text>]]: improve's record <QQ> about comment <NN>,
+# with every option a post's question can have; answered and done when an option
+# is given ((none) for a text alone).
+_pq() {
+  local q="$D/questions/$1-improve.md"
+  mkdir -p "$D/questions"
+  ( _lib
+    # shellcheck disable=SC2016  # the backticks are the question's markdown
+    printf '%s\n' '## Question' '' "Post $2: what now?" '' '## Impediment' '' 'It was held.' '' '## Options' '' \
+      '- `recompose` (recommended) Rewrite it.' '- `release` Send it.' '- `resend` Send it once more.' \
+      '- `posted-by-hand` It is there.' '- `drop` Do not send it.' '' '## Evidence' '' "posts/$2-comment.md" \
+      > "$BATS_TEST_TMPDIR/pq.md"
+    question_render "$BATS_TEST_TMPDIR/pq.md" alpha Issue-7 improve 5 r "4 scope" "$1" t > "$q" )
+  [ -z "${3:-}" ] || _done "$q" "$3" "${4:-(none)}"
+}
+
+# _done <record> <option> [<text>]: a finished `## Answer` block.
+_done() {
+  printf '\n## Answer\n\nOption:      %s\nText:        %s\nAnswered:    t\nBy:          operator\nDone:        t\n' \
+    "$2" "${3:-(none)}" >> "$1"
+}
+
+# _acted <QQ> <option>: improve's acted-on entry, and _acted_n: how many there are.
+_acted() { "$PLUGIN_ROOT/scripts/checklist-log.sh" "$D" improve "acted on question $1 ($2)"; }
+_acted_n() { grep -cE '^- [0-9-]+ [0-9:]+  improve: acted on question ' "$CK" || true; }
+
+# _dead_marker <NN>: the marker of a sender that has ended.
+_dead_marker() { printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/$1-comment.pending"; }
+
+# _ask_block <QQ>: the three lines post.sh prints for improve's open record <QQ>.
+_ask_block() {
+  printf '%s\n' "ASK: $D/questions/$1-improve.md" \
+    '  After the reply is recorded, continue: post.sh alpha Issue-7 --resume' \
+    '  No answer in the session: hold.sh alpha Issue-7 --step improve --no-ask'
+}
