@@ -60,21 +60,30 @@ depends_list() {
   ' "${file}"
 }
 
-# depends_graph_ok <project> <issue> (#1092): 0 when depends_list's answer for <issue> can
-# be trusted: there is no graph file, or the file is TOML and holds that same list.
-# depends_list reads one-line arrays only, so a hand-edited file can give it an empty
-# answer that is wrong. Needs lib/state.sh.
-depends_graph_ok() {
-  local file toml deps rc=0
+# depends_graph_problem <project> <issue> (#1092): prints why depends_list's answer for
+# <issue> cannot be trusted, or nothing when it can: there is no graph file, or the file
+# is TOML and holds that same list. depends_list reads one-line arrays only, so a
+# hand-edited file can give it an empty answer that is wrong. Needs lib/state.sh.
+depends_graph_problem() {
+  local file toml other rc=0
   local -a want=() got=()
   file="$(depends_state_file "$1")"
   if [ ! -e "$file" ] && [ ! -L "$file" ]; then return 0; fi
-  toml="$(_state_toml get-list "$file" "$2.depends_on" 2>/dev/null)" || rc=$?
-  [ "$rc" -le 1 ] || return 1          # 1: no such key
-  deps="$(depends_list "$1" "$2")" || return 1
+  toml="$(_state_toml get-list "$file" "$2.depends_on" 2>&1)" || rc=$?
+  if [ "$rc" -eq 2 ]; then             # the file does not load; toml is the reader's error
+    printf 'cannot read %s: %s\n' "$file" "${toml#"_toml: $file: "}"
+    return 0
+  fi
+  if [ "$rc" -eq 1 ]; then             # no such key: right only with no entry, or a table
+    toml="" rc=0
+    other="$(_state_toml get "$file" "$2" 2>&1)" || rc=$?
+    case "$rc:$other" in 1:|1:*' is a table, not a value') rc=0 ;; *) rc=3 ;; esac
+  fi
   read -ra want <<<"${toml//$'\n'/ }"
-  read -ra got <<<"$deps"
-  [ "${want[*]-}" = "${got[*]-}" ]
+  read -ra got <<<"$(depends_list "$1" "$2")"
+  if [ "$rc" -ne 0 ] || [ "${want[*]-}" != "${got[*]-}" ]; then
+    printf 'cannot read the dependencies of %s in %s: expected depends_on = ["Issue-2"] on one line under [%s], with no CR\n' "$2" "$file" "$2"
+  fi
 }
 
 # _depends_set <dep> <status> [<reason>]: record what was decided about <dep>. The

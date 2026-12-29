@@ -97,7 +97,8 @@ any other `issue_source`:
 
 1. its recorded PR (`[context.<dep>].mr_url`), via `mr-state`: merged is
    satisfied; open or draft waits `PR open`; closed waits `PR closed unmerged`.
-   A recorded name that is no valid issue id waits here, and no tracker is asked;
+   A recorded name that is no valid issue id waits here until the dependency
+   file is corrected, and no tracker is asked;
 2. its linked PRs, one `issue-mrs` call per tracker repo (a GitHub tracker
    only): merged is satisfied; open or draft waits `PR open`; none, or only
    closed-unmerged PRs, falls through;

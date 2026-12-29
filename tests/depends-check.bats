@@ -301,6 +301,7 @@ Issue-3${T}satisfied${T}" ]
     for body in '[Issue-1]\r\ndepends_on = ["Issue-2"]\r\n' \
                 '[Issue-1]\ndepends_on = [\n  "Issue-2",\n]\n' \
                 '["Issue-1"]\ndepends_on = ["Issue-2"]\n' \
+                '[[Issue-1]]\ndepends_on = ["Issue-2"]\n' \
                 '[Issue-1]\ndepends_on = "Issue-2"\n' \
                 'not a dependency file\n'; do
         # shellcheck disable=SC2059  # the body is the format
@@ -311,6 +312,11 @@ Issue-3${T}satisfied${T}" ]
         [[ "$stderr" == *"cannot read"*"$f"* ]]
     done
     _no_reads
+    # control: a table with no depends_on is an issue with no dependencies
+    printf '[Issue-1]\n[Issue-7]\ndepends_on = ["Issue-8"]\n' > "$f"
+    _check
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
     # control: another issue's hand-written one-line table, comments and spacing are read
     printf '# by hand\n[Issue-7]\ndepends_on = [ "Issue-8" ]\n\n[Issue-1]\ndepends_on = [ "Issue-2",  "Issue-3" ]\n' > "$f"
     echo merged > "$STUB_DIR/im.2"; echo merged > "$STUB_DIR/im.3"
@@ -318,6 +324,22 @@ Issue-3${T}satisfied${T}" ]
     [ "$status" -eq 0 ]
     [ "$output" = "Issue-2${T}satisfied${T}
 Issue-3${T}satisfied${T}" ]
+}
+
+@test "#1092 check: a file another table breaks is reported as that, not as this issue's table" {
+    local f="$HOME/.claude/devagent/state/$TEST_PROJECT.depends.toml"
+    printf '[Issue-1]\ndepends_on = ["Issue-2"]\n[https://github.com/o/r/issues/5]\ndepends_on = ["Issue-3"]\n' > "$f"
+    _check
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"cannot read $f: "*"line 3"* ]]
+    [[ "$stderr" != *"on one line under"* ]]
+    # control: a table of the issue's own in another form names that form
+    printf '[Issue-1]\ndepends_on = [\n  "Issue-2",\n]\n' > "$f"
+    _check
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"on one line under [Issue-1]"* ]]
+    _no_reads
 }
 
 @test "#1092 check: an unparseable state file never satisfies" {

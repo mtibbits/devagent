@@ -100,8 +100,8 @@ trust_entry_check "depends" "$PROJECT"
 issue_resolve_or_exit "depends" "$PROJECT" "" "${ARGS[1]}" "${ARGS[2]:-}" default strict
 quarantine_guard_dir "depends" "$(issue_dir_for "$PROJECT" "$IRES_ID" 2>/dev/null || true)"
   # A graph file it cannot read must not pass for one with no dependencies.
-  depends_graph_ok "${PROJECT}" "$IRES_ID" \
-    || die "cannot read the dependencies of $IRES_ID in $(depends_state_file "${PROJECT}"): expected depends_on = [\"Issue-2\"] on one line under [$IRES_ID], with no CR"
+  graph="$(depends_graph_problem "${PROJECT}" "$IRES_ID")"
+  [ -z "$graph" ] || die "$graph"
   depends_decide "${PROJECT}" "$IRES_ID"
   rc=0
   for dep in "${DEPS_ORDER[@]+"${DEPS_ORDER[@]}"}"; do

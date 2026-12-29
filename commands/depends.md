@@ -78,7 +78,7 @@ cannot depend on itself.
 | Exit | Meaning |
 |---|---|
 | 0 | every row is `satisfied`, or there are no rows |
-| 1 | an unknown project, an internal error, or a dependency file it cannot read: the file is not TOML, or a hand edit left the issue's `depends_on` in another form than one line of names, or with CR line endings |
+| 1 | an unknown project, an internal error, or a dependency file it cannot read: the file does not open or is not TOML (one bad table stops the check for every issue, and the message gives its line), or a hand edit left the issue's `depends_on` in another form than one line of names, or with CR line endings |
 | 2 | a usage error: no issue, or an argument that is no issue id (`Isue-5`) |
 | 3 | at least one row is `waiting` or `unknown` |
 | 9 | refused by the trust policy |
