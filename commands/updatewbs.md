@@ -41,6 +41,17 @@ reconcile does not sync. A sync that refuses or skips prints one line and the
 step goes on, with the same exit:
 `wbs-update.sh: wbs update: devDoc sync <refused|skipped> for <repo> (<branch>): <reason>. [<remedy>. ]This step uses this machine's copy; the next cleanup syncs again.`
 
+**Merged by entry (#1365).** When git merges cleanly and a `WBS.md` changed on
+both sides, step 21 merges that file by entry, as cleanup does, so it can
+rewrite `WBS.md`; the merge commit then has a second paragraph,
+`Merged by entry: <path>`. git's result is kept unless it is defective (an
+issue on two rows, or rows, values or parents other than the entry merge
+computed); it is also kept when the entry merge would refuse, with one info
+line naming the file and the refusal. Every conflict still refuses as above. A
+failed entry merge keeps git's result and prints one line, and the step goes
+on:
+`wbs-update.sh: wbs update: devDoc sync finished for <repo> (<branch>): the entry merge of <file> failed (<exit N or timeout>), so git's own merge was kept. The sync went on with git's merge; the next merge tries by entry again.`
+
 **A non-zero exit is not done (#749).** `wbs.sh update` exits 1 when it could
 not write `WBS.md` — for example the devDoc repository lock was held past
 its bound (spec §3.3) — and 4 when it wrote `WBS.md` but could not save the

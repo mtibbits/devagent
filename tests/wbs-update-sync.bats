@@ -94,6 +94,8 @@ SYNC_SUBS='ls-remote|fetch|push|merge|merge-tree|commit-tree'   # the git subcom
     [ "$(git -C "$DEVDOC_REPO" rev-parse HEAD^1)" = "$sr" ]
     [ "$(git -C "$DEVDOC_REPO" rev-parse HEAD^2)" = "$a" ]
     [ "$(git -C "$DEVDOC_REPO" log -1 --format='%an <%ae>|%cn <%ce>|%s')" = 'devagent <devagent@local>|devagent <devagent@local>|devdoc: merge origin/main into main (Issue-1 wbs update)' ]
+    # #1365: WBS.md changed on origin's side only, so the clean merge is git's, unmarked
+    [ -z "$(git -C "$DEVDOC_REPO" log -1 --format=%b)" ]
     m="$(_head)"
     _has "$L1"
     _has "$L2X"
@@ -107,7 +109,7 @@ SYNC_SUBS='ls-remote|fetch|push|merge|merge-tree|commit-tree'   # the git subcom
     [ "$(git -C "$SYNC_ORIGIN" rev-list --merges --count "$o")" = 1 ]
 }
 
-@test "#1149 control: without the sync the same close conflicts at cleanup" {
+@test "#1149 control: without the step-21 sync, cleanup merges the same close by entry (#1365)" {
     _wbs_fixture
     _a_flip
     h="$(_head)"
@@ -118,10 +120,13 @@ SYNC_SUBS='ls-remote|fetch|push|merge|merge-tree|commit-tree'   # the git subcom
     _has "$L2O"
     _cleanup
     [ "$status" -eq 0 ]
-    [ "$(grep -c 'WARNING: devDoc sync refused' <<< "$output")" = 1 ]
-    line="$(grep 'WARNING: devDoc sync refused' <<< "$output")"
-    [[ "$line" == *"conflicts in"* ]]
-    [[ "$line" == *WBS.md* ]]
+    # the two rows conflict as text; cleanup's sync merges them by entry and pushes
+    [ "$(grep -c 'devDoc sync refused' <<< "$output")" = 0 ] || { echo "$output" >&2; false; }
+    o="$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)"
+    git -C "$SYNC_ORIGIN" show "$o:testproj/WBS.md" | grep -qxF -- "$L1"
+    git -C "$SYNC_ORIGIN" show "$o:testproj/WBS.md" | grep -qxF -- "$L2X"
+    [ "$(git -C "$SYNC_ORIGIN" rev-list --merges --count "$o")" = 1 ]
+    [ "$(git -C "$SYNC_ORIGIN" log -1 --merges --format=%b "$o")" = 'Merged by entry: testproj/WBS.md' ]
 }
 
 @test "#1149 edited WBS.md in the way: one info line, this copy reconciled, edit kept" {

@@ -14,6 +14,16 @@
 # stderr (#675); every other death records `shellcheck: aborted (<stage>)` from one
 # EXIT trap, and the die line names the artifact (#692). A death before the header
 # writes no artifact.
+#
+# Names and settings (#695): findings are attributed to files whatever the host's
+# locale or code page, because names are read as bytes from JSON. A scan whose output
+# is not a list of findings is recorded as `shellcheck: exit=<rc>, output unreadable`,
+# one that names a file that is not there as `shellcheck: exit=<rc>, output names a
+# missing file`; both are failed scans. A name with a control character other than a tab
+# is shown in $'...' form. The scope and the changed-line ranges ignore the user's git
+# diff settings, the environment (GIT_DIFF_OPTS, GIT_EXTERNAL_DIFF, GIT_*_PATHSPECS) and
+# any `diff` attribute; line-ending conversion still applies, as in any git diff.
+#
 # Every git call is anchored to the measured tree, never the cwd (cwd resets are a
 # known hazard and the origin of this issue's sibling CWD bug).
 #
@@ -33,6 +43,11 @@
 # the artifact's NEW-findings count unattested.
 set -euo pipefail
 
+# #695: git reads these from the environment. A pathspec one empties, shrinks or widens
+# the scope; GIT_DIFF_OPTS overrides the range diff's -U0.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
+      GIT_DIFF_OPTS
+
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/paths.sh"
 . "$DEVAGENT_ROOT/scripts/lib/io.sh"
@@ -40,6 +55,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=/dev/null
 . "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 . "$DEVAGENT_ROOT/scripts/lib/state.sh"
+# shellcheck source=lib/utf8-locale.sh
+. "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
 . "$DEVAGENT_ROOT/scripts/lib/active.sh"
 . "$DEVAGENT_ROOT/scripts/lib/worktree.sh"
 
@@ -99,28 +116,28 @@ out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
 # deletions (shellcheck on a missing path is a hard exit-2); the -f filter is
 # belt-and-braces for rename halves and races.
 #
-# #314: capture the diff EXPLICITLY — not via `< <(...)`, whose non-zero exit is
-# invisible — so an unresolvable baseline DIES loud instead of yielding an empty
-# scope and a vacuous "0 findings" pass (the #117 class, in the shellcheck family
-# devagent itself runs). Plain `git diff` (no --exit-code) exits non-zero only on
+# #314: `|| die` on the diff's own status, so an unresolvable baseline DIES loud
+# instead of yielding an empty scope and a vacuous "0 findings" pass (the #117 class,
+# in the shellcheck family devagent itself runs). `< <(...)` hides that status, so it is
+# read with `wait "$!"`. Plain `git diff` (no --exit-code) exits non-zero only on
 # ERROR, never merely because diffs exist, so `|| die` fires on exactly the
 # bad-ref case; an empty result (no shell files changed) falls through to the
 # legitimate empty-scope path below.
 # One pathspec for BOTH scope producers — this diff and the untracked enumeration
 # below (#591): a suffix added to one call and not the other would put a tracked
 # file of that kind in scope while an untracked one silently stayed out.
-# core.quotePath=false on both as well: --name-only QUOTES a non-ASCII name
-# ("caf\303\251.sh") exactly as ls-files does, and the quoted form fails the -f
-# test below and vanishes — the same silent drop, one call up (redmr 2026-09-06).
+# -z on both as well (#695): without it git quotes a name that holds a non-ASCII
+# byte, a quote, a backslash or a tab, and the quoted form fails the -f test and
+# vanishes from scope.
 shell_pathspec=('*.sh' '*.bats' '*.bash')
-diff_list="$(worktree_git "$tree_dir" -c core.quotePath=false diff --name-only \
-                 --diff-filter=d "$baseline" -- "${shell_pathspec[@]}")" \
+mapfile -d '' -t diff_list < <(worktree_git "$tree_dir" diff --name-only -z \
+                                   --diff-filter=d "$baseline" -- "${shell_pathspec[@]}")
+wait "$!" \
     || die "git diff against baseline '$baseline' failed (unresolvable ref? — no analysis performed; step 13 left unmarked, fix the baseline and re-run)"
 files=()
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    [ -f "$tree_dir/$f" ] && files+=("$f")
-done <<< "$diff_list"
+for f in "${diff_list[@]}"; do
+    if [ -f "$tree_dir/$f" ]; then files+=("$f"); fi
+done
 
 # #591: `git diff` lists TRACKED changes only, so a brand-new *.sh that was never
 # `git add`-ed produced no hunks — it never entered scope and every warning in it
@@ -129,23 +146,22 @@ done <<< "$diff_list"
 # `git add`, no `git add -N`, no temp commit (staging is step 12's job).
 # --exclude-standard honours .gitignore / .git/info/exclude / core.excludesFile as
 # `git status` does, so ignored build output stays out; --full-name keeps the paths
-# repo-root relative like --name-only's (ls-files prints CWD-relative by default);
-# core.quotePath=false keeps a non-ASCII name from arriving QUOTED
-# ("caf\303\251.sh"), which would fail the -f test below and vanish silently.
+# repo-root relative like --name-only's (ls-files prints CWD-relative by default).
 # Same `|| die` discipline as the diff above (#314): a swallowed enumeration
 # failure is an empty set, which is precisely the vacuous pass being closed here —
 # record-scope.sh:66 / io.sh:76 / born-red.sh:92 run this idiom with `|| true`,
 # deliberately NOT copied.
-untracked_list="$(worktree_git "$tree_dir" -c core.quotePath=false ls-files --others \
-                     --exclude-standard --full-name -- "${shell_pathspec[@]}")" \
+mapfile -d '' -t untracked_list < <(worktree_git "$tree_dir" ls-files --others -z \
+                                        --exclude-standard --full-name -- "${shell_pathspec[@]}")
+wait "$!" \
     || die "git ls-files in '$tree_dir' failed (no untracked enumeration performed; step 13 left unmarked, fix the repo state and re-run)"
 untracked=()
 declare -A is_untracked=()
-while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$tree_dir/$f" ] || continue
+for f in "${untracked_list[@]}"; do
+    [ -f "$tree_dir/$f" ] || continue
     untracked+=("$f")
     is_untracked["$f"]=1
-done <<< "$untracked_list"
+done
 files+=("${untracked[@]}")
 
 # #692: from here on the artifact exists, so a death has to leave its mark in it. The
@@ -170,6 +186,14 @@ _scan_exit() {
 _scan_recorded() { scan_stage=""; cat "$out" || true; }
 trap _scan_exit EXIT
 
+# _shown <name> - set $shown to the name as the artifact prints it: as it is, or in
+# $'...' form when it holds a control character other than a tab: a line break could split
+# or forge a line, and the artifact is printed to the terminal (#695).
+_shown() {
+    shown="$1"
+    case "${1//$'\t'/}" in *[[:cntrl:]]*) printf -v shown '%q' "$1" ;; esac
+}
+
 {
     echo "=== shellcheck (diff-scoped + untracked) ==="
     echo "date: $(date_tag)"
@@ -177,7 +201,7 @@ trap _scan_exit EXIT
     echo "analyzer: shellcheck $sc_version"
     printf '%s\n' "$WORKTREE_STAMP"   # #689: above scope:, out of reach of names and findings
     echo "scope: ${#files[@]} file(s)"
-    for f in "${files[@]}"; do echo "  $f"; done
+    for f in "${files[@]}"; do _shown "$f"; printf '  %s\n' "$shown"; done
     # #591: printed only when non-empty, so a tracked-only run's artifact differs
     # from the pre-#591 shape only by the `analyzer:` line (#657), the stamp lines
     # (#689) and the `shellcheck: exit=<rc>` line (#675) below. This line IS the shell family's
@@ -186,7 +210,9 @@ trap _scan_exit EXIT
     # tests/analyze-shellcheck.bats pins it exactly — one line, space-joined, no
     # trailing space.
     if [ "${#untracked[@]}" -gt 0 ]; then
-        echo "untracked (whole-file scope): ${untracked[*]}"
+        printf 'untracked (whole-file scope):'
+        for f in "${untracked[@]}"; do _shown "$f"; printf ' %s' "$shown"; done
+        echo
     fi
 } > "$out"
 
@@ -196,56 +222,157 @@ if [ "${#files[@]}" -eq 0 ]; then
     exit 0
 fi
 
-# All findings at severity=warning, gcc format: file:line:col: level: msg [SCnnnn]
-# #675: the scan's status is classified, never swallowed. 0/1 mean the scan
-# completed (1 means findings — data here, not failure); anything else, or the
-# reserved 125 for a failed cd, is a failed scan: write-then-die, no counts.
-# stderr is kept apart from $findings because a `:` in it would inflate the
-# `grep -c ':'` count below. `--` keeps option-shaped names (`-x.sh`,
-# `--rcfile=rc.sh`) from being parsed as options; `./`-prefixing was rejected
-# because the fixed-string prefix match below would miss `./-x.sh`.
+# The scan: every finding at severity=warning, from one call. One, because shellcheck
+# follows a `source` only into files of the same call.
+# #675: its status is classified, never swallowed. 0/1 mean the scan completed (1 means
+# findings: data here, not failure); anything else, or the reserved 125 for a failed cd,
+# is a failed scan: write-then-die, no counts. `--` keeps option-shaped names (`-x.sh`,
+# `--rcfile=rc.sh`) from being parsed as options.
+# #695: -f json, because it writes a name's bytes where -f gcc writes text in the
+# host's encoding, and dies on a name that encoding lacks. Not json1: under `-a` its
+# repeated findings carry wrong columns. The call still gets a UTF-8 locale where the
+# host has one: without it, a `source` of a non-ASCII path is not followed. Failing that
+# it gets C, never the host's own: in a latin-1 locale a name's bytes cannot be recovered.
+#
+# scan_render reads that document on stdin, with the measured tree as its cwd, and writes
+# NAME, LINE and `COL: LEVEL: MESSAGE [SCnnnn]` per finding, NUL-terminated: gcc's line in
+# three parts. It writes nothing until it has checked the whole document.
+#   exit 3: not a list of findings (cut off, or another format from SHELLCHECK_OPTS)
+#   exit 4: a finding names a file that is not there, so the names cannot be trusted
+# Its argument is the scan's own status: above 1, the scan's stderr is the story.
+# shellcheck disable=SC2016  # Python text, not shell
+scan_render='
+import json, os, sys
+
+def why(text):
+    if int(sys.argv[1]) <= 1:
+        sys.stderr.write("scan output " + text + "\n")
+
+# Under the C locale a name arrives with each byte above 0x7F as a lone surrogate.
+def raw(text):
+    return text.encode("utf-8", "surrogateescape")
+
+files = {}
+def lines_of(name):
+    if name not in files:
+        with open(name, "rb") as f:
+            text = f.read().decode("utf-8", "surrogateescape")   # a bad byte is one character
+        files[name] = text.split("\n")
+        if files[name][-1] == "":
+            files[name].pop()
+    return files[name]
+
+# -f json counts a tab to the next multiple of 8; gcc lines count it as one character.
+# A column past the end of the line keeps its distance from it.
+def real_column(name, line, column):
+    lines = lines_of(name)
+    if not 0 < line <= len(lines):
+        return column
+    seen = at = 0
+    for ch in lines[line - 1]:
+        if at >= column:
+            break
+        seen += 1
+        at += 8 - at % 8 if ch == "\t" else 1
+    return seen + max(0, column - at)
+
+try:
+    found = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogatepass"))
+    if type(found) is not list:
+        raise TypeError("not a list")
+    done, out = set(), []
+    for c in found:
+        key = tuple(c[k] for k in ("file", "line", "column", "level", "code", "message"))
+        if key in done:
+            continue
+        done.add(key)
+        name, line, column, level, code, message = key
+        name = raw(name)
+        if not os.path.exists(name):
+            why("names a file that is not there: " + ascii(name)[1:])
+            sys.exit(4)
+        text = "%d: %s: %s [SC%d]" % (
+            real_column(name, line, column), level, message.replace("\n", ""), code)
+        out += [name, b"%d" % line, raw(text)]
+    sys.stdout.buffer.write(b"".join(field + b"\0" for field in out))
+except Exception as e:
+    why("is not a list of findings (" + type(e).__name__ + ")")
+    sys.exit(3)
+'
 scan_stage="mktemp"
 sc_err="$(mktemp)"
 scan_stage="scan"
 sc_cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
 sc_rc=0
-findings="$(exec 2>"$sc_err"
-            cd "$tree_dir" || exit "$sc_cd_failed"
-            "$sc_bin" --severity=warning -f gcc -- "${files[@]}")" || sc_rc=$?
-case "$sc_rc" in
-    0|1)
-        echo "shellcheck: exit=$sc_rc" >> "$out"
+utf8_locale_resolve || true
+sc_out="$(exec 2>"$sc_err"
+          cd "$tree_dir" || exit "$sc_cd_failed"
+          export LC_ALL="${UTF8_LOCALE:-C}"
+          "$sc_bin" --severity=warning -f json -- "${files[@]}")" || sc_rc=$?
+if [ "$sc_rc" -eq "$sc_cd_failed" ]; then
+    {
+        echo "shellcheck: not run (cd into the measured tree failed)"
+        cat "$sc_err"
+    } >> "$out"
+    _scan_recorded
+    die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
+fi
+
+render_rc=0
+mapfile -d '' -t fields < <(cd "$tree_dir" && python3 -I -c "$scan_render" "$sc_rc" <<< "$sc_out" 2>> "$sc_err")
+wait "$!" || render_rc=$?
+hit_line=() hit_text=()
+declare -A hits_of=()     # name -> its indexes into the two arrays above
+for ((i = 0; i < ${#fields[@]}; i += 3)); do
+    hits_of["${fields[i]}"]+=" ${#hit_line[@]}"
+    hit_line+=("${fields[i + 1]}")
+    _shown "${fields[i]}"
+    hit_text+=("$shown:${fields[i + 1]}:${fields[i + 2]}")
+done
+
+# A completed scan is a status of 0 or 1 AND output that could be read (#695). The
+# preship reader accepts only a bare `exit=0` or `exit=1`, so the words after it refuse.
+sc_status="exit=$sc_rc"
+sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
+case "$sc_rc:$render_rc" in
+    0:0|1:0)
+        echo "shellcheck: $sc_status" >> "$out"
         cat "$sc_err" >&2
+        sc_fix=""
         ;;
-    "$sc_cd_failed")
-        {
-            echo "shellcheck: not run (cd into the measured tree failed)"
-            cat "$sc_err"
-        } >> "$out"
-        _scan_recorded
-        die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
+    0:4|1:4)
+        sc_status+=", output names a missing file"
+        sc_fix="a file vanished during the scan, or its name was not reported as it is on disk: re-run /devagent:analyze once the tree settles"
         ;;
-    *)
-        {
-            echo "shellcheck: exit=$sc_rc"
-            if [ -n "$findings" ]; then
-                printf '%s\n' "$findings"
-            fi
-            cat "$sc_err"
-        } >> "$out"
-        _scan_recorded
-        die "shellcheck scan FAILED (exit=$sc_rc) → $out (no findings counted; step 13 left unmarked — fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")"
+    0:*|1:*)
+        sc_status+=", output unreadable"
+        sc_fix="drop any -f from SHELLCHECK_OPTS; if shellcheck stopped on a file name it could not print, run under a UTF-8 locale (locale -a lists them; on Windows, try chcp.com 65001); then re-run /devagent:analyze"
         ;;
 esac
+if [ -n "$sc_fix" ]; then
+    {
+        echo "shellcheck: $sc_status"
+        if [ "$render_rc" -ne 0 ] && [ -n "$sc_out" ]; then
+            printf '%s\n' "$sc_out"
+        elif [ "${#hit_text[@]}" -gt 0 ]; then
+            printf '%s\n' "${hit_text[@]}"
+        fi
+        cat "$sc_err"
+    } >> "$out"
+    _scan_recorded
+    die "shellcheck scan FAILED ($sc_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
+fi
 
 scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
 # is NEW iff its line falls in one of its file's ranges (filter_novel semantics).
-new_findings=""
+# #695: diff-index is `git diff <baseline>` without the user's diff settings, which can
+# drop or move a hunk. The flags cover what plumbing still reads: a `-diff` attribute
+# (--text), diff.indentHeuristic, and the algorithm of a `diff=<driver>` attribute.
+# :(literal) stops a name from being read as a pattern that matches other files.
+new_hits=()
 for f in "${files[@]}"; do
-    # Fixed-string prefix match: the filename must not act as a regex
-    # (`a.b.sh` would cross-match `axb.sh` and inflate NEW).
-    file_hits="$(printf '%s\n' "$findings" | awk -v p="${f}:" 'index($0, p) == 1' || true)"
+    file_hits="${hits_of["$f"]:-}"     # indexes, unquoted below on purpose
     [ -n "$file_hits" ] || continue
     if [[ -n "${is_untracked[$f]:-}" ]]; then
         # #591: an untracked file has NO hunks — `git diff -U0 <baseline> -- <path>`
@@ -256,12 +383,13 @@ for f in "${files[@]}"; do
         # on "no hunks": a tracked file whose only hunks are pure deletions must
         # keep its empty range, or tool.sh's baseline SC2164 would be re-reported
         # as NEW.
-        new_findings+="${file_hits}"$'\n'
+        for h in $file_hits; do new_hits+=("${hit_text[h]}"); done
         continue
     fi
     # The count-0 skip must be an `if` — a `[ ... ] &&` tail on the LAST hunk
     # (pure deletion, `+c,0`) would exit the $() nonzero and set -e kills us.
-    ranges="$(worktree_git "$tree_dir" diff -U0 "$baseline" -- "$f" \
+    ranges="$(worktree_git "$tree_dir" diff-index -p -U0 --text --indent-heuristic \
+                  --diff-algorithm=default "$baseline" -- ":(literal)$f" \
         | sed -n 's/^@@ -[0-9,]* +\([0-9][0-9,]*\) @@.*/\1/p' \
         | while IFS=, read -r start count; do
               count="${count:-1}"
@@ -270,20 +398,19 @@ for f in "${files[@]}"; do
               fi
           done)"
     [ -n "$ranges" ] || continue
-    while IFS= read -r hit; do
-        line="$(printf '%s' "$hit" | cut -d: -f2)"
+    for h in $file_hits; do
         while read -r start end; do
-            if [ "$line" -ge "$start" ] && [ "$line" -le "$end" ]; then
-                new_findings+="${hit}"$'\n'
+            if [ "${hit_line[h]}" -ge "$start" ] && [ "${hit_line[h]}" -le "$end" ]; then
+                new_hits+=("${hit_text[h]}")
                 break
             fi
         done <<< "$ranges"
-    done <<< "$file_hits"
+    done
 done
 
 scan_stage="count lines"
-total_count="$(printf '%s' "$findings" | grep -c ':' || true)"
-new_count="$(printf '%s' "$new_findings" | grep -c ':' || true)"
+total_count="${#hit_text[@]}"
+new_count="${#new_hits[@]}"
 
 # #692: composed first, then written at once, so a signal cannot leave `NEW findings:`
 # in the artifact without the findings under it.
@@ -291,7 +418,7 @@ counts="$(
     echo "total findings in scoped files: $total_count"
     echo "NEW findings: $new_count (on changed lines vs baseline, or anywhere in an untracked file)"
     if [ "$new_count" -gt 0 ]; then
-        printf '%s' "$new_findings"
+        printf '%s\n' "${new_hits[@]}"
         echo "-- review before the commit gate"
     fi
 )"

@@ -391,9 +391,12 @@ tracker.
 - FR-31: The analyze step runs the project's analyzer family over the
   changed lines against the baseline and over new untracked source files
   whole, writes the output under the issue's analysis directory, and reports
-  new findings without failing on them. {refines: SR-3}
+  new findings without failing on them. The shellcheck analyzer attributes
+  findings to files whatever the host's locale or the file's name, and takes
+  the changed lines from a diff that ignores the user's diff display
+  settings. {refines: SR-3}
 - FR-32: The analyze step fails, and stays unmarked, when an analyzer or a
-  sanitizer leg fails, is truncated or overruns its time budget; it never
+  sanitizer leg fails, is truncated or unreadable, or overruns its time budget; it never
   records such a run as zero findings. A failed re-run clears an earlier
   completion mark, and preship refuses an unfinished shellcheck scan while
   that family is configured. It names each tool's version in its
@@ -544,8 +547,10 @@ tracker.
   session's devdoc writes; a close whose lock or commit fails leaves the step
   in progress with the issue's state kept, ready to re-run. With an `origin`,
   it then syncs the devdoc repository with it (fetch, merge, push, #1148),
-  carrying commits it did not make; a failed or skipped sync warns once, is
-  shown by the status dashboard, and does not change the close's outcome.
+  merging WBS rows, ownership records and pothole entries by entry when only
+  those conflict (#1365), and carrying commits it did not make; a failed or
+  skipped sync warns once, is shown by the status dashboard, and does not
+  change the close's outcome.
   After the sync, the step records the close for this host and prints one
   line per project whose unreviewed closes on this host reach
   `efficiency_review_every` or include one 21 or more days old; that check
@@ -634,7 +639,9 @@ tracker.
   the devDoc repository lock, after every lookup, replaces the file
   atomically, and exits non-zero when the lock is held past its bound or the
   write fails. Run as step 21 (`wbs.sh update`), it first brings the devDoc
-  repository's origin branch in without pushing, unless offline (#1149).
+  repository's origin branch in without pushing, unless offline (#1149),
+  merging WBS rows by entry when git's merge is clean and a WBS.md changed on
+  both sides (#1365).
   {refines: SR-9}
 - FR-67: devagent sorts each parent's children by dependency, then
   inherited priority, then fan-out, moving whole blocks and never top-level
