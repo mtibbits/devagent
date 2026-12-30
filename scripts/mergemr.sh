@@ -436,8 +436,9 @@ default_base="$(printf '%s' "$default_baseline_raw" | sed 's|^[^/]*/||')"
 [ "$MV_BASE" = "$default_base" ] || _wait 6 "stacked on $MV_BASE"                       # rule 6
 
 # rule 7. The decision is lib/depends.sh's depends_decide (#1092), which
-# `depends.sh check` shares. Any failed read waits at once: it decides nothing. A
-# tracker with no state-class cannot answer: wait with the remedy, never merge.
+# `depends.sh check` and ship's preflight share. Any failed read waits at once: it
+# decides nothing. A tracker with no state-class cannot answer: wait with the remedy,
+# never merge.
 _deps_rule() {
     local dep line
     local -a unsat=()

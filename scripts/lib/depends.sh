@@ -9,11 +9,9 @@
 # friendly and editable by hand. We parse with awk to avoid a Python dep.
 #
 # #78: self-source paths/io/config (DEVAGENT_ROOT from BASH_SOURCE, the #81
-# template_resolve.sh precedent) so this lib's path resolver works no matter how
-# the caller is wired: scripts/depends.sh sources this file first, and without this
-# `config_get_project_field`/`die` would be undefined and devdoc resolution would
-# silently fall back to $HOME/devdoc (Catalog B2 = A1). All three are safe to
-# source multiple times.
+# template_resolve.sh precedent) so this lib works no matter how the caller is
+# wired: scripts/depends.sh sources this file first, and without this its config
+# reads and `die` would be undefined. All three are safe to source multiple times.
 : "${DEVAGENT_ROOT:=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/paths.sh"
@@ -405,10 +403,6 @@ _depends_graph_render() {
   done
 }
 
-# #246: the devdoc-dir resolver moved to the public config.sh:project_devdoc_dir
-# (config.sh is sourced above). The former private _depends_devdoc_dir is gone —
-# entry points (grep.sh, history.sh) and this library now share one public path.
-
 # depends_ship_preflight <project> <issue> <strict> (#828): ship's report on the
 # dependencies <issue> records. Silent, returning 0, when depends_decide finds each one
 # satisfied or none is recorded. Otherwise it names each other dependency with its reason:
@@ -419,19 +413,18 @@ _depends_graph_render() {
 # Needs what depends_decide needs: lib/ci.sh, lib/state.sh and lib/transition.sh.
 #
 # ship.sh calls this in an `if`, which turns errexit off in depends_decide too. That is
-# wanted: an unexpected failure must not end a ship that was only to be warned. It cannot
-# pass for satisfied either: only that word satisfies, so a status that was never set is
-# reported, and so is a decision on another list than the one read here (a depends_list
-# that failed inside depends_decide leaves it an empty one).
+# wanted: an unexpected failure must not end a ship that was only to be warned. So a status
+# that was never set is reported, and so is a decision on another list than the one read
+# here (a depends_list that failed inside depends_decide leaves it an empty one).
 depends_ship_preflight() {
-  local project="$1" issue="$2" strict="${3:-0}" what dep list rc=0
+  local project="$1" issue="$2" strict="${3:-0}" what dep list
   local -a want=()
   what="$(depends_graph_problem "$project" "$issue")"
   if [ -z "$what" ]; then
-    list="$(depends_list "$project" "$issue")" || rc=$?
+    list="$(depends_list "$project" "$issue")" || list="(unread)"   # never an issue id
     read -ra want <<<"$list"
     depends_decide "$project" "$issue"
-    if [ "$rc" -ne 0 ] || [ "${want[*]-}" != "${DEPS_ORDER[*]-}" ]; then
+    if [ "${want[*]-}" != "${DEPS_ORDER[*]-}" ]; then
       what="cannot read the dependencies of $issue in $(depends_state_file "$project")"
     else
       for dep in "${DEPS_ORDER[@]}"; do

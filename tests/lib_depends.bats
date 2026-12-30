@@ -160,7 +160,7 @@ _preflight() {   # <strict>
 
 @test "depends_ship_preflight: open dep, non-strict -> warn, exit 0" {
   _preflight_fixture
-  depends_add "${DEVAGENT_TEST_PROJECT}" "Issue-100" "Issue-101"
+  _pf_deps Issue-101
   printf 'open\t-\n' > "${PF}/sc.101"
   _preflight 0
   [ "$status" -eq 0 ]
@@ -169,7 +169,7 @@ _preflight() {   # <strict>
 
 @test "depends_ship_preflight: open dep, strict -> block, exit 1" {
   _preflight_fixture
-  depends_add "${DEVAGENT_TEST_PROJECT}" "Issue-100" "Issue-101"
+  _pf_deps Issue-101
   printf 'open\t-\n' > "${PF}/sc.101"
   _preflight 1
   [ "$status" -eq 1 ]
@@ -178,7 +178,7 @@ _preflight() {   # <strict>
 
 @test "depends_ship_preflight: merged dep -> silent, exit 0" {
   _preflight_fixture
-  depends_add "${DEVAGENT_TEST_PROJECT}" "Issue-100" "Issue-101"
+  _pf_deps Issue-101
   _pf_pr 101 MERGED
   _preflight 1
   [ "$status" -eq 0 ]

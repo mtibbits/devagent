@@ -7220,9 +7220,9 @@ lookup"; `1` is a transport or CLI failure or bad arguments (never `2`),
 `3` an authentication failure (HTTP 401/403) and `5` an unrecognised
 record, non-JSON, a repeated page cursor or a full GitLab page. Any exit
 but `0`, `2` and `78` aborts the `wbs update` MR phase (§13.2).
-Five callers read the verb: `wbs update`, `mergemr`, `depends.sh check`
-(#1092) and `ship.sh` (#828) read the `issue` lines, and `milestones` (§13.5)
-reads the `mr` lines, URL and base included.
+Three callers read the verb: `wbs update` and `depends_decide` (for the
+callers §9.1 names under `state-class`) read the `issue` lines, and
+`milestones` (§13.5) reads the `mr` lines, URL and base included.
 
 `mr-checks` MAY be implemented (#782; GitHub does). It reports the MR's
 state, the head SHA as the forge reports it, and one line per check,
