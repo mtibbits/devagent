@@ -6955,10 +6955,14 @@ ends the run (exit 1, nothing sent). The text and the base are copied once befor
 they are hashed, so the bytes hashed are the bytes staged.
 
 **The same post.** Before staging, a post with the same kind, target (as
-written), hash and base hash that is not `superseded` decides, so an edit rebuilt
+written), hash and base hash decides, so an edit rebuilt
 on a newer body is another edit even when its text is the same; of several, the first of
 `posted`, `posted-by-hand`, `dropped`, `held`, `staged`, then the lowest `NN`.
-A state this version does not know comes last and is refused (`state`).
+A state this version does not know comes after these and is refused (`state`).
+A `superseded` post decides last, and only when `--review` is byte for byte the
+record it was held with: the operator asked for another text, so nothing is sent,
+stderr names the answer's record, and `<NN> closed superseded` is printed again,
+exit 0. The same text under a new record is a new post.
 `posted`, `posted-by-hand` or `dropped` prints `<NN> <state> unchanged`, exits
 0 and writes nothing. `staged` is sent under its number, its `Step` now the
 current one. `held` is reported again (below). While the step has a live
@@ -7025,15 +7029,20 @@ exit 1.
 `<NN> held <cause>`, then exits 3 with the ASK lines while its question's
 record is open; `leak-held` when that question is an unanswered STUCK, its
 answer is unfinished, unreadable or done (then stderr names `--resume`, or
-#1374 for an edit), or it is gone; 1 when the post has no question.
+#1374 for an edit), or it is gone. A comment of the current step with no question
+is `leak-held` too, and stderr names `--resume`, which asks one; any other post
+with no question is 1. For a comment that another step holds, stderr never names
+`--resume`, which would leave it alone.
 
 **Resume (#1331).** `post.sh <project> <issue> --resume` acts once on the answer
 to each comment the current step holds. It reads every post that is `held`, in
 the order of their names. A comment another step holds, and an edit of any step
 (until #1374), is named on stderr and left alone, with no effect on the exit. A
-sidecar with a missing or malformed `Kind`, `Step`, `Target` or `Sha256` counts
-as a failure, and the other posts still run. With nothing held it prints nothing
-and exits 0.
+sidecar with a missing or malformed `Kind`, `Step`, `Target` or `Sha256`, or a
+malformed `Question`, counts as a failure, and the other posts still run. With
+nothing held it prints nothing and exits 0. A `staged` post with the marker of a
+sender that has ended is named on stderr alone: the same file sent again asks
+about it.
 
 The question that decides is the one the sidecar's `Question` names, when its
 `## Evidence` names this post; a newer question of the step that names this post
@@ -7103,6 +7112,9 @@ another session is refused `busy` with its sidecar written. The checklist log
 is rewritten with no lock, as by every devagent script, so two sessions on one issue can lose a log line: the sidecar is the
 record of a post. A marker whose pid was reused on the same host reads as
 `busy` until that process ends. Two spellings of one target are two posts.
+A comment written in other words is another post, also when a crash left the first
+one unconfirmed or the operator declined it: the hash is all that ties the two.
+So is a declined text that is reviewed afresh, when the new record differs.
 An empty comment and an oversized text fail at the tracker and hold
 `post-unconfirmed`; an edit with no text would clear the issue, so it is refused
 (`file`) and stages nothing. A text of invisible characters alone, such as a byte

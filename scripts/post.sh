@@ -268,9 +268,12 @@ _copy_in() {
 # _same_post: set match to the NN of the post with this kind, target, hash and
 # base (an edit rebuilt on a newer body is another edit, whatever its text)
 # that decides (state order, then the lowest NN), or leave it empty. A sidecar
-# with no State, or `superseded`, never matches; a State this version does not
-# know matches last, and _settle refuses it.
-declare -A _RANK=([posted]=1 [posted-by-hand]=2 [dropped]=3 [held]=4 [staged]=5)
+# with no State never matches; a State this version does not know matches after
+# the others, and _settle refuses it. A `superseded` post matches last, and only
+# with the review record it was held with: the operator asked for another text,
+# and a session that lost that answer would send the old one. A new record says
+# that the text was looked at again.
+declare -A _RANK=([posted]=1 [posted-by-hand]=2 [dropped]=3 [held]=4 [staged]=5 [superseded]=7)
 _same_post() {
   local f n st best=99 r
   match=""
@@ -282,12 +285,13 @@ _same_post() {
     [[ -r "$f" ]] || die "cannot read $f"
     # A sidecar another session is still writing has no State yet.
     st="$(stuck_header_value "$f" State)"
-    [[ -n "$st" && "$st" != superseded ]] || continue
+    [[ -n "$st" ]] || continue
     r="${_RANK[$st]:-6}"
     [[ "$(stuck_header_value "$f" Kind)" == "$kind" \
        && "$(stuck_header_value "$f" Target)" == "$target" \
        && "$(stuck_header_value "$f" Sha256)" == "$sha" \
        && "$(stuck_header_value "$f" Base-sha256)" == "$base_sha" ]] || continue
+    [[ "$st" != superseded ]] || cmp -s -- "$review" "$posts_dir/$n-$kind.review.md" || continue
     # The glob lists in name order, so the first of a rank is its lowest NN.
     if (( r < best )); then best="$r" match="$n"; fi
   done
@@ -529,7 +533,13 @@ _held_again() {
   local token qq qstep rec qstate
   token="$(_sc Cause)" qq="$(_sc Question)" qstep="$(_sc Step)"
   token="${token%% *}"
-  [[ -n "$qq" ]] || _held_no_question "$token"
+  if [[ -z "$qq" ]]; then
+    # --resume asks about a comment of its own step.
+    [[ "$kind" == comment && "$qstep" == "$step" ]] || _held_no_question "$token"
+    _say "$nn held $token"
+    echo "post.sh: $noun $nn is held with no question; run post.sh $project $issue --resume to ask one" >&2
+    exit "$LEAK_HELD"
+  fi
   _say "$nn held $token"
   rec="$issue_dir/questions/$qq-$qstep.md"
   qstate="$(question_state "$rec" 2>/dev/null)" || qstate=""
@@ -537,7 +547,9 @@ _held_again() {
     _ask_lines "$rec" "$qstep"
     exit 3
   fi
-  if [[ "$qstate" == "done" && "$kind" == comment ]]; then
+  if [[ "$qstate" == "done" && "$kind" == comment && "$qstep" != "$step" ]]; then
+    echo "post.sh: question $qq is answered, but step $qstep holds $noun $nn and the current step is $step; nothing acts on the answer" >&2
+  elif [[ "$qstate" == "done" && "$kind" == comment ]]; then
     echo "post.sh: question $qq is answered; run post.sh $project $issue --resume to act on it" >&2
   elif [[ "$qstate" == "done" ]]; then
     echo "post.sh: question $qq is answered; $noun $nn stays held until the answer is acted on (#1374)" >&2
@@ -547,10 +559,17 @@ _held_again() {
   exit "$LEAK_HELD"
 }
 
-# _settle <state>: report a post that is not `staged`, and exit.
+# _settle <state>: report a post that is not `staged`, and exit. A `superseded`
+# one gets --resume's line again: the step writes another text.
 _settle() {
+  local qq
   case "$1" in
     posted|posted-by-hand|dropped) _say "$nn $1 unchanged"; exit 0 ;;
+    superseded)
+      qq="$(_sc Question)"
+      echo "post.sh: the operator wants another text than $noun $nn's${qq:+; the answer is in $issue_dir/questions/$qq-$(_sc Step).md; read it}" >&2
+      _say "$nn closed superseded"
+      exit 0 ;;
     held) _held_again ;;
   esac
   _refuse state "$noun $nn has a state this version does not know; look at $sidecar"
@@ -721,7 +740,8 @@ _act() {
   local opt text ok=0 rc=0 st=""
   opt="$(question_answer_value "$_BQ_PATH" Option)" text="$(question_answer_value "$_BQ_PATH" Text)"
   if [[ -z "$opt" || "$opt" == "(none)" ]]; then
-    opt="" ok=1
+    opt=""
+    [[ -z "$text" || "$text" == "(none)" ]] || ok=1
   else
     _QV_IDS=()
     if question_body "$_BQ_PATH" > /dev/null; then _question_check "$step" issue || true; fi
@@ -735,7 +755,7 @@ _act() {
     *) ok=0 ;;
   esac
   if (( ! ok )); then
-    echo "post.sh: the answer to question $_BQ is not one of its options ($_BQ_PATH); $noun $nn stays held" >&2
+    echo "post.sh: the answer to question $_BQ is neither one of its options nor a text ($_BQ_PATH); $noun $nn stays held" >&2
     _still "$LEAK_HELD"
   fi
   _lock_held
@@ -781,7 +801,9 @@ _act() {
 }
 
 # _resume_post <sidecar>: one held post, in a subshell of its own (the hold and
-# the send end in an exit). A post that is not held is nothing to do.
+# the send end in an exit). A post that is not held is nothing to do, but one
+# whose send was cut short is named: a step that writes its comment in other words
+# would post a second one.
 _resume_post() {
   local name="${1##*/}" by bad="" own cause rc=0
   rm -f "$errf"   # the last post's gate lines
@@ -792,18 +814,25 @@ _resume_post() {
     echo "post.sh: cannot read $sidecar" >&2
     exit 1
   fi
-  [[ "$(_sc State)" == held ]] || exit 0
+  if [[ "$(_sc State)" != held ]]; then
+    # The marker first, then the State: _pending_check's order.
+    if _marked && ! _sender_alive && [[ "$(_sc State)" == staged ]] && _marked; then
+      echo "post.sh: the send of $sidecar was cut short, and its text may be on the tracker; send the same file again to be asked about it" >&2
+    fi
+    exit 0
+  fi
   by="$(_sc Step)" target="$(_sc Target)" sha="$(_sc Sha256)"
   if [[ "$(_sc Kind)" != "$kind" ]] || ! _kind_words; then bad=Kind
   elif [[ -z "$by" ]]; then bad=Step
   elif ! _target_ok "$target"; then bad=Target
-  elif ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then bad=Sha256; fi
+  elif ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then bad=Sha256
+  elif ! [[ "$(_sc Question)" =~ ^([0-9]{2,4})?$ ]]; then bad=Question; fi
   if [[ -n "$bad" ]]; then
     echo "post.sh: $sidecar has no usable $bad; the post is left alone" >&2
     exit 1
   fi
   if [[ "$kind" == edit-body ]]; then
-    echo "post.sh: edit $nn is held; --resume leaves a body edit alone until #1374" >&2
+    echo "post.sh: edit $nn is held; a body edit is left alone until #1374" >&2
     exit 0
   fi
   if [[ "$by" != "$step" ]]; then

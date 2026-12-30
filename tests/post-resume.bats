@@ -111,7 +111,7 @@ $(_ask_block 01)"
 @test "resume: an unfinished or unreadable answer is never acted on" {
   local mode leg before q="$D/questions/01-improve.md"
   for mode in interactive unattended; do
-    for leg in unfinished stuck option unlisted unreadable; do
+    for leg in unfinished stuck option unlisted empty unreadable; do
       post_reset
       _held 01 names-hit 01
       _pq 01 01 release
@@ -120,6 +120,7 @@ $(_ask_block 01)"
         stuck) sed -i '/^Done:/d' "$q"; mv "$q" "$D/STUCK" ;;
         option) sed -i 's/^Option:.*/Option:      frob/' "$q" ;;
         unlisted) sed -i '/^- `release` /d' "$q" ;;   # an option of other causes only
+        empty) sed -i 's/^Option:.*/Option:      (none)/' "$q" ;;   # and no text
         unreadable)
           chmod a-r "$q"
           if [ -r "$q" ]; then continue; fi ;;   # root, or Git Bash
@@ -236,11 +237,12 @@ $(_ask_block 02)"
 
 @test "resume: a sidecar with a missing or malformed field fails and changes nothing" {
   local key how before
-  for key in Kind Step Target Sha256; do
+  for key in Kind Step Target Sha256 Question; do
     for how in missing malformed; do
       [ "$key-$how" != Step-malformed ] || continue   # any other word is another step
+      [ "$key-$how" != Question-missing ] || continue   # held with no question: asked again
       post_reset
-      _held 01 names-hit
+      _held 01 names-hit 05
       _held 02 names-hit 01
       _pq 01 02
       if [ "$how" = missing ]; then sed -i "/^$key:/d" "$D/posts/01-comment.state"
@@ -267,7 +269,7 @@ $(_ask_block 02)"
   _resume
   _is 0 ""
   [ "$stderr" = "post.sh: post 01 is held by step draft, not by improve; left alone
-post.sh: edit 02 is held; --resume leaves a body edit alone until #1374" ] || { echo "$stderr" >&2; false; }
+post.sh: edit 02 is held; a body edit is left alone until #1374" ] || { echo "$stderr" >&2; false; }
   [ "$(_snap)" = "$before" ]
   [ "$(_acted_n)" -eq 0 ]
 }
@@ -398,6 +400,53 @@ $(_ask_block 02)"
   [ "$(pg_gh_calls)" -eq 0 ]
 }
 
+@test "resume: a post another session changed before the lock is left alone" {
+  # path: where the lock is taken; key: what the other session wrote just before
+  local path key body st
+  for path in act ask rebind; do
+    for key in State Question; do
+      post_reset
+      case "$path" in
+        act) _held 01 names-hit 01; _pq 01 01 release ;;
+        ask) _held 01 names-hit 01; _pq 01 01 release; _acted 01 release ;;
+        rebind) _held 01 names-hit; _pq 01 01 ;;
+      esac
+      if [ "$key" = State ]; then body="sed -i 's/^State:.*/State:       posted/' '$D/posts/01-comment.state'"
+      else body="{ sed -i '/^Question:/d' '$D/posts/01-comment.state'; echo 'Question:    07' >> '$D/posts/01-comment.state'; }"; fi
+      _shim mkdir "[[ \"\${@: -1}\" != */questions ]] || $body"
+      PATH="$SHIM:$PATH" _resume
+      _is 1 "" || { echo "$path $key" >&2; false; }
+      [[ "$stderr" == *"another session has changed post 01; left alone"* ]] || { echo "$path $key: $stderr" >&2; false; }
+      st=held
+      [ "$key" = Question ] || st=posted
+      [ "$(post_state 01 State)" = "$st" ] || { echo "$path $key: $(post_state 01 State)" >&2; false; }
+      [ "$key" = State ] || [ "$(post_state 01 Question)" = 07 ]
+      [ "$(find "$D/questions" -name '*.md' | wc -l | tr -d ' ')" -eq 1 ]
+      [ "$(_acted_n)" -eq "$([ "$path" = ask ] && echo 1 || echo 0)" ]
+    done
+  done
+  [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "resume: a send that was cut short is named, and one that goes on is not" {
+  local before live
+  _seed 01 staged
+  _dead_marker 01
+  before="$(_snap)"
+  _resume
+  _is 0 ""
+  [ "$stderr" = "post.sh: the send of $D/posts/01-comment.state was cut short, and its text may be on the tracker; send the same file again to be asked about it" ] \
+    || { echo "$stderr" >&2; false; }
+  [ "$(_snap)" = "$before" ]
+  sleep 30 &
+  live=$!
+  printf 'pid %s\nhost %s\n' "$live" "$(uname -n)" > "$D/posts/01-comment.pending"
+  _resume
+  kill "$live" 2>/dev/null || true
+  _is 0 ""
+  [ -z "$stderr" ] || { echo "$stderr" >&2; false; }
+}
+
 @test "resume: a used resend stays used when its log entry is lost" {
   _held 01 post-unconfirmed 01
   _pq 01 01 resend
@@ -509,6 +558,57 @@ $(_ask_block 02)"
   post_send
   _is 0 "02 posted $POST_URL"
   [ "$(post_posts)" -eq 1 ]
+}
+
+@test "resume: a declined text is not sent again until it is reviewed afresh" {
+  _held 01 denylist-missing 01
+  _pq 01 01 "(none)" "Do not post this one."
+  _resume
+  _is 0 "01 closed superseded"
+  # a session that lost that line sends the same file and record
+  local before
+  before="$(_snap)"
+  post_send
+  _is 0 "01 closed superseded"
+  [ "$stderr" = "post.sh: the operator wants another text than post 01's; the answer is in $D/questions/01-improve.md; read it" ] \
+    || { echo "$stderr" >&2; false; }
+  [ "$(_snap)" = "$before" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  # the same text under a new record is a new post
+  printf -- '- One word could go.\n' >> "$RECORD"
+  sed -i 's/^### Recommended (0)$/### Recommended (1)/' "$RECORD"
+  post_send
+  _is 0 "02 posted $POST_URL"
+  # and from then on that post decides, under either record
+  RECORD="$D/posts/01-comment.review.md" post_send
+  _is 0 "02 posted unchanged"
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "resume: the send form names --resume only where it would act" {
+  local hint="run post.sh alpha Issue-7 --resume"
+  _held 01 names-hit 01
+  _pq 01 01 release
+  post_send
+  _is "$(pg_held)" "01 held names-hit"
+  [[ "$stderr" == *"question 01 is answered; $hint to act on it"* ]]
+  # held by a step that is no longer the current one
+  sed -i 's/^Step:.*/Step:        draft/' "$D/posts/01-comment.state"
+  mv "$D/questions/01-improve.md" "$D/questions/01-draft.md"
+  post_send
+  _is "$(pg_held)" "01 held names-hit"
+  [[ "$stderr" == *"step draft holds post 01 and the current step is improve"* && "$stderr" != *--resume* ]] \
+    || { echo "$stderr" >&2; false; }
+  # with no question, --resume asks one
+  post_reset
+  _held 01 names-hit
+  post_send
+  _is "$(pg_held)" "01 held names-hit"
+  [[ "$stderr" == *"post 01 is held with no question; $hint to ask one"* ]]
+  sed -i 's/^Step:.*/Step:        draft/' "$D/posts/01-comment.state"
+  post_send
+  _is 1 "01 held names-hit"
+  [[ "$stderr" != *--resume* ]]
 }
 
 @test "resume: posted-by-hand closes an unowned post unsent" {

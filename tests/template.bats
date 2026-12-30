@@ -337,13 +337,15 @@ seed_layers() {   # workflow + project layer files with a shared heading and one
   local tmpl block n want
   tmpl="$(env -u DEVAGENT_PLUGIN_TEMPLATES -u DEVAGENT_REPO_ROOT -u DEVAGENT_TEST_DEVDOC \
     bash "${DEVAGENT_REPO_ROOT}/scripts/template.sh" --project "${DEVAGENT_TEST_PROJECT}" show redteam_post)"
-  # the record's lines, as the template gives them: the one indented block
+  # the lines the reviewer returns, as the template gives them: the one indented
+  # block. The session writes the hash line first (tracker-posts.md, 2 and 3).
   block="$(sed -n 's/^    //p' <<<"$tmpl")"
-  [ "$(grep -c . <<<"$block")" -eq 4 ] || { echo "block: $block" >&2; false; }
+  [ "$(grep -c . <<<"$block")" -eq 3 ] || { echo "block: $block" >&2; false; }
   pg_setup
   pg_post
   for n in 0 1; do
-    sed -e "s/<hash>/$("$PG" hash "$POST")/" -e 's/<Light|Standard>/Light/' -e "s/<N>/$n/" <<<"$block" > "$RECORD"
+    printf 'Reviewed-sha256: %s\n' "$("$PG" hash "$POST")" > "$RECORD"
+    sed -e 's/<Light|Standard>/Light/' -e "s/<N>/$n/" <<<"$block" >> "$RECORD"
     if grep -q '<' "$RECORD"; then cat "$RECORD" >&2; false; fi
     want=0
     [ "$n" -eq 0 ] || want="$(pg_held)"

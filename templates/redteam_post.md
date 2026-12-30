@@ -18,7 +18,9 @@ line with no newline.
 ## Light
 
 1. **Citations.** Every factual claim cites a `file:line`, a commit, or command
-   output saved in the issue directory. Open each citation: it must say what the
+   output saved in the issue directory. The comment quotes saved output and does
+   not give its path, which no reader of the tracker can open: the file that your
+   prompt names is the citation. Open each citation: it must say what the
    claim says. A claim with no citation is Blocking. So is a citation that does
    not hold the claim, or that you could not open.
 2. **Private names.** No private name: a customer, an internal project or host,
@@ -42,10 +44,10 @@ line with no newline.
 
 The first line of the record is already in its file: a command wrote the hash of
 the text you are reading, and the gate refuses the post when the text changes
-after it. Do not compute or copy a hash. Return the other three lines as your
-final message, filled in, with each finding as one `- ` line under its heading:
+after it. Do not compute or copy a hash, and do not return that line: a record
+with two of them is refused. Return these three lines as your final message,
+filled in, with each finding as one `- ` line under its heading:
 
-    Reviewed-sha256: <hash>
     Tier: <Light|Standard>
     ### Blocking (<N>)
     ### Recommended (<N>)

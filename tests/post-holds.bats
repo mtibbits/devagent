@@ -133,8 +133,9 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
   done
 }
 
-@test "post: a superseded post does not match, and a staged one is sent" {
+@test "post: a superseded post under another review record does not match, and a staged one is sent" {
   _seed 01 superseded
+  printf 'Another record.\n' > "$D/posts/01-comment.review.md"
   post_send
   [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "02 posted $POST_URL" ]
@@ -565,12 +566,12 @@ ASK: $D/questions/01-improve.md
   [ "$output" = "01 held names-hit" ]
   [ "$(_qfiles)" = "$before" ]
   [ "$(_events hold)" -eq 1 ]
-  # a post held with no question
+  # a post held with no question: --resume asks one
   post_reset
   _seed 01 held
   printf '%-13s%s\n' Cause: 'names-hit hits=1 lines=3' >> "$D/posts/01-comment.state"
   post_send
-  [ "$status" -eq 1 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "01 held names-hit" ]
   [ ! -e "$D/questions" ]
 }
@@ -584,8 +585,9 @@ ASK: $D/questions/01-improve.md
   [ "$(post_state 01 State)" = held ]
   [ -z "$(post_state 01 Question)" ]
   [[ "$stderr" == *"held with no question"* ]]
+  # again: stderr names --resume, which asks
   post_send
-  [ "$status" -eq 1 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "01 held names-hit" ]
 }
 
