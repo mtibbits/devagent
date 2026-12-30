@@ -250,11 +250,7 @@ files = {}
 def lines_of(name):
     if name not in files:
         with open(name, "rb") as f:
-            data = f.read()
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            text = data.decode("latin-1")
+            text = f.read().decode("utf-8", "surrogateescape")   # a bad byte is one character
         files[name] = text.split("\n")
         if files[name][-1] == "":
             files[name].pop()

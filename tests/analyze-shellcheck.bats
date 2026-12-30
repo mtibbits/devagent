@@ -828,7 +828,7 @@ STUB
     _sh_file one.sh '\t\tcd /tabs\n \t cd /x; cd /y\nx="é\t"; cd /z\t\n'
     _sh_file two.sh 'cd /a\r\n\tfor f in $(ls); do cd "$f"; done\n'
     _sh_file three.sh 'if true; then\n\tcd /open\n'
-    _sh_file four.sh 'x="\xc3\xa9\xe9\t"; cd "$x"\n'     # not UTF-8: read as latin-1
+    _sh_file four.sh 'x="\xc3\xa9\xe9\t"; cd "$x"\n'     # a byte that is not UTF-8
     run_shellcheck_analyzer
     [ "$status" -eq 0 ]
     ( cd "$SOURCE_DIR" && LC_ALL=C.UTF-8 shellcheck --severity=warning -f gcc -- one.sh two.sh three.sh four.sh ) \
