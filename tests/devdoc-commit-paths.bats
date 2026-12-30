@@ -178,13 +178,17 @@ STUB
 }
 
 @test "#1056 a real process releasing the lock lets the commit through" {
+    _gate                                    # real git, each call logged once it has run
     touch "$LOCK"
-    ( sleep 0.3; rm -f "$LOCK" ) 3>&- &
-    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=5000
+    # another process, which lets go once the first add has failed on its lock
+    ( n=0; until grep -q '^add' "$CTL/git.log" 2>/dev/null || [ "$n" -ge 600 ]; do sleep 0.05; n=$((n + 1)); done
+      rm -f "$LOCK" ) 3>&- &
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000
     _dcp "$R" -q -m released -- "$SPEC"
     wait
     [ "$status" -eq 0 ]
     [ "$(_new_commits)" -eq 1 ]
+    [ "$(_calls add)" -ge 2 ]
     [ "$(_lines 'waiting for')" -eq 1 ]
 }
 
