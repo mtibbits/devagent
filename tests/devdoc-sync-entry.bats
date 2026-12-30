@@ -6,8 +6,9 @@
 # origin and two clones (tests/helpers/devdoc-sync.bash): A stands in for the other
 # machine, B for this one. Conflicted merges are merged by entry in push mode
 # (cleanup) only; a clean merge's both-changed WBS.md in both modes, keeping git's
-# result when the entry merge would refuse or fails. Every leg is a sync over git
-# clones (the CRLF and path legs need Git Bash), so the file carries the gitbash tag.
+# result when the entry merge would refuse or fails. Every leg but one is a sync over
+# git clones (the CRLF and path legs need Git Bash), and the merger's manifest-path
+# leg needs an MSYS mktemp -d path, so the file carries the gitbash tag.
 #
 # Helpers:
 #   _w <leaf-one> [<extra>…]   the seed WBS.md with Leaf one's line replaced (empty:
@@ -265,6 +266,13 @@ sys.exit(0 if r.status == "ok" and r.entries == want else "record: %s %r" % (r.s
     [ "$(_count "$(git -C "$SYNC_B" show HEAD:proj/WBS.md)" 'issue: Issue-1')" = 1 ]
 }
 
+@test "#1365 sync: a merger past its time bound refuses as a failure and changes nothing" {
+    _two_priorities
+    printf 'import time\ntime.sleep(60)\n' > "$BATS_TEST_TMPDIR/slow.py"
+    DEVAGENT_DEVDOC_MERGE_SECS=1 DEVAGENT_DEVDOC_MERGE="$BATS_TEST_TMPDIR/slow.py" _refuses conflict
+    [[ "$SYNC_LINE" == *"conflicts in proj/WBS.md: the entry merge failed (timed out after 1 s)."* ]]
+}
+
 @test "#1365 sync: merger failure refuses with its exit code and changes nothing" {
     _two_priorities
     printf 'import sys\nsys.exit(5)\n' > "$BATS_TEST_TMPDIR/stub.py"
@@ -328,6 +336,41 @@ sys.exit(0 if r.status == "ok" and r.entries == want else "record: %s %r" % (r.s
     [ -z "$SYNC_LINE" ]
     [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
     [ -z "$(_body)" ]
+    # one info line names the file and the refusal
+    grep -qF "the entry merge of proj/WBS.md refused (Issue-1 is on two rows on origin/main), so git's own merge of it was kept." "$SYNC_ERR" \
+        || { cat "$SYNC_ERR" >&2; false; }
+}
+
+@test "#1365 sync: both sides reorder one parent's rows with a clean git merge: git's result is kept" {
+    _r12() {   # _r12 <n>…: Epic A with rows R<n> in that order
+        printf '%s\n' '# proj WBS' '- [ ] Epic A'
+        local n
+        for n in "$@"; do printf '  - [ ] R%s {issue: Issue-%s, est: 1w}\n' "$n" "$n"; done
+    }
+    _seed proj/WBS.md "$(_r12 1 2 3 4 5 6 7 8 9 10 11 12)"
+    sync_other proj/WBS.md "$(_r12 1 2 3 4 5 6 7 8 9 12 10 11)" 'A: move R12 up'
+    sync_commit "$SYNC_B" proj/WBS.md "$(_r12 2 3 1 4 5 6 7 8 9 10 11 12)" 'B: move R1 down'
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    _merged_ok
+    [ -z "$SYNC_LINE" ]
+    # git's bytes, both moves kept; nothing merged by entry
+    [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
+    [ "$(_three proj/WBS.md)" = "$(_r12 2 3 1 4 5 6 7 8 9 12 10 11)" ]
+    [ -z "$(_body)" ]
+}
+
+@test "#1365 sync: a folder renamed on this side is left to git (no stray file)" {
+    _seed other/WBS.md "$(_w '  - [ ] Leaf one {issue: Issue-1, est: 1w}')"
+    sync_other other/WBS.md "$(_w '  - [ ] Leaf one {issue: Issue-1, est: 1w}' '- [ ] Epic N {issue: Issue-9}')" 'A: a row in other/'
+    git -C "$SYNC_B" mv other other2
+    git -C "$SYNC_B" commit -q -m 'B: other/ to other2/'
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    _merged_ok
+    [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
+    [ -z "$(git -C "$SYNC_B" ls-tree --name-only HEAD -- other/WBS.md)" ]
+    [ ! -e "$SYNC_B/other/WBS.md" ]
+    [ "$(_count "$(_three other2/WBS.md)" 'issue: Issue-9')" = 1 ]
+    [ -z "$(_body)" ]
 }
 
 @test "#1365 sync: clean-mode merger crash keeps git's result and warns naming the file" {
@@ -338,7 +381,7 @@ sys.exit(0 if r.status == "ok" and r.entries == want else "record: %s %r" % (r.s
     [ "$SYNC_OUTCOME" = merged ]
     [ "$SYNC_RC" = 1 ]
     [ "$SYNC_REASON" = entry-merge ]
-    [[ "$SYNC_LINE" == "devDoc sync finished for "*": the entry merge of proj/WBS.md failed (exit 1), so git's own merge was kept. "* ]]
+    [[ "$SYNC_LINE" == "devDoc sync finished for "*": the entry merge of proj/WBS.md failed (exit 1: RuntimeError: boom), so git's own merge was kept. "* ]]
     [ "$(git -C "$SYNC_B" rev-parse HEAD)" = "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" ]
     [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
     [ -z "$(_body)" ]
@@ -363,6 +406,8 @@ sys.exit(0 if r.status == "ok" and r.entries == want else "record: %s %r" % (r.s
     _merged_ok
     [ "$(_body)" = 'Merged by entry: templates/potholes.md' ]
     [ "$(git -C "$SYNC_B" rev-parse HEAD:proj/WBS.md)" = "$(git -C "$SYNC_B" rev-parse "$(_gittree):proj/WBS.md")" ]
+    grep -qF "the entry merge of proj/WBS.md refused (Issue-1 is on two rows on origin/main), so git's own merge of it was kept." "$BATS_TEST_TMPDIR/prun.err" \
+        || { cat "$BATS_TEST_TMPDIR/prun.err" >&2; false; }
 }
 
 @test "#1365 sync: a merged register that adds a violation refuses (multiset, real check)" {
@@ -413,7 +458,7 @@ _argv_wrapper() {
     [ -n "$a" ] && [ -n "$z" ] && [ "$a" -lt "$z" ]
     span="$(sed -n "${a},${z}p" "$d/argv")"
     for c in 'merge-base --all' 'diff --name-only --no-renames -z' 'ls-tree -z' 'cat-file blob' \
-             'hash-object -w --no-filters --stdin' 'read-tree' 'update-index --index-info' 'write-tree' 'commit-tree'; do
+             'hash-object -w --no-filters --stdin' 'read-tree' 'update-index -z --index-info' 'write-tree' 'commit-tree'; do
         [ "$(_count "$span" " $c")" -ge 1 ] || { echo "no '$c' call in the hold:" >&2; echo "$span" >&2; false; }
     done
     for c in 'merge-base --all' 'ls-tree -z' 'hash-object' 'read-tree' 'update-index' 'write-tree'; do
@@ -449,6 +494,24 @@ _argv_wrapper() {
     [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$a" ]
     [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
     [ -z "$(_body)" ]
+}
+
+@test "#1365 merger: blob paths resolve against the manifest's directory (mktemp -d)" {
+    # Git Bash: the manifest's own path is MSYS (argv, converted for python3); its
+    # contents name blobs relative to it, so no MSYS path is read from a file.
+    local d cite m="$DEVAGENT_ROOT/scripts/lib/devdoc-merge.py"
+    cite="$(. "$DEVAGENT_ROOT/scripts/lib/potholes.sh" && printf '%s' "$POTHOLES_CITE_TAIL_RE")"
+    d="$(mktemp -d)"
+    printf '%s\n' '- [ ] T {issue: Issue-1}' > "$d/base"
+    printf '%s\n' '- [ ] T {issue: Issue-1, priority: P1}' > "$d/ours"
+    printf '%s\n' '- [x] T {issue: Issue-1}' > "$d/theirs"
+    printf 'wbs\tproj/WBS.md\tbase\tours\ttheirs\tmerged\n' > "$d/manifest"
+    cd "$BATS_TEST_TMPDIR"
+    run python3 -I -X utf8 "$m" "$d/manifest" origin/main "$cite"
+    [ "$status" -eq 0 ] || { echo "$output"; rm -rf "$d"; false; }
+    [ "$(cat "$d/merged")" = '- [x] T {issue: Issue-1, priority: P1}' ] || { cat "$d/merged"; rm -rf "$d"; false; }
+    [ ! -e "$BATS_TEST_TMPDIR/merged" ]
+    rm -rf "$d"
 }
 
 # #1365 docs (Task 6). Each home is read flat (lowercase, whitespace runs as one

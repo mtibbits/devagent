@@ -28,8 +28,9 @@
 #                               else it fails; leaves the (theirs, ours) run
 #   _kept <b> <o> <t> <out>     the no-row-goes-missing check (files or '-')
 #   _ord <file>                 wbs-parser.py order_text's warnings, digits as N
-# Only the manifest-path leg needs Git Bash (an MSYS mktemp -d path); it carries
-# the per-test gitbash tag. The CRLF legs are byte checks any shell can run.
+# No leg here needs Git Bash: the manifest-path leg (an MSYS mktemp -d path) is in
+# tests/devdoc-sync-entry.bats, which carries the gitbash file tag. The CRLF legs
+# are byte checks any shell can run.
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 
@@ -228,6 +229,26 @@ _is() {   # _is <got> <want>
   _is "$out" "proj/WBS.md: Issue-7 text: 'One title' here, 'Another title' on origin/main (merge base: 'Issue-7')"
 }
 
+@test "#1365 wbs: a row both sides added takes a group only one side holds" {
+  # The shape of devDoc merge 4eda78d: here a titled row with a priority under its
+  # epic, on origin the placeholder with estimates under Unassigned.
+  local b='- [ ] Epic {issue: Issue-1}\n- [ ] Unassigned\n'
+  local o='- [ ] Epic {issue: Issue-1}\n  - [ ] Real title {issue: Issue-9, priority: P1}\n- [ ] Unassigned\n'
+  local t='- [ ] Epic {issue: Issue-1}\n- [ ] Unassigned\n  - [ ] Issue-9 {issue: Issue-9, est: 3-5h, est_src: derived, tok: 10-18M, tok_src: derived}\n'
+  local want='[" ", "Real title", {"est": "3-5h", "est_src": "derived", "issue": "Issue-9", "priority": "P1", "tok": "10-18M", "tok_src": "derived"}, "Issue-1"]'
+  _sym "$b" "$o" "$t"
+  _is "$(_rows "$D/out" Issue-9)" "$want"
+  _m "$b" "$o" "$t"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  _is "$(_rows "$D/out" Issue-9)" "$want"
+  _is "$(grep -c 'Issue-9' "$D/out")" 1
+  # A key both sides hold with different values still refuses.
+  _m "$b" '- [ ] Epic {issue: Issue-1}\n  - [ ] Real title {issue: Issue-9, priority: P1}\n- [ ] Unassigned\n' \
+          '- [ ] Epic {issue: Issue-1}\n  - [ ] Real title {issue: Issue-9, priority: P2}\n- [ ] Unassigned\n'
+  _is "$rc:$out" "1:proj/WBS.md: Issue-9 priority: 'P1' here, 'P2' on origin/main (merge base: (none))"
+  [ ! -e "$D/out" ]
+}
+
 @test "#1365 wbs: dependency lists keep both kept plus both added" {
   _sym '- [ ] T {issue: Issue-1, depends_on: [Issue-2, Issue-3]}\n' \
        '- [ ] T {issue: Issue-1, depends_on: [Issue-2, Issue-10]}\n' \
@@ -286,6 +307,42 @@ for i in (0, 1, 2, 3):
 assert lines[4] == b"- [ ] B {issue: Issue-2, est: 2h, priority: P1}\r\n", lines[4]
 assert lines[5] == tl[5], lines[5]
 ' "$D/out" "$D/o" "$D/t"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+}
+
+@test "#1365 wbs and potholes: a line ends only at CRLF, LF or CR" {
+  # A form feed, LINE SEPARATOR, VT, FS or NEL inside a line neither side touched
+  # stays in it: the merged text has the sides' line count and those bytes.
+  run python3 -I -X utf8 -c '
+import os, sys
+d = sys.argv[1]
+odd = "\x0c\N{LINE SEPARATOR}\x0b\x1c\x85"
+note = "Prose" + odd + "kept whole.\n"
+rows = "- [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n"
+sides = {"b": note + rows, "o": note + rows.replace("[ ] A", "[x] A"),
+         "t": note + rows.replace("Issue-2}", "Issue-2, priority: P1}")}
+reg = "# R\n\n## S\n- an entry" + odd + "in one line (Issue-1).\n"
+regs = {"rb": reg, "ro": reg + "- from ours (Issue-2).\n", "rt": reg + "- from theirs (Issue-3).\n"}
+for name, text in {**sides, **regs}.items():
+    open(os.path.join(d, name), "wb").write(text.encode("utf-8"))
+open(os.path.join(d, "manifest"), "w", newline="\n").write(
+    "wbs\tproj/WBS.md\tb\to\tt\tout\npotholes\ttemplates/potholes.md\trb\tro\trt\trout\n")
+' "$D"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  _merge
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  run python3 -I -X utf8 -c '
+import os, sys
+d = sys.argv[1]
+odd = "\x0c\N{LINE SEPARATOR}\x0b\x1c\x85"
+out = open(os.path.join(d, "out"), "rb").read().decode("utf-8")
+want = "Prose" + odd + "kept whole.\n- [x] A {issue: Issue-1}\n- [ ] B {issue: Issue-2, priority: P1}\n"
+assert out == want, repr(out)
+rout = open(os.path.join(d, "rout"), "rb").read().decode("utf-8")
+rwant = ("# R\n\n## S\n- an entry" + odd + "in one line (Issue-1).\n"
+         "- from ours (Issue-2).\n- from theirs (Issue-3).\n")
+assert rout == rwant, repr(rout)
+' "$D"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
 }
 
@@ -568,6 +625,31 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   cmp "$D/out" "$D/want" || { cat -A "$D/out"; false; }
 }
 
+@test "#1365 wbs: both sides append after a row whose prose and directive follow: written once, after the last" {
+  local head='# WBS\n\n- [ ] Epic A\n  - [ ] R1 {issue: Issue-1}\n'
+  local note='\nNotes on Epic A: keep this once.\n<!-- wbs-exclude: Issue-99 -->\n'
+  local b="$head$note"
+  local o="$head  - [ ] R2 {issue: Issue-2}\n$note"
+  local t="$head  - [ ] R3 {issue: Issue-3}\n$note"
+  printf '%b' "$head  - [ ] R2 {issue: Issue-2}\n  - [ ] R3 {issue: Issue-3}\n$note" > "$D/want"
+  _m "$b" "$o" "$t"
+  [ "$rc" -eq 0 ] || { echo "$out"; false; }
+  cmp "$D/out" "$D/want" || { cat -A "$D/out"; false; }
+  _is "$(grep -c 'keep this once' "$D/out")" 1
+  _is "$(grep -c 'wbs-exclude' "$D/out")" 1
+  # No 'left in order' warning that the sides do not have.
+  _is "$(_ord "$D/out")" "$(_ord "$D/o")"
+  _is "$(_ord "$D/out")" "$(_ord "$D/t")"
+  _sym "$b" "$o" "$t"
+  _is "$(grep -c 'keep this once' "$D/out")" 1
+  # Moved to new rows under two parents: no one place holds them, it refuses.
+  local tail='- [ ] Epic B\n  - [ ] Rb {issue: Issue-5}\n'
+  _m "$head$note$tail" "$head  - [ ] R2 {issue: Issue-2}\n$note$tail" \
+     "$head$tail  - [ ] R3 {issue: Issue-3}\n$note"
+  _is "$rc:$out" "1:proj/WBS.md: the lines after Issue-1 moved to rows added on both sides that are not next to each other"
+  [ ! -e "$D/out" ]
+}
+
 @test "#1365 wbs: a row whose line would sit at another depth refuses" {
   # Ours moved Epic B's subtree under Epic A (re-indented); theirs gave Epic B
   # a new child at the old indentation, which would not nest under it.
@@ -646,22 +728,27 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   _is "$(cat "$D/ctx")" '- [ ] T {issue: Issue-1}'
 }
 
-# bats test_tags=gitbash
-@test "#1365 merger: blob paths resolve against the manifest's directory (mktemp -d)" {
-  # Git Bash: the manifest's own path is MSYS (argv, converted for python3);
-  # its contents name blobs relative to it, so no MSYS path is read from a file.
-  local d
-  d="$(mktemp -d)"
-  printf '%b' '- [ ] T {issue: Issue-1}\n' > "$d/base"
-  printf '%b' '- [ ] T {issue: Issue-1, priority: P1}\n' > "$d/ours"
-  printf '%b' '- [x] T {issue: Issue-1}\n' > "$d/theirs"
-  printf 'wbs\tproj/WBS.md\tbase\tours\ttheirs\tmerged\n' > "$d/manifest"
-  cd "$BATS_TEST_TMPDIR"
-  run python3 -I -X utf8 "$MERGE" "$d/manifest" origin/main "$CITE"
-  [ "$status" -eq 0 ] || { echo "$output"; rm -rf "$d"; false; }
-  _is "$(cat "$d/merged")" '- [x] T {issue: Issue-1, priority: P1}' || { rm -rf "$d"; false; }
-  [ ! -e "$BATS_TEST_TMPDIR/merged" ]
-  rm -rf "$d"
+@test "#1365 merger --same: git's merged text stands unless it is defective" {
+  # Each pair: git's text, then the entry merge's; stdout names the paths whose
+  # git text stands (order is not compared).
+  printf '%b' '- [ ] E\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n' > "$D/m1"
+  printf '%b' '- [ ] E\n  - [ ] B {issue: Issue-2}\n  - [ ] A {issue: Issue-1}\n' > "$D/g1"   # reordered
+  printf '%b' '- [ ] E\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n  - [ ] A {issue: Issue-1}\n' > "$D/g2"   # twice
+  printf '%b' '- [ ] E\n  - [x] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n' > "$D/g3"   # a value
+  printf '%b' '- [ ] E\n  - [ ] A {issue: Issue-1}\n- [ ] B {issue: Issue-2}\n' > "$D/g4"     # a parent
+  printf '%b' '# R\n\n## S\n- one (Issue-1).\n- two (Issue-2).\n' > "$D/rm"
+  printf '%b' '# R\n\n## S\n- two (Issue-2).\n- one (Issue-1).\n' > "$D/rg"
+  printf '%b' '# R\n\n## S\n- two (Issue-2).\n' > "$D/rg2"
+  { printf 'wbs\ta/WBS.md\tg1\tm1\n'; printf 'wbs\tb/WBS.md\tg2\tm1\n'; printf 'wbs\tc/WBS.md\tg3\tm1\n'
+    printf 'wbs\td/WBS.md\tg4\tm1\n'; printf 'potholes\ttemplates/potholes.md\trg\trm\n'
+    printf 'potholes\te/templates/potholes.md\trg2\trm\n'; } > "$D/same"
+  run --separate-stderr python3 -I -X utf8 "$MERGE" --same "$D/same"
+  _is "$status:$output" "0:a/WBS.md
+templates/potholes.md"
+  # A malformed line is exit 2.
+  printf 'wbs\ta/WBS.md\tg1\n' > "$D/same"
+  run --separate-stderr python3 -I -X utf8 "$MERGE" --same "$D/same"
+  [ "$status" -eq 2 ] && [ -z "$output" ] && [ -n "$stderr" ]
 }
 
 # ------------------------------------------------------------ ownership (Task 3)

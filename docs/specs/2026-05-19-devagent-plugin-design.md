@@ -750,20 +750,24 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   (#1365, below).
 - **Merge by entry (#1365).** When git's merge conflicts, cleanup's sync
   (push mode only) first tries to merge the conflicted files by entry. The
-  eligible paths are `ENTRY_PATH_RE`: a project's `WBS.md` and
+  eligible paths are `_DSE_ENTRY_PATH_RE`: a project's `WBS.md` and
   `WBS-ownership.jsonl`, and a pothole register (`templates/potholes.md`,
   at the top or under a project folder). A register is eligible only when
   `potholes.sh` is loaded and the resolved config names it as a layer.
   `_devdoc_sync_entry`, inside the sync's hold, reads the base, ours and
   theirs blobs of every eligible path changed on both sides, so a file git
-  merged cleanly is merged again by entry. It runs
-  `scripts/lib/devdoc-merge.py` once and builds the merged tree in a
-  temporary index under the sync's temporary directory; nothing else is
-  written before the move. The rules are fixed:
+  merged cleanly is merged again by entry; a path absent on either side, or
+  from git's merged tree, is left to git. It runs
+  `scripts/lib/devdoc-merge.py` (bounded at 10 s a call), and again after
+  each refusal on a path git merged cleanly, which then keeps git's blob. It
+  builds the merged tree in a temporary index under the sync's temporary
+  directory; nothing else is written before the move. The rules are fixed:
   - each WBS row is one entry, keyed by its issue (a row without one by its
     parent, text and place among same-text siblings); each value group
     merges three-way against the base, and a value only one side changed is
-    taken;
+    taken. On a row both sides added, a group only one side holds is taken,
+    and a group both hold with different values follows the rules below or
+    refuses;
   - the status group is `glyph`, `status_src` and `mr`, and it moves as a
     whole. The further-along glyph wins by rank: `[x]` and `[-]` 3, `[~]`
     2, `[ ]` 1. With equal glyphs, `status_src` decides: `tracker` >
@@ -773,6 +777,10 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   - `depends_on` keeps the entries both sides kept, then the entries either
     side added;
   - a row moved, added or deleted on one side is placed by the sides' order;
+    when both sides reordered one parent's rows, ours' order is kept. Lines
+    both sides moved after the rows they each added there are written once,
+    after the last of those rows, and refuse when those rows are not next to
+    each other;
   - an ownership record changed on both sides takes the side that agrees
     with the merged row;
   - pothole entries added on either side are all kept, once each, and an
@@ -789,12 +797,19 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   the file, the entry and the key: `merging origin/main conflicts in
   proj/WBS.md: Issue-1 priority: 'P1' here, 'P2' on origin/main (merge base:
   'P3')`. A merger that fails refuses the same way, ending `the entry merge
-  failed (exit <N>)`. A file git merged cleanly whose entry merge refuses
-  keeps git's result; only a conflicted file can be the refusal. On a clean
-  git merge, in cleanup and at step 21, a `WBS.md` changed on both sides is
-  merged by entry too (git's text merge can leave a moved row twice). When
-  that would refuse, the sync keeps git's result and says nothing. When the
-  merger fails there, it keeps git's result and warns once with the reason
+  failed (exit <N>)`, with the first line of its stderr, or `(timed out after
+  10 s)`. A file git merged cleanly whose entry merge refuses keeps git's
+  result, and one `info` line names the file and the refusal; only a
+  conflicted file can be the refusal. On a clean git merge, in cleanup and at
+  step 21, a `WBS.md` changed on both sides is merged by entry too (git's
+  text merge can leave a moved row twice). A file git merged cleanly, in
+  either case, keeps git's blob unless git's text is defective:
+  `devdoc-merge.py --same` reads it with the merger's own readers, and an
+  issue on two rows, or rows, values or parents (entries, for an ownership
+  file or a register) other than the entry merge computed, is a defect. So a
+  clean merge that kept both sides' moves is kept. When the entry merge would
+  refuse there, the sync keeps git's result and prints the `info` line. When
+  the merger fails there, it keeps git's result and warns once with the reason
   `entry-merge`, naming the file and the exit code (`devdoc_sync` returns 1;
   the outcome stays `merged`). A merge commit whose tree the entry merge
   changed carries a second paragraph, `Merged by entry: <path>, <path>`.

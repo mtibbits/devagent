@@ -10,6 +10,7 @@ files and writes merged files; it never runs git.
 
 CLI:
     python3 -I -X utf8 devdoc-merge.py <manifest> <theirs-name> <cite-re>
+    python3 -I -X utf8 devdoc-merge.py --same <list>
 
 The manifest is LF text, one TAB-separated line per path:
 
@@ -34,7 +35,21 @@ Exit codes:
        would not re-parse to the computed rows included), on stderr. The CLI
        catches every exception, so exit 1 is always a well-formed refusal.
 
-I/O is bytes decoded as UTF-8; nothing is written in text mode.
+I/O is bytes decoded as UTF-8; nothing is written in text mode. A line ends
+at \\r\\n, \\n or \\r only (_split_lines); any other character stays in its line.
+
+--same (#1365 review): for a path git merged cleanly, whether git's own merged
+text stands. <list> is LF text, one TAB-separated line per path, its files
+relative to the list's directory as the manifest's are:
+
+    <kind> TAB <repo path> TAB <git's merged blob> TAB <the entry merge's out>
+
+stdout is the repo path of every line whose git blob stands (same_text), one per
+line; exit 0, or 2 on any error. git's text stands unless it is defective: read
+by this module's own readers it holds an issue on two rows, or other rows,
+values or parents (other entries, for an ownership file or a register) than the
+entry merge computed. Order is not compared, so a clean merge that kept both
+sides' moves is kept.
 
 WBS rows (Task 1 of #1365). Rows are read with wbs-parser.py's own parse_text
 (loaded with importlib from this directory, as wbs-estimate.py does; there is
@@ -43,15 +58,18 @@ else `("row", parent key, text, n)`, n counting same-text issue-less siblings
 under that parent from 1. One issue on two rows on any side refuses. Each
 row's values merge three-way in groups (GROUPS, then every other meta key on
 its own): a value only one side changed is taken; both changed differently
-(a row absent from the base counts as added on both) follows the group's rule
-(_RULES) or refuses. A merged row comes from the side whose line already holds
+follows the group's rule (_RULES) or refuses. On a row both sides added (absent
+from the base) a group only one side holds is taken from that side, and a group
+both sides hold with different values follows the rule or refuses. A merged row comes from the side whose line already holds
 the merged values, verbatim; else from the body side's line, re-rendered as a
 one-line document by wbs-parser.py's render_document (U2). Every output line
 takes the sides' dominant line ending; sides that disagree refuse. The merged
 text must add no parser warning neither side had (new_warnings).
 
 WBS structure (Task 2). Each row carries its trailer (the non-node lines after
-its line) and its end (the blank lines that close its subtree, Doc). The
+its line) and its end (the blank lines that close its subtree, Doc). Lines a base
+row's trailer lost on both sides to rows each side added after it are written
+once, after the last of those rows (_share_trailers). The
 preamble (the lines before the first row), each trailer and each end merge as
 whole values, three-way; changed on both sides, they refuse. The parent merges
 three-way; changed on both sides it refuses, except that a real title picked
@@ -114,7 +132,7 @@ wbs_parser = _load("_devdoc_merge_wbs_parser", "wbs-parser.py")
 
 KINDS = ("wbs", "wbs-context", "ownership", "potholes")
 ABSENT = "-"
-USAGE = "usage: devdoc-merge.py <manifest> <theirs-name> <cite-re>"
+USAGE = "usage: devdoc-merge.py <manifest> <theirs-name> <cite-re> | --same <list>"
 
 
 class Refusal(Exception):
@@ -225,13 +243,36 @@ def _parse(text: str) -> dict:
         return wbs_parser.parse_text(text)
 
 
-def _split_lines(text: str) -> tuple[list[str], str | None, bool]:
+# The characters other than \n and \r at which str.splitlines (and so
+# wbs-parser.py) ends a line: VT, FF, FS, GS, RS, NEL, LINE and PARAGRAPH SEPARATOR.
+_SEPARATORS = "\x0b\x0c\x1c\x1d\x1e\x85\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}"
+_EOL_RE = re.compile(r"(\r\n|\n|\r)")
+
+
+def _split_lines(text: str, parser_lines: bool = True) -> tuple[list[str], str | None, bool]:
     """The lines' bodies, their dominant line ending, and whether the last
-    line lacks a terminator."""
-    lines = text.splitlines(keepends=True)
-    bodies = [wbs_parser._body(line) for line in lines]
-    terms, _ = wbs_parser._line_ends(lines, bodies)
-    return bodies, _dominant(terms), bool(lines) and not terms[-1]
+    line lacks a terminator. A line ends only at \\r\\n, \\n or \\r; every
+    other character stays in its line, so a merged text never splits one.
+
+    With `parser_lines` (a WBS.md), the bodies are counted as wbs-parser.py
+    counts lines (str.splitlines), so its source_line numbers index them: a
+    piece the parser ends at one of _SEPARATORS keeps that character as the
+    last of its body, and _join writes no line ending after it. Without (a
+    register), the text is split at the three line endings alone."""
+    if parser_lines:
+        lines = text.splitlines(keepends=True)
+    else:
+        parts = _EOL_RE.split(text)
+        lines = [b + t for b, t in zip(parts[0::2], parts[1::2] + [""]) if b + t]
+    terms = [next((t for t in ("\r\n", "\n", "\r") if line.endswith(t)), "") for line in lines]
+    bodies = [line[: len(line) - len(t)] for line, t in zip(lines, terms)]
+    open_end = bool(lines) and not terms[-1] and not _continued(bodies[-1])
+    return bodies, _dominant(terms), open_end
+
+
+def _continued(body: str) -> bool:
+    """Whether a body ends at one of _SEPARATORS (no line ending follows it)."""
+    return body[-1:] != "" and body[-1:] in _SEPARATORS
 
 
 def _dominant(terms: list[str]) -> str | None:
@@ -367,6 +408,11 @@ _RULES = {
 }
 
 
+def _unset(value: tuple) -> bool:
+    """Whether a side holds none of a group's fields."""
+    return all(v is None for v in value)
+
+
 def _pick(vb, vo, vt, contested):
     """A value merged three-way: equal sides, else the side that changed it
     from the base, else contested() (a base that is _NO_ROW equals neither)."""
@@ -402,9 +448,16 @@ def merge_row(key, rb: Row | None, ro: Row, rt: Row, theirs: str) -> tuple[dict,
         return value
 
     for name, fields in GROUPS + tuple((k, (k,)) for k in extra):
-        vb = _NO_ROW if rb is None else tuple(_get(rb, f) for f in fields)
         vo = tuple(_get(ro, f) for f in fields)
         vt = tuple(_get(rt, f) for f in fields)
+        if rb is not None:
+            vb = tuple(_get(rb, f) for f in fields)
+        elif _unset(vo) or _unset(vt):
+            # A row both sides added: a group only one side holds is that side's
+            # change ("a value only one side changed is taken"), so it is taken.
+            vb = vo if _unset(vo) else vt
+        else:
+            vb = _NO_ROW  # both sides hold it: different values are contested
         value = _pick(vb, vo, vt, lambda: contested(name, fields, vb, vo, vt))
         merged.update(zip(fields, value))
     return merged, real
@@ -555,6 +608,44 @@ def _place(B: Doc, O: Doc, T: Doc, theirs: str) -> dict:
     return placed
 
 
+def _share_trailers(B: Doc, O: Doc, T: Doc, placed: dict) -> None:
+    """Lines that both sides moved from the end of one base row's trailer to
+    the end of rows each side added (each side appended its rows after that
+    row, and the lines stayed after the last of them) are written once, after
+    the last of those rows in the merged order: they are cut from the end of
+    every earlier carrier's trailer. Carriers that are not one run of added
+    rows under one parent, or an earlier carrier with a row under it, refuse."""
+    kids: dict = {}
+    for key, p in placed.items():
+        kids.setdefault(p.parent, set()).add(key)
+    for rb in B.rows:
+        ro, rt = O.by_key.get(rb.key), T.by_key.get(rb.key)
+        if ro is None or rt is None or ro.trailer != rt.trailer:
+            continue
+        n = len(ro.trailer)
+        moved = rb.trailer[n:]
+        if rb.trailer[:n] != ro.trailer or not any(s.strip() for s in moved):
+            continue
+        carriers = [k for k, p in placed.items()
+                    if k not in B.by_key and p.trailer[len(p.trailer) - len(moved):] == moved]
+        if len(carriers) < 2:
+            continue
+        refusal = Refusal(f"the lines after {_label(rb.key)} moved to rows added on both "
+                          "sides that are not next to each other")
+        parent = placed[carriers[0]].parent
+        if any(placed[k].parent != parent for k in carriers):
+            raise refusal
+        order = weave(kids[parent], B.kids.get(parent, []), O.kids.get(parent, []),
+                      T.kids.get(parent, []))
+        at = sorted(order.index(k) for k in carriers)
+        if (any(k in B.by_key for k in order[at[0]: at[-1] + 1])
+                or any(kids.get(order[i]) for i in at[:-1])):
+            raise refusal
+        for i in at[:-1]:
+            p = placed[order[i]]
+            p.trailer = p.trailer[: len(p.trailer) - len(moved)]
+
+
 def _kept_order(side: list, base: list) -> bool:
     shared = set(side) & set(base)
     return [k for k in side if k in shared] == [k for k in base if k in shared]
@@ -687,7 +778,10 @@ def _row_body(merged: dict, body: Row, other: Row | None) -> tuple[str, dict]:
     for row in (body, other):
         if row is not None and row.values() == values and row.indent() == body.indent():
             return row.body, meta  # verbatim: that side's line already holds it
-    return wbs_parser._body(render_row(body.body + "\n", *values)), meta
+    # A body that ends at one of _SEPARATORS is rendered without it, then given it back.
+    tail = body.body[-1:] if _continued(body.body) else ""
+    line = body.body[: len(body.body) - len(tail)]
+    return wbs_parser._body(render_row(line + "\n", *values)) + tail, meta
 
 
 def _eol_name(eol: str) -> str:
@@ -705,9 +799,10 @@ def _eol(B, O, T, theirs: str) -> str:
 
 
 def _join(out: list[str], eol: str, open_end: bool) -> str:
-    """The bodies, each terminated by `eol`; the last one not, if `open_end`."""
-    text = "".join(line + eol for line in out)
-    if out and open_end:
+    """The bodies, each terminated by `eol` (a body that ends at one of
+    _SEPARATORS by nothing: the line goes on); the last one not, if `open_end`."""
+    text = "".join(line if _continued(line) else line + eol for line in out)
+    if out and open_end and not _continued(out[-1]):
         text = text[: -len(eol)]
     return text
 
@@ -740,6 +835,7 @@ def merge_wbs(b: str | None, o: str | None, t: str | None, theirs: str) -> str:
     preamble = _whole(B.preamble, O.preamble, T.preamble, lambda: Refusal(
         "the text before the first row differs on both sides"))
     placed = _place(B, O, T, theirs)
+    _share_trailers(B, O, T, placed)
     rows, expect = _layout(B, O, T, placed)
     text = _join(list(preamble) + rows, eol, (O if o else T).open_end)
     added = new_warnings(_post_check(text, expect).tree, O.tree, T.tree)
@@ -881,7 +977,7 @@ class Register:
     first `## `), then its sections by heading, in line order."""
 
     def __init__(self, text: str | None, where: str):
-        bodies, self.eol, self.open_end = _split_lines(text or "")
+        bodies, self.eol, self.open_end = _split_lines(text or "", parser_lines=False)
         starts = [i for i, s in enumerate(bodies) if s.startswith("## ")]
         self.preamble = bodies[: starts[0] if starts else len(bodies)]
         self.sections: dict = {}
@@ -1172,7 +1268,53 @@ def _merge_line(entry: dict, theirs: str, cite_re: str, context: dict) -> str | 
     return merge_potholes(b, o, t, cite_re, theirs)
 
 
+def same_text(kind: str, path: str, git: bytes, merged: bytes) -> bool:
+    """Whether git's merged text of a path git merged cleanly stands against
+    the entry merge's: read by this module's own readers, git's holds no issue
+    on two rows (nothing a reader refuses) and the same rows with the same
+    values and parents (a WBS.md), the same entries (an ownership file), or the
+    same preamble and sections, each with the same lead and tail lines and the
+    same entries (a register). Order is not compared."""
+    try:
+        if kind == "ownership":
+            return _read_record(git, path, "x") == _read_record(merged, path, "x")
+        a, b = git.decode("utf-8"), merged.decode("utf-8")
+        if kind == "wbs":
+            def rows(doc: Doc) -> dict:
+                return {k: (r.glyph, r.text, r.meta, r.parent) for k, r in doc.by_key.items()}
+            return rows(Doc(a, "x")) == rows(Doc(b, "x"))
+
+        def sections(reg: Register) -> tuple:
+            return (reg.preamble, {h: (s.lead, set(s.entries), s.tail)
+                                   for h, s in reg.sections.items()})
+        return sections(Register(a, "x")) == sections(Register(b, "x"))
+    except Refusal:
+        return False
+
+
+def _run_same(listing: str) -> int:
+    raw = Path(listing).read_bytes().decode("utf-8")
+    base_dir = os.path.dirname(os.path.abspath(listing))
+    stands: list[str] = []
+    lines = raw.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    for n, line in enumerate(lines, start=1):
+        fields = line.split("\t")
+        if len(fields) != 4 or "\r" in line or fields[0] not in ("wbs", "ownership", "potholes"):
+            raise UsageError(f"--same line {n}: want <kind> <path> <git> <merged>, LF-terminated")
+        kind, path, git, merged = fields
+        a = _read_bytes(_rel(git, base_dir, n, "git"))
+        b = _read_bytes(_rel(merged, base_dir, n, "merged"))
+        if same_text(kind, path, a, b):
+            stands.append(path)
+    sys.stdout.buffer.write("".join(f"{p}\n" for p in stands).encode("utf-8"))
+    return 0
+
+
 def _run(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "--same":
+        return _run_same(argv[1])
     if len(argv) != 3 or not argv[0]:
         raise UsageError(USAGE)
     manifest, theirs, cite_re = argv

@@ -23,11 +23,11 @@ fi
 # shellcheck source=/dev/null
 . "$_DEVDOC_LIB/merge-forward.sh"
 
-# ENTRY_PATH_RE (#1365): the devDoc paths a sync may merge by entry, a project's
+# _DSE_ENTRY_PATH_RE (#1365): the devDoc paths a sync may merge by entry, a project's
 # WBS.md and WBS-ownership.jsonl and a pothole register (a project layer under its
 # folder, the shared workflow layer at the top). A register is eligible only when
 # potholes.sh is loaded and the resolved config names the file as a layer.
-ENTRY_PATH_RE='^([^/]+/)?(WBS\.md|WBS-ownership\.jsonl|templates/potholes\.md)$'
+_DSE_ENTRY_PATH_RE='^([^/]+/)?(WBS\.md|WBS-ownership\.jsonl|templates/potholes\.md)$'
 
 # devdoc_git_ro <git args…> — a READ-ONLY git call. GIT_OPTIONAL_LOCKS=0 stops
 # `status` from refreshing and rewriting the index (taking index.lock), so a
@@ -590,15 +590,20 @@ _ds_cap() {
 }
 
 # _devdoc_sync_entry <top> <H> <T> <conflicted|clean> — merge by entry (#1365) what git
-# merged as text: the eligible paths (ENTRY_PATH_RE) changed on both sides of a
+# merged as text: the eligible paths (_DSE_ENTRY_PATH_RE) changed on both sides of a
 # single-base merge, through devdoc-merge.py, into a tree built in a temporary index
 # under _DS_TMPD. Nothing is written but _DS_TMPD and git objects. Reads MF_* (after
 # merge_forward_merge) and DEVDOC_SYNC_BRANCH. A SETTER-GLOBAL: call it bare.
+# A path absent on either side or from git's merged tree is left to git. A path git
+# merged cleanly keeps git's blob unless git's text is defective (devdoc-merge.py
+# --same: an issue on two rows, or rows, values or parents other than the entry
+# merge's), so a clean merge that kept both sides' moves stands.
 #   conflicted  every MF_CONFLICTED path is an eligible text conflict that the merge
 #               rewrites; a refusal on a path git merged cleanly keeps git's blob for
-#               it, and only a conflicted path can be the refusal
-#   clean       only the WBS.md files; a refusal keeps git's whole tree, silently, and
-#               a failure keeps it with a warning (_DS_EWARN, for the sync line)
+#               it (one info line), and only a conflicted path can be the refusal
+#   clean       only the WBS.md files; a refusal keeps git's whole tree (one info line
+#               naming the file), and a failure keeps it with a warning (_DS_EWARN,
+#               for the sync line)
 #   rc 0  _DS_ETREE (the merged tree) and _DS_EPATHS (sorted: the paths whose blob
 #         differs from git's merge)
 #   rc 1  conflicted only: a refusal, recorded with _ds_set (conflict, or git-failed)
@@ -606,11 +611,19 @@ _ds_cap() {
 #   rc 3  clean only: the entry merge would refuse, or failed; nothing is recorded
 _devdoc_sync_entry() {
     local top="$1" H="$2" T="$3" emode="$4" b="$DEVDOC_SYNC_BRANCH" re p q base="" rc=0 i=0
-    local merger="${DEVAGENT_DEVDOC_MERGE:-$_DEVDOC_LIB/devdoc-merge.py}" e="$_DS_TMPD/e" layers_read=0
+    local merger="${DEVAGENT_DEVDOC_MERGE:-$_DEVDOC_LIB/devdoc-merge.py}" e="$_DS_TMPD/e" layers_read=0 why
+    # Each merger call is bounded (timeout is on PATH: the sync checks it first). A real
+    # devDoc merge takes well under a second (the replay's 62 merges), and the hold also
+    # runs the git calls and the register checks (about 10 s for 14 projects in Git
+    # Bash), so 10 s a call keeps a hold with a re-run under the 60 s another session
+    # waits for the lock. DEVAGENT_DEVDOC_MERGE_SECS is a test seam, as is
+    # DEVAGENT_DEVDOC_MERGE.
+    local secs="${DEVAGENT_DEVDOC_MERGE_SECS:-10}"
     local -a bases=() ch=() eset=() E=() lines=()
-    local -A conf=() inh=() layer=() sb=() so=() st=() fmode=() moid=() noid=() ix=()
+    local -A conf=() inh=() layer=() sb=() so=() st=() fmode=() moid=() noid=() ix=() stands=()
+    [[ $secs =~ ^[1-9][0-9]?$ ]] || secs=10
     _DS_ETREE=""; _DS_EPATHS=()
-    re="$ENTRY_PATH_RE"; [ "$emode" = conflicted ] || re='^([^/]+/)?WBS\.md$'
+    re="$_DSE_ENTRY_PATH_RE"; [ "$emode" = conflicted ] || re='^([^/]+/)?WBS\.md$'
     # 1. In conflicted mode only eligible text conflicts; one merge base.
     if [ "$emode" = conflicted ]; then
         for p in "${MF_CONFLICTED[@]}"; do
@@ -634,10 +647,11 @@ _devdoc_sync_entry() {
     done
     [ "${#eset[@]}" -gt 0 ] || return 2
     # 3. Each side's blob (presence read with ls-tree: a failed read is never "absent").
-    #    A path absent on both sides is left to git's result.
+    #    A path absent on either side, or absent from git's merged tree (a rename git
+    #    followed), is left to git's result: writing it back would add a stray file.
     for p in "${eset[@]}"; do
         _dse_sides "$top" "$base" "$H" "$T" "$p" || return
-        [ "${so[$p]}" = - ] && [ "${st[$p]}" = - ] && continue
+        if [ "${so[$p]}" = - ] || [ "${st[$p]}" = - ] || [ -z "${moid[$p]}" ]; then continue; fi
         E+=("$p")
     done
     eset=("${E[@]}"); E=()
@@ -651,7 +665,7 @@ _devdoc_sync_entry() {
     while :; do
         _dse_manifest "$top" "$base" "$H" "$T" || return
         rc=0
-        python3 -I -X utf8 "$merger" "$e/manifest" "origin/$b" "${POTHOLES_CITE_TAIL_RE:-}" \
+        timeout "$secs" python3 -I -X utf8 "$merger" "$e/manifest" "origin/$b" "${POTHOLES_CITE_TAIL_RE:-}" \
             >"$e/out" 2>"$e/err" </dev/null || rc=$?
         [ "$rc" -ne 0 ] || break
         lines=(); [ "$rc" -ne 1 ] || mapfile -t lines <"$e/out"
@@ -661,23 +675,43 @@ _devdoc_sync_entry() {
                 case "${lines[0]}" in "$p: "*) [ "${#p}" -le "${#q}" ] || q="$p" ;; esac
             done
         fi
-        if [ -z "$q" ]; then _dse_failed "exit $rc"; return; fi
-        [ "$emode" = conflicted ] || return 3
+        if [ -z "$q" ]; then _dse_why "$rc"; _dse_failed "$why" "$e/err"; return; fi
         if [ -n "${conf[$q]+x}" ]; then _dse_refuse "${lines[0]}"; return 1; fi
+        _dse_kept "$q" "${lines[0]}"
+        [ "$emode" = conflicted ] || return 3
         for p in "${eset[@]}"; do [ "$p" = "$q" ] || E+=("$p"); done
         eset=("${E[@]}"); E=()
     done
-    # 5. Each merged register passes potholes_file_check, adding no violation (Issue-915).
+    # 5. A path git merged cleanly keeps git's blob unless git's text is defective: the
+    #    merger's own readers (--same) find an issue on two rows in it, or rows, values or
+    #    parents (entries, for the other kinds) other than the entry merge computed.
+    : >"$e/same" || { _dse_failed "the comparison list could not be written"; return; }
+    for p in "${eset[@]}"; do
+        [ -z "${conf[$p]+x}" ] || continue
+        "$DEVAGENT_GIT" -C "$top" cat-file blob "${moid[$p]}" >"$e/${ix[$p]}.g" 2>"$_DS_ERR" || { _dse_git cat-file $?; return; }
+        _dse_kind "$p"
+        printf '%s\t%s\t%s\t%s\n' "$_DSE_K" "$p" "${ix[$p]}.g" "${ix[$p]}.m" >>"$e/same"
+    done
+    if [ -s "$e/same" ]; then
+        rc=0
+        timeout "$secs" python3 -I -X utf8 "$merger" --same "$e/same" >"$e/out" 2>"$e/err" </dev/null || rc=$?
+        if [ "$rc" -ne 0 ]; then _dse_why "$rc"; _dse_failed "$why" "$e/err"; return; fi
+        mapfile -t lines <"$e/out"
+        for p in "${lines[@]}"; do stands[$p]=1; done
+        for p in "${eset[@]}"; do [ -n "${stands[$p]+x}" ] || E+=("$p"); done
+        eset=("${E[@]}"); E=()
+    fi
+    # 6. Each merged register passes potholes_file_check, adding no violation (Issue-915).
     for p in "${eset[@]}"; do
         _dse_kind "$p"
         if [ "$_DSE_K" = potholes ] && ! _dse_register "$p"; then
             if [ -n "${conf[$p]+x}" ]; then _dse_refuse "$_DSE_WHY"; return 1; fi
-            continue                                 # merged cleanly by git: git's blob stays
+            _dse_kept "$p" "$_DSE_WHY"; continue     # merged cleanly by git: git's blob stays
         fi
         E+=("$p")
     done
     eset=("${E[@]}"); E=()
-    # 6. The merged bytes into the object store, unfiltered (CRLF kept, U5).
+    # 7. The merged bytes into the object store, unfiltered (CRLF kept, U5).
     for p in "${eset[@]}"; do
         rc=0
         noid[$p]="$("$DEVAGENT_GIT" -C "$top" hash-object -w --no-filters --stdin <"$e/${ix[$p]}.m" 2>"$_DS_ERR")" || rc=$?
@@ -685,12 +719,13 @@ _devdoc_sync_entry() {
         [ "${noid[$p]}" = "${moid[$p]}" ] || E+=("$p")
     done
     [ "${#E[@]}" -gt 0 ] || return 2                 # byte-identical to git's merge
-    # 7. git's merged tree with those blobs replaced, in a temporary index (U1).
+    # 8. git's merged tree with those blobs replaced, in a temporary index (U1). The list
+    #    is NUL-terminated (-z): a path that starts with a double quote is not C-quoting.
     GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" read-tree "$MF_MTREE" 2>"$_DS_ERR" \
         || { _dse_git read-tree $?; return; }
-    for p in "${E[@]}"; do printf '%s %s\t%s\n' "${fmode[$p]}" "${noid[$p]}" "$p"; done >"$e/info" \
+    for p in "${E[@]}"; do printf '%s %s\t%s\0' "${fmode[$p]}" "${noid[$p]}" "$p"; done >"$e/info" \
         || { _dse_failed "the index list could not be written"; return; }
-    GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" update-index --index-info <"$e/info" 2>"$_DS_ERR" \
+    GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" update-index -z --index-info <"$e/info" 2>"$_DS_ERR" \
         || { _dse_git update-index $?; return; }
     rc=0; _DS_ETREE="$(GIT_INDEX_FILE="$e/index" "$DEVAGENT_GIT" -C "$top" write-tree 2>"$_DS_ERR")" || rc=$?
     if [ "$rc" -ne 0 ] || [ -z "$_DS_ETREE" ]; then _DS_ETREE=""; _dse_git write-tree "$rc"; return; fi
@@ -702,7 +737,8 @@ _devdoc_sync_entry() {
 # when potholes.sh is loaded (cleanup has it) and the resolved layer paths of the
 # configured projects ([project.<p>.paths].potholes, potholes_workflow, else
 # [paths].potholes_workflow) name it as one layer. Fills _devdoc_sync_entry's layer[]
-# once; each project's lookup runs in its own subshell (a failed lookup dies there).
+# once (its local layers_read 0 -> 1); each project's lookup runs in its own subshell
+# (a failed lookup dies there). Caller locals: reads and writes layer[], layers_read.
 _dse_kind_ok() {
     _dse_kind "$2"; [ "$_DSE_K" = potholes ] || return 0
     declare -F potholes_file_check >/dev/null && declare -F potholes_workflow_path >/dev/null \
@@ -726,8 +762,8 @@ _dse_kind_ok() {
     return 1
 }
 
-# _dse_kind <path> — _DSE_K: the merger's kind (wbs, ownership, potholes) of an
-# ENTRY_PATH_RE path.
+# _dse_kind <path> — _DSE_K: the merger's kind (wbs, ownership, potholes) of a
+# _DSE_ENTRY_PATH_RE path. Caller locals: none.
 _dse_kind() {
     case "$1" in
         WBS.md|*/WBS.md) _DSE_K=wbs ;;
@@ -737,7 +773,8 @@ _dse_kind() {
 }
 
 # _dse_entry <top> <rev> <path> — rc 0: <path> is a file in <rev> (_DSE_M its mode,
-# _DSE_O its object id); rc 1: it is not; rc 2: ls-tree failed (_DSE_RC).
+# _DSE_O its object id); rc 1: it is not; rc 2: ls-tree failed (_DSE_RC). Caller
+# locals: none (it uses the sync's _DS_LIST and _DS_ERR).
 _dse_entry() {
     local rec="" info ty
     _DSE_M=""; _DSE_O=""; _DSE_RC=0
@@ -752,6 +789,8 @@ _dse_entry() {
 # _dse_sides <top> <base> <H> <T> <path> — <path>'s three sides into _DS_TMPD/e/<n>.b .o .t
 # (sb so st: the manifest field, or - when absent), its mode (H's, else T's) and the id
 # of git's merged blob (moid, empty when absent). Returns as _dse_git on a failed call.
+# Caller locals (_devdoc_sync_entry's): reads e; reads and writes i, ix[], sb[], so[],
+# st[], fmode[], moid[].
 _dse_sides() {
     local top="$1" p="$5" s f k r erc
     [ -z "${ix[$p]+x}" ] || return 0
@@ -779,6 +818,8 @@ _dse_sides() {
 # _dse_manifest <top> <base> <H> <T> — _DS_TMPD/e/manifest eset[], each blob named
 # relative to the manifest's directory; an ownership file whose WBS.md is not in the
 # set gets a wbs-context line holding git's merged WBS.md (- when git's tree has none).
+# Caller locals: reads e, eset[], ix[], sb[], so[], st[], moid[] (and, through
+# _dse_sides, writes i and the per-path arrays for that WBS.md).
 _dse_manifest() {
     local p k w n c
     local -A has=()
@@ -805,6 +846,7 @@ _dse_manifest() {
 # violation: per reason (line number stripped), the merged file has at most as many
 # as the sides allow (the most of ours, theirs, and ours + theirs - base). rc 1:
 # _DSE_WHY is the refusal (an added violation, or the check could not run: its rc 2).
+# Caller locals: reads e, layer[], ix[], sb[], so[], st[].
 _dse_register() {
     local p="$1" lay="${layer[$1]}" s f r l vrc
     local -A c=()
@@ -838,29 +880,62 @@ _dse_register() {
 }
 
 # _dse_refuse <detail> — the conflict refusal naming the file, the entry and the key,
-# with today's hand-merge remedy.
+# with today's hand-merge remedy. Caller locals: reads b, top.
 _dse_refuse() {
     _ds_cap "$1"
     _ds_set refused conflict "merging origin/$b conflicts in $_DS_CAPPED" \
         "Merge origin/$b into $b by hand in $top; the next close pushes the result."
 }
 
-# _dse_failed <what> — the merger (or its setup) failed. Conflicted mode refuses
-# (conflict), naming the conflicted paths; clean mode keeps git's tree and warns.
+# _dse_failed <what> [<stderr file>] — the merger (or its setup) failed. <what> is
+# followed by the first non-empty line of <stderr file> (a Python traceback's last
+# one), capped as _ds_git_failed caps git's. Conflicted mode refuses (conflict),
+# naming the conflicted paths; clean mode keeps git's tree and warns. Caller locals:
+# reads emode, eset[], b, top.
 _dse_failed() {
+    local what="$1" line first="" last=""
+    if [ -n "${2:-}" ] && [ -s "$2" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"; [ -n "$line" ] || continue
+            [ -n "$first" ] || first="$line"
+            last="$line"
+        done <"$2"
+        case "$first" in Traceback*) first="$last" ;; esac
+        if [ -n "$first" ]; then _ds_cap "$first"; what="$what: $_DS_CAPPED"; fi
+    fi
     if [ "$emode" = conflicted ]; then
         _ds_paths "${MF_CONFLICTED[@]}"
-        _ds_set refused conflict "merging origin/$b conflicts in $_DS_PATHS: the entry merge failed ($1)" \
+        _ds_set refused conflict "merging origin/$b conflicts in $_DS_PATHS: the entry merge failed ($what)" \
             "Merge origin/$b into $b by hand in $top; the next close pushes the result."
         return 1
     fi
     if [ "${#eset[@]}" -gt 0 ]; then _ds_paths "${eset[@]}"; else _DS_PATHS=WBS.md; fi
-    _DS_EWARN="the entry merge of $_DS_PATHS failed ($1), so git's own merge was kept"
+    _DS_EWARN="the entry merge of $_DS_PATHS failed ($what), so git's own merge was kept"
     return 3
+}
+
+# _dse_why <rc> — the caller's why: a merger call's exit, `exit <rc>`, or `timed out
+# after <secs> s` when timeout stopped it. Caller locals: reads secs; writes why.
+_dse_why() {
+    case "$1" in
+        124|137) why="timed out after $secs s" ;;
+        *) why="exit $1" ;;
+    esac
+}
+
+# _dse_kept <path> <refusal> — one info line for a path git merged cleanly whose entry
+# merge refused (<refusal> is `<path>: <detail>`): git's blob stays. Control
+# characters are shown as ?, as on the sync line. Caller locals: reads b, top.
+_dse_kept() {
+    local m
+    _ds_cap "${2#"$1: "}"
+    m="devDoc sync for $top ($b): the entry merge of $1 refused ($_DS_CAPPED), so git's own merge of it was kept."
+    info "${m//[[:cntrl:]]/?}"
 }
 
 # _dse_git <sub> <rc> — a failed git call: git-failed in conflicted mode, as the rest of
 # the sync reports one; in clean mode git's tree is kept and the sync line warns.
+# Caller locals: reads emode (and, through _dse_failed, eset[], b, top).
 _dse_git() {
     if [ "$emode" = conflicted ]; then
         _ds_git_failed "$1" "$2" "$_DS_ERR"
