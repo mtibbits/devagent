@@ -5,6 +5,7 @@
 
 . "$(dirname "$BATS_TEST_FILENAME")/lib/hermetic-env.bash"
 load 'helpers/common'
+load 'helpers/devdoc-repo'
 
 REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 LIB="$REPO/scripts/lib/efficiency.py"
@@ -732,4 +733,76 @@ EOF2
     n=$((n + 1))
   done
   [ "$n" -eq 2 ]
+}
+
+# ---- #1056: the shared devDoc commit --------------------------------------------------
+
+# _gate_eff <sub> <n>: $W, a git that finds index.lock held for the first <n> <sub> calls
+_gate_eff() {
+  W="$(devdoc_git_gate_wrapper "$TMPROOT/gate")"
+  printf '%s %s\n' "$1" "$2" > "$TMPROOT/gate/index-lock-tries"
+  export DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+}
+
+@test "#1056 close waits out a held index.lock" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  _gate_eff add 2
+  DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_GIT="$W" _eff p --close "$f"
+  [ "$status" -eq 0 ] || { echo "rc=$status $output"; false; }
+  [ "$(_header_field "$f" status)" = "closed" ]
+  [ "$(git -C "$DEV" rev-list --count "$head0..HEAD")" -eq 1 ]
+  [ "$(git -C "$DEV" show --name-only --format= HEAD)" = "$rel" ]
+  git -C "$DEV" log -1 --format=%B | grep -q '^Signed-off-by: Test <t@example.com>'
+}
+
+@test "#1056 close with a lock held past the bound reopens the review" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  _gate_eff any 999
+  DEVAGENT_DEVDOC_INDEX_WAIT_MS=50 DEVAGENT_GIT="$W" _eff p --close "$f"
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
+  [[ "$output" == *"git add failed; nothing committed, review reopened"* ]]
+  [[ "$output" == *".git/index.lock"* ]]
+  [ "$(grep -c '^add'$'\t' "$TMPROOT/gate/git.log")" -ge 2 ]
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
+  rm -f "$DEV/.git/index.lock"
+  git -C "$DEV" diff --cached --quiet -- "$rel"
+}
+
+@test "#1056 TERM while waiting for index.lock reopens the review" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"
+  mkdir "$TMPROOT/tmp"
+  # one temp file is there while git runs (its stderr); none may be left
+  _git_stub_on add "ls '$TMPROOT/tmp' | wc -l > '$TMPROOT/seen'; kill -TERM \$PPID; echo \"fatal: Unable to create '/r/.git/index.lock': File exists.\" >&2; exit 128"
+  DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 TMPDIR="$TMPROOT/tmp" DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
+  [ "$status" -eq 143 ] || { echo "rc=$status $output"; false; }
+  [ "$(cat "$TMPROOT/seen")" -eq 1 ]
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
+  [ ! -e "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock" ]
+  [ -z "$(ls -A "$TMPROOT/tmp")" ]
+}
+
+@test "#1056 close of a review HEAD already holds says already committed" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  python3 "$LIB" close --devdoc "$DEV" --file "$f" >/dev/null
+  git -C "$DEV" add -- "$rel" && git -C "$DEV" commit -q -m closed
+  python3 "$LIB" reopen --devdoc "$DEV" --file "$f"
+  head0="$(_head)"
+  _eff p --close "$f"
+  [ "$status" -eq 0 ] || { echo "rc=$status $output"; false; }
+  [[ "$output" == *"already committed: $rel"* ]]
+  [ "$(_header_field "$f" status)" = "closed" ]
+  [ "$(_head)" = "$head0" ]
 }
