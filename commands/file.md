@@ -201,7 +201,9 @@ names a source with no `backend`, STOP and report the key —
    <repo>#<issue_num>`, as `devagent <devagent@local>`, under the devDoc
    lock. No owner, the gate off, or a devDoc outside git means no commit and
    no lock. The commit is best effort: a failure (lock busy for 10 s,
-   mid-merge, detached HEAD, a failed add or commit) prints one
+   mid-merge, detached HEAD, a failed `git status`, add or commit; an
+   `index.lock` another git process holds is waited out first, for up to 3 s
+   by default, spec §3.3) prints one
    `file.sh: WARNING: devdoc commit of <dir> skipped - <reason>; <remedy>`
    line on stderr and the exit stays `0`, because the issue is filed.
 

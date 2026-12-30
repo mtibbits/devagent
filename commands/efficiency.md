@@ -60,7 +60,8 @@ untouched, when the lock times out, devDoc is mid-merge, mid-rebase or on a deta
 git ignores the review's path. Only then does it mark the header closed and commit that file
 alone, by pathspec, as `efficiency(<project>): <host>/<name>`. With `commit_devdoc = false` the
 review is closed and not committed; with a devDoc outside git it warns and the review stays
-closed. If the add or commit fails, or `--close` is interrupted (INT or TERM) after marking the
+closed. If the `git status`, add or commit fails (an `index.lock` another git process holds is
+waited out first, for up to 3 s by default, spec §3.3), or `--close` is interrupted (INT or TERM) after marking the
 header closed and before the commit completes, its exit trap puts the header back to open. A
 signal acted on after the commit landed leaves the review closed.
 

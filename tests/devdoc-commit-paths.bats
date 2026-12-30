@@ -318,3 +318,10 @@ STUB
     [ "$status" -eq 1 ]
     [ "$output" = "/a'b/.git/index.lock" ]
 }
+
+@test "#1056 docs name the index wait knob and its default" {
+    for f in commands/cleanup.md docs/specs/2026-05-19-devagent-plugin-design.md; do
+        tr '\n' ' ' < "$DEVAGENT_ROOT/$f" | tr -s ' ' > "$DEVAGENT_TMP/doc"
+        grep -qE '`DEVAGENT_DEVDOC_INDEX_WAIT_MS`.{0,120}default 3000' "$DEVAGENT_TMP/doc" || { echo "$f" >&2; false; }
+    done
+}

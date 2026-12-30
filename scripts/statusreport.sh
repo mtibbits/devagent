@@ -263,8 +263,8 @@ if [[ "$commit_devdoc" == "true" ]]; then
         *) _sr_commit_failed "lock location unknown" ;;
       esac
       devdoc_mid_merge "$devdoc_dir" && _sr_commit_failed "mid-merge (MERGE_HEAD present)"
-      # The report alone, through the shared devDoc commit (#1056). Only committed (0)
-      # or nothing to commit (2) goes on to the pin.
+      # The report alone, through the shared devDoc commit (#1056). The pin moves only
+      # when it is committed or there is nothing to commit.
       sr_rc=0
       devdoc_commit_paths "$devdoc_dir" -s -m "statusreport(${project}): ${report_date}" \
         -- "StatusReports/${report_date}.md" || sr_rc=$?
