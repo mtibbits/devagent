@@ -2,8 +2,9 @@
 # scripts/lib/devdoc-repo.sh — the devDoc repository discipline (#749).
 # Every devagent write into the shared devDoc repository goes through here:
 # read-only git calls that never take git's optional index lock, the ONE
-# definition of the paths a cleanup owns, the mid-merge check, and the
-# best-effort one-folder commit of filing and ship (#1055).
+# definition of the paths a cleanup owns, the mid-merge check, the ONE add and
+# commit (devdoc_commit_paths, #1056), and the best-effort one-folder commit of
+# filing and ship (#1055).
 # Needs io.sh (die/warn/info). Safe to source multiple times.
 
 : "${DEVAGENT_GIT:=git}"
@@ -36,8 +37,8 @@ devdoc_git_ro() { GIT_OPTIONAL_LOCKS=0 "$DEVAGENT_GIT" "$@"; }
 
 # devdoc_repo_top <path> — canonical (pwd -P) toplevel of the git repository
 # holding the nearest EXISTING ancestor of <path> (the path itself may not
-# exist yet). rc 1 and no output outside a repo. promote-potholes.sh's
-# _repo_of is this helper (one home for the rule, register Issue-565).
+# exist yet). rc 1 and no output outside a repo. One home for the rule
+# (register Issue-565).
 devdoc_repo_top() {
     local d="${1:-}" top
     while [ -n "$d" ] && [ ! -d "$d" ] && [ "$d" != / ]; do d="$(dirname "$d")"; done
@@ -343,8 +344,13 @@ devdoc_lock_acquire() {
 
 # devdoc_lock_release — release a lock THIS process acquired: only when
 # DEVDOC_LOCK_OWNED=1 and the record's token is ours. Idempotent; never
-# fails (safe as the first command of an EXIT trap).
+# fails (safe as the first command of an EXIT trap). Owner or not, it also
+# removes the stderr file of a git call that a signal cut short (#1056).
 devdoc_lock_release() {
+    if [ -n "${_DEVDOC_ERRF:-}" ]; then
+        rm -f -- "$_DEVDOC_ERRF" 2>/dev/null || true
+        _DEVDOC_ERRF=""
+    fi
     if [ "${DEVDOC_LOCK_OWNED:-0}" = 1 ] && [ -n "${DEVDOC_LOCK_PATH:-}" ] \
         && [ -n "${DEVAGENT_DEVDOC_LOCK_TOKEN:-}" ] \
         && [ "$(_devdoc_lock_field "$DEVDOC_LOCK_PATH" token)" = "$DEVAGENT_DEVDOC_LOCK_TOKEN" ]; then
@@ -382,6 +388,170 @@ devdoc_mid_operation() {
         DEVDOC_MID_OP=revert; return 0
     fi
     return 1
+}
+
+# ---------------------------------------------------------------------------
+# #1056: the ONE devDoc add and commit, and its wait for git's own index.lock.
+# Another git process (an IDE, another session) can hold .git/index.lock for a
+# moment. An index-writing call that fails on it is repeated within a bound; no
+# other failure is ever repeated, and nothing here removes an index.lock.
+#   DEVAGENT_DEVDOC_INDEX_WAIT_MS  the bound in ms (default 3000; 0 = one attempt)
+#   DEVAGENT_DEVDOC_INDEX_POLL_MS  the pause between attempts (default 200; a test seam)
+# The bound is short because the caller holds the devDoc lock meanwhile. Its clock
+# starts at the FIRST lock failure: slow git calls before that never spend it, and a
+# non-zero bound always allows a retry.
+# ---------------------------------------------------------------------------
+
+# git's stderr under LC_ALL=C. `File exists` is required (a `Permission denied` on
+# index.lock is nobody's lock); greedy, so an apostrophe in the path matches.
+_DEVDOC_INDEX_LOCK_RE="'(.*index\.lock)': File exists"
+# Plain assignments: an inherited _DEVDOC_ERRF must never name a file to delete.
+_DEVDOC_ERRF=""
+_DEVDOC_INDEX_END=""
+DEVDOC_INDEX_LOCK=""
+DEVDOC_COMMIT_AT=""
+DEVDOC_COMMIT_WHY=""
+: "${_DEVDOC_INDEX_WARNED:=}"        # the knobs already warned about
+
+# _devdoc_index_knob <env name> <default> — _DEVDOC_KNOB is its value in ms, or
+# <default> when it is unset or, with one warning per knob, not ^[0-9]{1,5}$.
+_devdoc_index_knob() {
+    local v="${!1:-}"
+    _DEVDOC_KNOB="$2"
+    if [[ "$v" =~ ^[0-9]{1,5}$ ]]; then
+        _DEVDOC_KNOB=$((10#$v))
+    elif [ -n "$v" ] && [[ " $_DEVDOC_INDEX_WARNED " != *" $1 "* ]]; then
+        warn "$1='$v' is not a whole number of milliseconds (0-99999) - using $2"
+        _DEVDOC_INDEX_WARNED="$_DEVDOC_INDEX_WARNED $1"
+    fi
+}
+
+# _devdoc_index_wait_start — read the knobs and arm a fresh clock (not started yet).
+_devdoc_index_wait_start() {
+    _devdoc_index_knob DEVAGENT_DEVDOC_INDEX_WAIT_MS 3000; _DEVDOC_INDEX_WAIT_MS="$_DEVDOC_KNOB"
+    _devdoc_index_knob DEVAGENT_DEVDOC_INDEX_POLL_MS 200; _DEVDOC_INDEX_POLL_MS="$_DEVDOC_KNOB"
+    _DEVDOC_INDEX_END=""
+}
+
+# _devdoc_index_wait — sleep one poll, rc 0; or rc 1 at once when the bound is 0 or
+# spent. The first call starts the clock.
+_devdoc_index_wait() {
+    local s
+    [ "$_DEVDOC_INDEX_WAIT_MS" -gt 0 ] || return 1
+    bounded_now_us
+    if [ -z "$_DEVDOC_INDEX_END" ]; then
+        _DEVDOC_INDEX_END=$(( BOUNDED_NOW_US + _DEVDOC_INDEX_WAIT_MS * 1000 ))
+    elif [ "$BOUNDED_NOW_US" -ge "$_DEVDOC_INDEX_END" ]; then
+        return 1
+    fi
+    printf -v s '%d.%03d' $((_DEVDOC_INDEX_POLL_MS / 1000)) $((_DEVDOC_INDEX_POLL_MS % 1000))
+    sleep "$s"
+}
+
+# _devdoc_index_lock_in <stderr file> — rc 0 with DEVDOC_INDEX_LOCK=<path> when git
+# failed because another process holds that index.lock; rc 1 otherwise.
+_devdoc_index_lock_in() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" =~ $_DEVDOC_INDEX_LOCK_RE ]]; then
+            DEVDOC_INDEX_LOCK="${BASH_REMATCH[1]}"
+            return 0
+        fi
+    done <"$1"
+    return 1
+}
+
+# _devdoc_index_run <git args…> — devdoc_git_index on the clock already armed.
+_devdoc_index_run() {
+    local rc=0
+    DEVDOC_INDEX_LOCK=""
+    if ! _DEVDOC_ERRF="$(mktemp 2>/dev/null)" || [ -z "$_DEVDOC_ERRF" ]; then
+        _DEVDOC_ERRF=""                  # no place for its stderr: one plain attempt
+        LC_ALL=C "$DEVAGENT_GIT" "$@" || rc=$?
+        return "$rc"
+    fi
+    while :; do
+        rc=0; DEVDOC_INDEX_LOCK=""
+        # In the FOREGROUND, never $(…): a TERM sent to git's parent must reach this
+        # shell and its traps, not a substitution's subshell.
+        LC_ALL=C "$DEVAGENT_GIT" "$@" 2>"$_DEVDOC_ERRF" || rc=$?
+        [ "$rc" -ne 0 ] || break
+        _devdoc_index_lock_in "$_DEVDOC_ERRF" || break
+        if [ "$_DEVDOC_INDEX_WAIT_MS" -gt 0 ] && [ -z "$_DEVDOC_INDEX_END" ]; then
+            info "waiting for $DEVDOC_INDEX_LOCK (held by another git process)"
+        fi
+        _devdoc_index_wait || break
+    done
+    cat -- "$_DEVDOC_ERRF" >&2 || true   # the last attempt's stderr
+    rm -f -- "$_DEVDOC_ERRF" 2>/dev/null || true
+    _DEVDOC_ERRF=""
+    return "$rc"
+}
+
+# devdoc_git_index <git args…> — one INDEX-WRITING git call, repeated only while it
+# fails on a held index.lock and the bound is not spent. git's exit code; its stdout
+# passes through, and its stderr (English, LC_ALL=C) is the last attempt's.
+# DEVDOC_INDEX_LOCK is the lock's path when the call failed on it, else empty. The
+# caller's EXIT trap runs devdoc_lock_release, which removes the stderr file.
+devdoc_git_index() {
+    _devdoc_index_wait_start
+    _devdoc_index_run "$@"
+}
+
+# _devdoc_commit_failed <what> — DEVDOC_COMMIT_WHY for a failed add or commit.
+_devdoc_commit_failed() {
+    DEVDOC_COMMIT_WHY="$1"
+    [ -z "$DEVDOC_INDEX_LOCK" ] || DEVDOC_COMMIT_WHY="$1 (another git process still holds $DEVDOC_INDEX_LOCK after $_DEVDOC_INDEX_WAIT_MS ms; do not remove it while a git process is running; re-run when it is done)"
+}
+
+# devdoc_commit_paths <dir> [--as-devagent] [--no-add] <git commit option>… -- <pathspec>…
+# — THE devDoc commit: a status probe, the mid-merge check, a pathspec add -A and a
+# pathspec commit, run as `git -C <dir>`. --as-devagent commits as devagent@local;
+# --no-add skips the add (a tracked file whose failed commit must stay unstaged); the
+# other options go to `git commit`.
+#   rc 0  committed
+#   rc 1  failed (a failing `git status` included: never "nothing to commit")
+#   rc 2  nothing to commit
+#   rc 3  mid-merge, nothing staged
+# DEVDOC_COMMIT_AT is the last git step started (status, add, commit), set before the
+# step and NOT cleared on return; DEVDOC_COMMIT_WHY is the reason for rc 1, 2 and 3.
+# With no pathspec it runs no git command: such a commit would take the files other
+# sessions staged. Takes no devDoc lock, sets no trap, never dies: the caller holds the
+# lock and decides what each code means (any other code is a failure).
+devdoc_commit_paths() {
+    local dir="${1:-}" add=1 st
+    local -a id=() opts=()
+    DEVDOC_COMMIT_AT=""; DEVDOC_COMMIT_WHY=""
+    [ "$#" -eq 0 ] || shift
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        case "$1" in
+            --as-devagent) id=(-c user.email=devagent@local -c user.name=devagent) ;;
+            --no-add) add=0 ;;
+            *) opts+=("$1") ;;
+        esac
+        shift
+    done
+    if [ "$#" -lt 2 ]; then DEVDOC_COMMIT_WHY="no pathspec given"; return 1; fi
+    shift
+    DEVDOC_COMMIT_AT=status
+    if ! st="$(devdoc_git_ro -C "$dir" status --porcelain -- "$@")"; then
+        DEVDOC_COMMIT_WHY="git status failed"
+        return 1
+    fi
+    if [ -z "$st" ]; then
+        DEVDOC_COMMIT_WHY="nothing to commit (git status lists no change; is the path ignored?)"
+        return 2
+    fi
+    if devdoc_mid_merge "$dir"; then DEVDOC_COMMIT_WHY="mid-merge (MERGE_HEAD present)"; return 3; fi
+    _devdoc_index_wait_start             # one clock for the add and the commit
+    if [ "$add" -eq 1 ]; then
+        DEVDOC_COMMIT_AT=add
+        _devdoc_index_run -C "$dir" add -A -- "$@" || { _devdoc_commit_failed "git add failed"; return 1; }
+    fi
+    DEVDOC_COMMIT_AT=commit
+    _devdoc_index_run -C "$dir" "${id[@]}" commit "${opts[@]}" -- "$@" \
+        || { _devdoc_commit_failed "git commit failed"; return 1; }
+    return 0
 }
 
 # ---------------------------------------------------------------------------

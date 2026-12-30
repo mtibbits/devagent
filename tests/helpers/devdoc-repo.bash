@@ -2,6 +2,7 @@
 # discipline (owned-path commits, the repository lock, read-only git calls).
 # Loaded by tests/cleanup.bats, tests/promote-potholes.bats,
 # tests/statusreport.bats, tests/devdoc-lock.bats, tests/devdoc-commit-dir.bats,
+# tests/devdoc-commit-paths.bats, tests/efficiency.bats,
 # tests/file.bats, tests/ship.bats and
 # tests/cleanup-concurrency.bats, after helpers/common; and by helpers/devdoc-sync.
 # shellcheck disable=SC2034  # variables are read by the bats files that load this helper
@@ -66,13 +67,20 @@ devdoc_git_logging_wrapper() {
 
 # devdoc_git_gate_wrapper <dir> — the logging wrapper (log: <dir>/git.log,
 # script: <dir>/git; prints the script path) that also OBEYS control files in
-# <dir> at every `commit` inside a repository — one <dir> per cleanup run:
+# <dir> inside a repository (at every `commit`, unless it says otherwise) — one <dir>
+# per cleanup run:
 #   pause       touch <dir>/in-commit, then wait (<= 60 s) for <dir>/gate
 #   index-lock  create .git/index.lock before the first commit (a foreign
 #               writer's lock: the commit fails)
 #   ro-state    after the real commit, chmod a-w the devagent state dir (the
 #               test restores it)
 #   snap-state  copy the state dir to <dir>/state-snap before the commit
+#   index-lock-tries  `<sub> <n>` (#1056; <sub> is add, commit, or any = add, commit and
+#               rm): the first <n> matching calls find .git/index.lock created, the next
+#               one removes it first. So the lock goes after a count of attempts, with no
+#               timing; 999 means never. A created lock stays for every later call, a
+#               matching one or not, until that removal: `commit 999` lets the add
+#               through and blocks the commit and the rm.
 devdoc_git_gate_wrapper() {
     mkdir -p "$1"
     _devdoc_git_wrapper "$1/git.log" "$1" "$1/git"
@@ -129,6 +137,16 @@ if [ -n "$ctl" ] && [ "$sub" = commit ] && [ -n "$top" ]; then
         : > "$ctl/in-commit"
         n=0; until [ -e "$ctl/gate" ] || [ "$n" -ge 1800 ]; do sleep 0.1; n=$((n + 1)); done   # > the test's 60 s observer cap
     fi
+fi
+if [ -n "$ctl" ] && [ -n "$top" ] && [ -e "$ctl/index-lock-tries" ]; then
+    read -r l_sub l_n < "$ctl/index-lock-tries"
+    case "$l_sub:$sub" in
+        add:add|commit:commit|any:add|any:commit|any:rm)
+            l_k=$(( $(cat "$ctl/index-lock-tries.count" 2>/dev/null || echo 0) + 1 ))
+            echo "$l_k" > "$ctl/index-lock-tries.count"
+            if [ "$l_k" -le "$l_n" ]; then : > "${idx}.lock"
+            elif [ "$l_k" -eq $((l_n + 1)) ]; then rm -f "${idx}.lock"; fi ;;
+    esac
 fi
 git "$@"; rc=$?
 if [ -n "$ctl" ] && [ "$sub" = commit ] && [ -n "$top" ] && [ "$rc" -eq 0 ] && [ -e "$ctl/ro-state" ]; then
