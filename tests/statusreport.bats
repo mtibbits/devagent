@@ -349,6 +349,52 @@ _pin() {
   [ "$(_pin)" = "2026-05-01T00:00:00+00:00" ]
 }
 
+# _gate_sr <sub> <n> — $W: a git that finds index.lock held for the first <n> <sub> calls.
+_gate_sr() {
+  W="$(devdoc_git_gate_wrapper "$TMPROOT/gate")"
+  printf '%s %s\n' "$1" "$2" > "$TMPROOT/gate/index-lock-tries"
+  export DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+}
+
+@test "#1056 a corrupt devDoc index fails the report and leaves the pin" {
+  _seed_devdoc_repo
+  _flip_commit_devdoc_true
+  _seed_pin
+  before="$(git -C "$TMPDEV" rev-parse HEAD)"
+  printf 'garbage\n' > "$TMPDEV/.git/index"
+  run bash "$REPO/scripts/statusreport.sh" testproj
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"devdoc commit failed for $TMPDEV/StatusReports/"*" - git status failed - "* ]]
+  [ "$(_pin)" = "2026-05-01T00:00:00+00:00" ]
+  [ "$(git -C "$TMPDEV" rev-parse HEAD)" = "$before" ]
+}
+
+@test "#1056 a briefly held index.lock does not fail the report" {
+  _seed_devdoc_repo
+  _flip_commit_devdoc_true
+  _seed_pin
+  _gate_sr add 2
+  DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_GIT="$W" run bash "$REPO/scripts/statusreport.sh" testproj
+  [ "$status" -eq 0 ]
+  [ "$(_pin)" != "2026-05-01T00:00:00+00:00" ]
+  [ "$(git -C "$TMPDEV" log -1 --format='%an <%ae>')" = "t <t@x>" ]
+  [[ "$(git -C "$TMPDEV" log -1 --format=%B)" == *"Signed-off-by: t <t@x>"* ]]
+  [ "$(git -C "$TMPDEV" show --name-only --format= HEAD)" = "StatusReports/$(date -u +'%Y-%m-%d').md" ]
+}
+
+@test "#1056 an index.lock held past the bound fails the report and leaves the pin" {
+  _seed_devdoc_repo
+  _flip_commit_devdoc_true
+  _seed_pin
+  before="$(git -C "$TMPDEV" rev-parse HEAD)"
+  _gate_sr any 999
+  DEVAGENT_DEVDOC_INDEX_WAIT_MS=50 DEVAGENT_GIT="$W" run bash "$REPO/scripts/statusreport.sh" testproj
+  [ "$status" -ne 0 ]
+  [[ "$output" == *" - git add failed (another git process still holds "*".git/index.lock after 50 ms; "* ]]
+  [ "$(_pin)" = "2026-05-01T00:00:00+00:00" ]
+  [ "$(git -C "$TMPDEV" rev-parse HEAD)" = "$before" ]
+}
+
 @test "#909 statusreport counts a STUCK of every old form" {
   . "$REPO/tests/lib/stuck-forms.bash"
   printf '# %s\nStuck: {{STUCK_COUNT}} {{STUCK_LIST}}\n' '{{PROJECT}}' > "$TMPROOT/stuck909.md"
