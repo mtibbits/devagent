@@ -75,7 +75,8 @@ then re-run ship.
 Run ship with the longest Bash tool timeout (600000 ms); it refuses without
 `timeout(1)`. Bounds in seconds: `DEVAGENT_SHIP_READ_SECS` (20, each
 stacked-parent read), `DEVAGENT_SHIP_PUSH_SECS` (420, each push with its
-pre-push hook), `DEVAGENT_SHIP_CREATE_SECS` (120, opening the PR). A push cannot
+pre-push hook), `DEVAGENT_SHIP_CREATE_SECS` (120, opening the PR), `DEVAGENT_FETCH_TIMEOUT` (30, each
+fork-first fetch; it only warns). A push cannot
 prompt: load the ssh key or credential helper first. If `create-mr` timed out,
 or ship was killed, the PR may exist: check before a re-run.
 

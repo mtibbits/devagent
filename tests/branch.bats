@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers/common'
+bats_require_minimum_version 1.5.0   # run --separate-stderr (#843)
 . "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() { devagent_test_setup; }
@@ -626,7 +627,7 @@ _brn() {
 # _brs [<mode>]: baseline_resolve in a fresh shell; prints REF|SHA|OVERRIDE|SOURCE_DIR|PWD.
 _brs() {
     run bash -c 'set -euo pipefail
-        r="$1"; for l in paths io config conn-diag baseline; do . "$r/scripts/lib/$l.sh"; done
+        r="$1"; for l in paths io config conn-diag upstream baseline; do . "$r/scripts/lib/$l.sh"; done
         : "${DEVAGENT_GIT:=git}"
         baseline_resolve "$2" "$3" ${4+"$4"}
         printf "%s|%s|%s|%s|%s\n" "$BASELINE_REF" "$BASELINE_SHA" "$BASELINE_OVERRIDE" "$BASELINE_SOURCE_DIR" "$PWD"' \
@@ -1124,4 +1125,339 @@ _same_as_unrecorded() {
     _same_as_unrecorded "$SOURCE_DIR"
     [ "$(_head)" = main ]
     [ "$(_ctx worktree_path)" = "$SOURCE_DIR-wt/issue-1" ]
+}
+
+# ---- #843: the baseline fetch is bounded, never prompts, and quotes git ----
+
+# _default843: type and title only, so step 8 cuts from default_baseline (origin/main).
+_default843() { _markers; rm "$DEVDOC_DIR/Issue-1/.devagent-baseline"; }
+
+# _dead_origin: origin is configured and answers nothing; the clone has no origin/main.
+_dead_origin() { git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/does-not-exist.git"; }
+
+# _live_origin: a bare origin that has main; the clone has origin/main.
+_live_origin() {
+    git init -q --bare "$DEVAGENT_TMP/live.git"
+    git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/live.git"
+    git -C "$SOURCE_DIR" push -q origin main
+}
+
+# _git843 <shell text>: DEVAGENT_GIT becomes a git that runs <shell text> on `fetch`
+# (after noting the call in $FETCHED), and the real git otherwise.
+_git843() {
+    FETCHED="$DEVAGENT_TMP/fetched843"
+    printf '%s\n' '#!/usr/bin/env bash' "if [ \"\$1\" = fetch ]; then echo \"\$*\" >> '$FETCHED'" "$1" 'fi' 'exec git "$@"' \
+        > "$DEVAGENT_TMP/git843"
+    chmod +x "$DEVAGENT_TMP/git843"
+    export DEVAGENT_GIT="$DEVAGENT_TMP/git843"
+}
+
+# _nothing_cut: the last run refused, and left no branch, no state and no mark behind.
+_nothing_cut() {
+    [ "$status" -ne 0 ]
+    [[ "$output" != *"falling back to HEAD"* ]]
+    [ "$(_head)" = main ]
+    [ "$(git -C "$SOURCE_DIR" for-each-ref --format='%(refname:short)' refs/heads)" = main ]
+    [[ "$(_ctx branch)" != feat/* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' ' branch
+}
+
+# _uncut: undo a cut, so that the next step 8 resolves the baseline again instead of
+# taking the #1076 reuse path.
+_uncut() {
+    git -C "$SOURCE_DIR" checkout -q main
+    git -C "$SOURCE_DIR" branch -q -D "$LANE_BR"
+    devagent_state_set "$(_STATE)" context.Issue-1.branch ""
+    devagent_state_set "$(_STATE)" context.Issue-1.baseline_sha ""
+}
+
+@test "#843 a hung baseline fetch refuses within the bound and cuts no branch" {
+    _default843; _dead_origin
+    _git843 'exec sleep 30'
+    local t0=$SECONDS
+    DEVAGENT_FETCH_TIMEOUT=2 _step8
+    [ $((SECONDS - t0)) -lt 15 ]
+    [[ "$output" == *"unreachable (the fetch timed out after 2s; raise DEVAGENT_FETCH_TIMEOUT if the remote is only slow, or load the ssh key or credential helper if it asks for one)"* ]]
+    _nothing_cut
+}
+
+@test "#843 the baseline fetch runs with GIT_TERMINAL_PROMPT=0" {
+    _default843; _live_origin
+    _git843 "echo \"prompt=\${GIT_TERMINAL_PROMPT-unset}\" >> '$DEVAGENT_TMP/prompt'"
+    run env -u GIT_TERMINAL_PROMPT "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEVAGENT_TMP/prompt")" = "prompt=0" ]
+}
+
+@test "#843 without timeout(1) a configured remote is refused" {
+    _default843; _live_origin                                     # the ref is in the clone: refused all the same
+    load 'lib/doctor-harness'
+    curated_path_without timeout
+    if command -v timeout; then false; fi
+    _git843 ':'
+    _step8
+    [[ "$output" == *"timeout(1) is not on PATH, so the fetch of 'origin' cannot be bounded"* ]]
+    [[ "$output" == *"No branch or worktree was created. Put coreutils' timeout on PATH"* ]]
+    [ ! -e "$FETCHED" ]
+    _nothing_cut
+}
+
+@test "#843 without timeout(1) an unconfigured remote and a local backend still cut the branch" {
+    _default843
+    load 'lib/doctor-harness'
+    curated_path_without timeout
+    if command -v timeout; then false; fi
+    local want; want="$(git -C "$SOURCE_DIR" rev-parse main)"
+    _step8                                                     # origin/main, no such remote: HEAD
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"falling back to HEAD"* ]]
+    [ "$(_ctx baseline_sha)" = "$want" ]
+    _uncut
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.code_source.backend" local
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.default_baseline" main
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_ctx baseline_sha)" = "$want" ]
+}
+
+@test "#843 a bad DEVAGENT_FETCH_TIMEOUT dies before the baseline fetch" {
+    _default843; _live_origin
+    _git843 ':'
+    DEVAGENT_FETCH_TIMEOUT=abc _step8
+    [[ "$output" == *"DEVAGENT_FETCH_TIMEOUT must be a positive integer (seconds), got 'abc'"* ]]
+    [ ! -e "$FETCHED" ]
+    _nothing_cut
+}
+
+@test "#843 an auth signal on line 1 of 2 still reads as auth, and git's text is quoted" {
+    _default843; _dead_origin
+    _git843 "printf '%s\n' 'git@host: Permission denied (publickey).' 'fatal: Could not read from remote repository.' >&2; exit 128"
+    _step8
+    [[ "$output" == *"authentication"* ]]
+    [[ "$output" == *"git: git@host: Permission denied (publickey). | fatal: Could not read from remote repository.); refusing to fall back"* ]]
+    _nothing_cut
+}
+
+@test "#843 a disabled credential prompt reads as auth" {
+    _default843; _dead_origin
+    _git843 "echo \"fatal: could not read Username for 'https://github.com': terminal prompts disabled\" >&2; exit 128"
+    _step8
+    [[ "$output" == *"authentication"* ]]
+    [[ "$output" == *"terminal prompts disabled"* ]]
+    _nothing_cut
+}
+
+@test "#843 a marker ref that a failed fetch could not bring says so" {
+    _default843; _dead_origin
+    echo origin/feature > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    _step8
+    [[ "$output" == *"per-issue baseline 'origin/feature' does not resolve"* ]]
+    [[ "$output" == *"the fetch of 'origin' failed ("*"does not appear to be a git repository"*"), so the ref may exist there"* ]]
+    _nothing_cut
+}
+
+@test "#843 Ctrl-C during the baseline fetch cuts no branch" {
+    _default843; _held_origin                                  # a run without the signal cuts the branch
+    _git843 "touch '$DEVAGENT_TMP/in-fetch'; sleep 2; exit 0"
+    load 'helpers/sigint'
+    _sigint_run "$DEVAGENT_TMP/in-fetch" "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$INT_RC" = -2 ] || [ "$INT_RC" = 130 ]                  # ended by the signal, not by a refusal
+    status="$INT_RC" output="$INT_ERR"
+    _nothing_cut
+}
+
+# ---- #843: the fetch failed, but the clone has the baseline ref: used, with a warning ----
+
+# _held_origin: a live origin with `main` and `feature`, both fetched; then one more local
+# commit on main, so that HEAD is not origin/main. Sets HELD and HELD_FEATURE.
+_held_origin() {
+    _live_origin
+    git -C "$SOURCE_DIR" checkout -q -b feature
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m feature
+    git -C "$SOURCE_DIR" push -q origin feature
+    git -C "$SOURCE_DIR" checkout -q main
+    git -C "$SOURCE_DIR" branch -q -D feature
+    git -C "$SOURCE_DIR" fetch -q origin
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m "local only"
+    HELD="$(git -C "$SOURCE_DIR" rev-parse origin/main)"
+    HELD_FEATURE="$(git -C "$SOURCE_DIR" rev-parse origin/feature)"
+}
+
+# _origin_url <dead|live>: whether origin answers.
+_origin_url() {
+    local url="$DEVAGENT_TMP/live.git"; [ "$1" = live ] || url="$DEVAGENT_TMP/does-not-exist.git"
+    git -C "$SOURCE_DIR" remote set-url origin "$url"
+}
+
+# _origin_moves: one more commit on origin's main, made elsewhere. Sets NEW_TIP.
+_origin_moves() {
+    git clone -q -b main "$DEVAGENT_TMP/live.git" "$DEVAGENT_TMP/other"
+    git -C "$DEVAGENT_TMP/other" -c user.email=o@e -c user.name=O commit -q --allow-empty -m newer
+    git -C "$DEVAGENT_TMP/other" push -q origin main
+    NEW_TIP="$(git -C "$DEVAGENT_TMP/other" rev-parse HEAD)"
+}
+
+# _step8_apart: _step8 with stdout in $output and stderr in $stderr.
+_step8_apart() {
+    run --separate-stderr "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    # shellcheck disable=SC2154  # $stderr is set by run --separate-stderr
+    echo "$stderr"
+}
+
+@test "#843 a dead remote with origin/main in the clone: cut at the last-known commit, with a warning" {
+    _default843; _held_origin; _origin_url dead
+    _step8_apart
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse "$LANE_BR")" = "$HELD" ]
+    [ "$(_ctx baseline_sha)" = "$HELD" ]
+    [ "${lines[0]}" = "$LANE_BR" ]
+    [[ "$output" != *"could not refresh"* ]]
+    [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' ("*"does not appear to be a git repository"*"); using the last-known commit ${HELD:0:7} (committed $(git -C "$SOURCE_DIR" log -1 --date=short --format=%cd "$HELD")), which may be behind"* ]]
+    grep -q 'branch: created .*; baseline not refreshed: .*does not appear to be a git repository' "$DEVDOC_DIR/Issue-1/checklist.md"
+    local said="$stderr"                                       # then the printed remedy, as printed
+    [[ "$said" == *"to pick up newer commits once 'origin' can be fetched, before the first commit: "* ]]
+    _origin_url live; _origin_moves
+    run_printed "$said" "git -C '[^']*' fetch origin && git -C '[^']*' merge --ff-only origin/main"
+    run_printed "$said" "bash '[^']*/scripts/rebaseline\.sh' $TEST_PROJECT Issue-1"
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$NEW_TIP" ]
+    [ "$(_head)" = "$LANE_BR" ]
+    [ "$(_ctx baseline_sha)" = "$NEW_TIP" ]
+}
+
+@test "#843 the printed remedy works in a linked worktree" {
+    _default843; _held_origin; _origin_url dead
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" true
+    _step8_apart
+    [ "$status" -eq 0 ]
+    local said="$stderr" wt; wt="$(_ctx worktree_path)"
+    [ "$wt" = "$SOURCE_DIR-wt/issue-1" ]
+    _origin_url live; _origin_moves
+    run_printed "$said" "git -C '[^']*' fetch origin && git -C '[^']*' merge --ff-only origin/main"
+    run_printed "$said" "bash '[^']*/scripts/rebaseline\.sh' $TEST_PROJECT Issue-1"
+    [ "$(git -C "$wt" rev-parse "$LANE_BR")" = "$NEW_TIP" ]
+    [ "$(_ctx baseline_sha)" = "$NEW_TIP" ]
+}
+
+@test "#843 in a clone made from source_dir by path the remedy names source_dir and merges nothing" {
+    # That clone's origin is source_dir, so its origin/main is source_dir's own main, with
+    # the local-only commit: merging it would put the branch on the wrong base (#72).
+    _default843; _held_origin
+    WT="$DEVAGENT_TMP/clone"
+    git clone -q "$SOURCE_DIR" "$WT"
+    git -C "$WT" checkout -q --detach
+    [ "$(git -C "$WT" rev-parse origin/main)" != "$HELD" ]
+    _record_wt "$WT"
+    _origin_url dead
+    _step8_apart
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$WT" rev-parse "$LANE_BR")" = "$HELD" ]
+    [[ "$stderr" == *"once 'origin' can be fetched: git -C '$SOURCE_DIR' fetch origin, then compare 'origin/main' there with the commit used, ${HELD:0:7}"* ]]
+    [[ "$stderr" != *"merge --ff-only"* ]]
+    [[ "$stderr" != *"rebaseline.sh"* ]]
+}
+
+@test "#843 a fetch that fails on another ref but brought origin/main up to date: no warning" {
+    _default843; _held_origin; _origin_moves
+    git -C "$DEVAGENT_TMP/other" push -q -f origin HEAD:feature
+    touch "$SOURCE_DIR/.git/refs/remotes/origin/feature.lock"  # as another session's fetch holds it
+    _quiet_cut "$NEW_TIP"
+    [ "$(git -C "$SOURCE_DIR" rev-parse origin/feature)" = "$HELD_FEATURE" ]     # that ref did fail
+}
+
+@test "#843 the question after a failed fetch has the same bound and never prompts" {
+    _default843; _held_origin
+    _git843 'echo "fatal: refused" >&2; exit 1'
+    # The same shim, for the ls-remote: it notes its environment and hangs.
+    sed -i "2i if [ \"\$1\" = ls-remote ]; then echo \"prompt=\${GIT_TERMINAL_PROMPT-unset}\" >> '$DEVAGENT_TMP/asked'; exec sleep 30; fi" "$DEVAGENT_GIT"
+    local t0=$SECONDS
+    DEVAGENT_FETCH_TIMEOUT=2 run env -u GIT_TERMINAL_PROMPT "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ $((SECONDS - t0)) -lt 15 ]
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEVAGENT_TMP/asked")" = "prompt=0" ]            # asked once
+    [ "$(_ctx baseline_sha)" = "$HELD" ]
+    [[ "$output" == *"could not refresh 'origin/main' from remote 'origin' (the fetch failed; git: fatal: refused); using the last-known commit ${HELD:0:7} "* ]]
+}
+
+@test "#843 a held lock on origin/main itself: a warning that quotes git and blames no network" {
+    _default843; _held_origin; _origin_moves
+    touch "$SOURCE_DIR/.git/refs/remotes/origin/main.lock"
+    _step8_apart
+    [ "$status" -eq 0 ]
+    [ "$(_ctx baseline_sha)" = "$HELD" ]
+    [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' (the fetch failed; git: "*"cannot lock ref"* ]]
+    [[ "$stderr" != *"offline"* ]]
+}
+
+@test "#843 a hung fetch with origin/main in the clone: cut within the bound, with a warning" {
+    _default843; _held_origin
+    _git843 'exec sleep 30'
+    local t0=$SECONDS
+    DEVAGENT_FETCH_TIMEOUT=2 _step8_apart
+    [ $((SECONDS - t0)) -lt 15 ]
+    [ "$status" -eq 0 ]
+    [ "$(_ctx baseline_sha)" = "$HELD" ]
+    [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' (the fetch timed out after 2s; "*"using the last-known commit ${HELD:0:7} "* ]]
+}
+
+@test "#843 a marker's remote ref in the clone after a failed fetch: used, with a warning" {
+    _default843; _held_origin; _origin_url dead
+    echo origin/feature > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    [ "$HELD_FEATURE" != "$HELD" ]
+    _step8_apart
+    [ "$status" -eq 0 ]
+    [ "$(_ctx baseline_sha)" = "$HELD_FEATURE" ]
+    [[ "$stderr" == *"could not refresh 'origin/feature' from remote 'origin' ("*"using the last-known commit ${HELD_FEATURE:0:7} "* ]]
+    [[ "$stderr" == *"once 'origin' can be fetched: git -C '$SOURCE_DIR' fetch origin, then compare 'origin/feature' there with the commit used, ${HELD_FEATURE:0:7}"* ]]
+    [[ "$stderr" != *"rebaseline.sh"* ]]                       # it reads only default_baseline
+}
+
+@test "#843 baseline_resolve no-fallback warns as the default mode does" {
+    _held_origin; _origin_url dead
+    local mode
+    for mode in '' no-fallback; do
+        _brs $mode
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"could not refresh 'origin/main'"* ]]
+        [[ "$output" == *"origin/main|$HELD|0|"* ]]
+    done
+}
+
+# _quiet_cut <sha>: step 8 cuts at <sha> and neither the output nor the log mentions a refresh.
+_quiet_cut() {
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_ctx baseline_sha)" = "$1" ]
+    [[ "$output" != *"could not refresh"* ]]
+    run grep 'not refreshed' "$DEVDOC_DIR/Issue-1/checklist.md"
+    [ "$status" -eq 1 ]
+}
+
+@test "#843 no refresh warning when nothing is stale" {
+    _default843; _held_origin; _origin_moves
+    local cfg="$HOME/.claude/devagent/config.toml" here; here="$(git -C "$SOURCE_DIR" rev-parse main)"
+    _quiet_cut "$NEW_TIP"                                      # (a) a live origin that moved on
+    _uncut
+    _origin_url dead; _fetch_shim
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.default_baseline" main
+    git -C "$SOURCE_DIR" remote add main "$DEVAGENT_TMP/does-not-exist.git"
+    _quiet_cut "$here"                                         # (b) a local branch, also the name of a dead remote
+    [ -e "$FETCH_MARKER" ]; rm "$FETCH_MARKER"
+    _uncut
+    git -C "$SOURCE_DIR" update-ref refs/heads/origin/zz "$HELD_FEATURE"
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.default_baseline" origin/zz
+    _quiet_cut "$HELD_FEATURE"                                 # (c) a local branch under a dead remote's name
+    [ -e "$FETCH_MARKER" ]; rm "$FETCH_MARKER"
+    _uncut
+    git -C "$SOURCE_DIR" remote remove origin
+    git -C "$SOURCE_DIR" update-ref refs/remotes/origin/main "$HELD"
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.default_baseline" origin/main
+    _quiet_cut "$HELD"                                         # (d) a left-over ref, no such remote
+    [ -e "$FETCH_MARKER" ]; rm "$FETCH_MARKER"
+    _uncut
+    git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/does-not-exist.git"
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.code_source.backend" local
+    echo origin/main > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    _quiet_cut "$HELD"                                         # (e) a local code backend: no fetch
+    [ ! -e "$FETCH_MARKER" ]
 }

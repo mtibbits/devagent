@@ -87,7 +87,7 @@ else
   case "$base_ref" in
     */*)
       base_remote="${base_ref%%/*}"
-      upstream_fetch "$source_dir" "$base_remote"        # skipped | ok | failed — never fatal
+      upstream_fetch "$source_dir" "$base_remote"        # skipped | ok | failed; dies only on a bad DEVAGENT_FETCH_TIMEOUT
       case "$UPSTREAM_FETCH_STATUS" in
         ok)     fetch_note="fetch: ok" ;;
         failed) fetch_note="fetch: FAILED (offline?)"

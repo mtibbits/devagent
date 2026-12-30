@@ -105,7 +105,7 @@ before you ask, stop on a Stop entry, or act on an answer.
 
    It writes `<issue-dir>/analysis/<date>-rederive.txt`: first whether HEAD
    itself is current — `behind N, ahead M` against `default_baseline` after a
-   best-effort fetch whose outcome is stamped on the line (#590: Issue-570
+   best-effort, time-limited fetch whose outcome is stamped on the line (#590: Issue-570
    planned three commits behind its base with every file probe ✓). Pre-branch,
    `behind > 0` prints as `✗ … STALE CHECKOUT`; on the recorded issue branch
    (every revision re-runs this step) the same numbers print as an `ℹ` row —

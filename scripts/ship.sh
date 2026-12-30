@@ -170,6 +170,9 @@ code_sh="$DEVAGENT_CODE_BACKEND_DIR/$code_backend.sh"
 # makes no such call.
 command -v timeout >/dev/null 2>&1 \
     || die "timeout(1) not on PATH, so ship's push and forge calls cannot be bounded; install GNU coreutils and re-run ship (#1064)"
+# #843: the #26 pre-flight's fetches read DEVAGENT_FETCH_TIMEOUT; a bad value stops ship
+# here, before the first forge read.
+if [ "$fork_first" = "true" ] && [ -n "$fork_repo" ]; then fetch_timeout_resolve; fi
 # timeout(1) runs its command in a process group of its own, so Ctrl-C reaches ship and
 # not the call. Without a trap ship would go on when that call returned, and open the PR
 # the operator had just cancelled. From create-mr on, the trap only notes the interrupt:

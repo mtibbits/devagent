@@ -938,7 +938,7 @@ _devdoc_sync_body() {
                     cur="$("$DEVAGENT_GIT" -C "$top" rev-parse -q --verify "refs/remotes/origin/$b" 2>/dev/null)" || cur=""
                     if [ "$cur" = "$pre" ] || ! "$DEVAGENT_GIT" -C "$top" cat-file -e "$_DS_TIP^{commit}" 2>/dev/null; then
                         if ! bounded_secs_left "$dl" "$_DS_BUDGET"; then _ds_budget; return 0; fi
-                        _upstream_fetch_branch "$top" "$BOUNDED_SECS" "$b" || frc=$?
+                        _upstream_fetch_branch "$top" "$BOUNDED_SECS" "$b" 2>/dev/null || frc=$?
                         case "$frc" in
                             0) ;;
                             124|137) _ds_budget; return 0 ;;

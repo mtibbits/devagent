@@ -242,6 +242,26 @@ EOF
     [ "$status" -eq 0 ]
     grep -q "✓ HEAD [0-9a-f]* vs origin/main: behind 0, ahead 0 (fetch: FAILED (offline?); count is against the last-known 'origin' state)" "$(_art)"
     [[ "$output" == *"fetch of 'origin' failed"* ]]            # upstream_fetch's warn reached stderr
+    [[ "$output" == *"does not appear to be a git repository"* ]]     # #843: with git's own text
+}
+
+@test "#843 a hung fetch: the row is unchanged and the warn names the timeout" {
+    _origin
+    load 'helpers/devdoc-sync'
+    local hang; hang="$(sync_git_wrapper "$DEVAGENT_TMP/hang" slow:fetch=30)"
+    _issue <<'EOT'
+# t
+- Created: 2020-01-01
+
+References `lib.sh`.
+EOT
+    local t0=$SECONDS
+    DEVAGENT_GIT="$hang" DEVAGENT_FETCH_TIMEOUT=2 _run
+    local took=$((SECONDS - t0))
+    [ "$status" -eq 0 ]
+    grep -q "(fetch: FAILED (offline?); count is against the last-known 'origin' state)" "$(_art)"
+    [[ "$output" == *"fetch of 'origin' failed (timed out after 2s"* ]]
+    [ "$took" -lt 15 ]
 }
 
 @test "rederive: a .devagent-baseline marker is acknowledged by existence only — garbage content cannot die (#590)" {
