@@ -73,9 +73,7 @@
 # 231 s; divided by 2.65 as watchdog-fire.bats's row is. The PR's own first green run
 # replaces it.
 #
-# file-links.bats (#1105, #1390): PROVISIONAL, an estimate: the 39 s of master's run 52614137818
-# (9278a556) times 5.07, the ratio of the file's Linux times, #1390's branch over that commit.
-# The PR's own first green run replaces it.
+# file-links.bats (#1105, #1390): the `done:` line of PR #1404's run 52812417097 (759daf98).
 #
 # checklist-readers.bats (#1290): the `done:` line of PR #1387's run 52423706434 (b37fb467).
 #
@@ -107,7 +105,7 @@ commit-guard.bats 56
 devdoc-sync-entry.bats 87
 devdoc-sync.bats 324
 evidence-stamp.bats 302
-file-links.bats 198
+file-links.bats 238
 floor.bats 39
 grant.bats 124
 heartbeat.bats 21
