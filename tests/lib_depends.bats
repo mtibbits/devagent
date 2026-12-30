@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 load lib/_helpers
+bats_require_minimum_version 1.5.0   # run --separate-stderr (#828)
 
 setup() { setup_phase9_env; }
 teardown() { teardown_phase9_env; }
@@ -105,6 +106,7 @@ case "$v" in
     if [ "$rc" != 0 ]; then echo "stub: mr-state failed" >&2; exit "$rc"; fi
     cat "$PF/mr.$n" ;;
   issue-mrs)
+    if [ -e "$PF/im.fail" ]; then echo "stub: issue-mrs failed" >&2; exit 1; fi
     shift
     for n in "$@"; do printf 'issue\t%s\t%s\n' "$n" "$(cat "$PF/im.$n" 2>/dev/null || echo none)"; done ;;
   *) exit 2 ;;
@@ -119,6 +121,7 @@ cat "$PF/sc.$3" 2>/dev/null || { echo "stub: no tracker state for #$3" >&2; exit
 EOF
   chmod +x "${PF}/code/github.sh" "${PF}/code/gitlab.sh" "${PF}/issue/github.sh"
   export DEVAGENT_CODE_BACKEND_DIR="${PF}/code" DEVAGENT_ISSUE_BACKEND_DIR="${PF}/issue"
+  # shellcheck source=/dev/null
   for l in depends state transition ci; do source "${DEVAGENT_LIB}/${l}.sh"; done
 }
 
@@ -165,6 +168,9 @@ _preflight() {   # <strict>
   _preflight 0
   [ "$status" -eq 0 ]
   [ "$output" = "WARNING: Issue-100: unsatisfied dependencies: Issue-101 (open, no PR) (use --strict-deps to block)" ]
+  run --separate-stderr depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" Issue-100 0
+  [[ "$output" == "WARNING: "* ]]
+  [ -z "$stderr" ]
 }
 
 @test "depends_ship_preflight: open dep, strict -> block, exit 1" {
@@ -174,6 +180,10 @@ _preflight() {   # <strict>
   _preflight 1
   [ "$status" -eq 1 ]
   [ "$output" = "depends: blocking ship of Issue-100 — unsatisfied dependencies: Issue-101 (open, no PR)" ]
+  run --separate-stderr depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" Issue-100 1
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "depends: blocking ship of "* ]]
+  [ -z "$output" ]
 }
 
 @test "depends_ship_preflight: merged dep -> silent, exit 0" {
@@ -236,6 +246,16 @@ _preflight() {   # <strict>
   [[ "$output" == *"Issue-101 (could not read Issue-101 PR state: stub: mr-state failed)"* ]]
 }
 
+@test "depends_ship_preflight: #828 a failed linked-PR read is the reason of each dependency it covered" {
+  _preflight_fixture
+  _pf_deps Issue-101 Issue-102
+  : > "${PF}/im.fail"
+  _preflight 0
+  [ "$status" -eq 0 ]
+  local why="could not read Issue-101, Issue-102 linked PRs: stub: issue-mrs failed"
+  [ "$output" = "WARNING: Issue-100: unsatisfied dependencies: Issue-101 (${why}); Issue-102 (${why}) (use --strict-deps to block)" ]
+}
+
 @test "depends_ship_preflight: #828 every unsatisfied dependency is named" {
   _preflight_fixture
   _pf_deps Issue-103 Issue-101 Issue-102
@@ -280,34 +300,42 @@ _preflight() {   # <strict>
   [ ! -s "${PF}/calls" ]
 }
 
-# The file is read three times: by the check of the file, by the preflight and by the
-# decision. An awk that starts to fail after <n> runs breaks a later read.
+# The check of the file reads the list, then the preflight, then the decision. Each row
+# breaks the read of one of the last two; the check has passed by then.
 @test "depends_ship_preflight: #828 a dependency list that is lost between reads never passes" {
   _preflight_fixture
   _pf_deps Issue-101
   _pf_pr 101 MERGED
-  local real n
-  real="$(command -v awk)"
-  mkdir "${TEST_TMP}/bin"
-  cat > "${TEST_TMP}/bin/awk" <<EOF
-#!/usr/bin/env bash
-echo run >> "${TEST_TMP}/awk.runs"
-[ "\$(wc -l < "${TEST_TMP}/awk.runs")" -le "\${AWK_OK_RUNS}" ] || exit 2
-exec "${real}" "\$@"
-EOF
-  chmod +x "${TEST_TMP}/bin/awk"
-  PATH="${TEST_TMP}/bin:${PATH}"
-  for n in 1 2; do
-    echo "row: ${n}"
-    rm -f "${TEST_TMP}/awk.runs"
-    AWK_OK_RUNS="${n}" _preflight 1
+  eval "_real_$(declare -f depends_list)"
+  depends_list() {
+    [ "${FUNCNAME[1]}" != "${LOSE_IN}" ] || return 2
+    _real_depends_list "$@"
+  }
+  local LOSE_IN
+  for LOSE_IN in depends_ship_preflight depends_decide; do
+    echo "row: ${LOSE_IN}"
+    _preflight 1
     [ "$status" -eq 1 ]
-    [[ "$output" == *"depends: blocking ship of Issue-100 — cannot read the dependencies of Issue-100 in "* ]]
+    [[ "$output" == "depends: blocking ship of Issue-100 — cannot read the dependencies of Issue-100 in "* ]]
   done
-  rm -f "${TEST_TMP}/awk.runs"
-  AWK_OK_RUNS=3 _preflight 1    # control: three good reads pass
+  LOSE_IN=none
+  _preflight 1    # control: three good reads pass
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+# Before bash 5.1 a here-string needs a temp file, so with no writable temp dir every
+# `read <<<` fails, the decision's too. A read that always fails stands in for that.
+@test "depends_ship_preflight: #828 a here-string that cannot be read never passes (forced state)" {
+  _preflight_fixture
+  _pf_deps Issue-101
+  _pf_pr 101 MERGED
+  read() { return 1; }
+  run depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" Issue-100 1
+  unset -f read
+  echo "status=${status} output=${output}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == "depends: blocking ship of Issue-100 — cannot read the dependencies of Issue-100 in "* ]]
 }
 
 # Unreachable while depends_decide keeps its contract, so the decision is replaced.

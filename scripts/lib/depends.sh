@@ -421,8 +421,9 @@ depends_ship_preflight() {
   local -a want=()
   what="$(depends_graph_problem "$project" "$issue")"
   if [ -z "$what" ]; then
-    list="$(depends_list "$project" "$issue")" || list="(unread)"   # never an issue id
-    read -ra want <<<"$list"
+    # "(unread)" is never an issue id, so it matches no decided list. The here-string can
+    # fail too: before bash 5.1 it needs a temp file, and depends_decide's fails with it.
+    { list="$(depends_list "$project" "$issue")" && read -ra want <<<"$list"; } || want=("(unread)")
     depends_decide "$project" "$issue"
     if [ "${want[*]-}" != "${DEPS_ORDER[*]-}" ]; then
       what="cannot read the dependencies of $issue in $(depends_state_file "$project")"

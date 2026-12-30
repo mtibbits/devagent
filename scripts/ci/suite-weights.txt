@@ -41,6 +41,8 @@
 # one local serial run (49.8 and 63.5 s); a refresh replaces them.
 # Hand-derived (#1092): depends-check.bats, summed test seconds on that box (14 s), times
 # 0.76; mergemr-rules gained four tests (5 s there), so 160 became 164.
+# Hand-derived (#828): lib_depends.bats, summed test seconds on that box (7 s, one file at
+# a time), times 0.76; ship.bats gained three tests (5.4 s there), so 70 became 75.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -294,7 +296,7 @@ secrets.bats 1
 session-isolation.bats 15
 session-rehydrate.bats 1
 ship-upstream-preflight.bats 11
-ship.bats 92
+ship.bats 75
 skill-next-size-canary.bats 1
 skill_core_capture.bats 1
 skill_core_document.bats 1
