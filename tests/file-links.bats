@@ -658,3 +658,27 @@ Plan:
   _retry
   _said 3 'file.sh: capture idea was filed on disk, and [project.fl.issue_source_fork] names no disk folder; no link was written'
 }
+
+# ---------------------------------------------------------------- the contract docs (#1390)
+
+@test "docs: spec 9.1 and file.md name the link verbs, exits and states" {
+  local spec doc verbs exits want n=0
+  spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
+  verbs="$(sed -n '/^### 9\.1 Issue backend contract/,/^### 9\.2 /p' "$spec")"
+  exits="$(sed -n '/^\*\*The link verbs (#1390)\.\*\*/,/^\*\*The disk backend (#1009)\.\*\*/p' <<<"$verbs")"
+  doc="$(tr '\n' ' ' < "$PLUGIN_ROOT/commands/file.md" | tr -s ' ')"
+  [ -n "$exits" ]
+  grep -qE '^link-blocked-by +<repo> <num> <blocker> ' <<<"$verbs"
+  grep -qE '^viewer-permission <repo> ' <<<"$verbs"
+  for want in '| 0 | linked, or already linked |' '| 2 | unsupported' '| 3 | permission denied |' '| other |'; do
+    n=$((n + 1))
+    grep -qF "$want" <<<"$exits" || { echo "spec 9.1: $want"; return 1; }
+  done
+  for want in '`pending`' '`linked`' '`failed (exit <n>)`' '`refused (permission denied)`' '`refused (unsupported)`' \
+    '`file.sh: link' '--links-only --slug <slug>' '`0` every link is written' '· `2` usage ·' '`3` no `filed.toml`' \
+    '`4` the gate is closed' '`9` any trust policy'; do
+    n=$((n + 1))
+    [[ "$doc" == *"$want"* ]] || { echo "file.md: $want"; return 1; }
+  done
+  [ "$n" -eq 16 ]
+}
