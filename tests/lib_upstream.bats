@@ -408,6 +408,13 @@ _argv660() {   # a git that records its argv ELEMENT-delimited (register Issue-5
     local a b; a="error: $(printf 'a%.0s' {1..193})" b="Another git process $(printf 'b%.0s' {1..80}) may be stale"
     git_err_line "$a"$'\n'"$b"
     [ "$GIT_ERR_LINE" = "$a | $b" ]
+    b="error: $(printf 'c%.0s' {1..300}) END"                       # a long last line gets what the 240 leave, and shows its cut
+    git_err_line $'From /x/y\n'"$b"
+    [ "${#GIT_ERR_LINE}" -ge 240 ]
+    [ "${#GIT_ERR_LINE}" -le 363 ]
+    [[ "$GIT_ERR_LINE" == "From /x/y | error: ccc"*"c…" ]]
+    git_err_line "$b"                                               # so does a single long line
+    [ "$GIT_ERR_LINE" = "${b:0:239}…" ]
     git_err_line $'error: try running\n  \'git remote prune origin\' to fix it'
     [ "$GIT_ERR_LINE" = "error: try running | 'git remote prune origin' to fix it" ]
 }

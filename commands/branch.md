@@ -173,7 +173,8 @@ returns, and no branch is cut.
   network) and quotes git.
 - **The fetch failed and the clone has the ref:** the step warns, cuts the
   branch from the last-known commit, which may be behind, and prints how to
-  pick up newer commits. The log line ends `baseline not refreshed: <why>`.
+  pick up newer commits. For a `.devagent-baseline` ref or a separate clone it
+  prints only how to fetch and compare. The log line ends `baseline not refreshed: <why>`.
   `git fetch` also fails when only some other ref cannot be updated, so unless
   the fetch timed out, the step asks the remote once more, under the same limit,
   and says nothing when the baseline ref is current.

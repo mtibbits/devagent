@@ -138,13 +138,19 @@ _git_err_clean() {
     _GIT_ERR_CLEAN="${l#"${l%%[![:space:]]*}"}"
 }
 
+# _git_err_cut <text> <n> — set _GIT_ERR_CUT to <text>, in at most <n> characters; a cut one ends `…`.
+_git_err_cut() {
+    _GIT_ERR_CUT="$1"
+    [ "${#1}" -le "$2" ] || _GIT_ERR_CUT="${1:0:$(($2 - 1))}…"
+}
+
 # git_err_line <text>   (#843)
 # Set GIT_ERR_LINE to git's error text as one safe line for a message, or empty: the lines
 # joined with ` | `. git and ssh print the cause first, so the head is kept (240 characters);
 # a server banner can come before the verdict, so a text cut there also keeps its last line.
 # For messages only: no decision reads it (conn_diag_message gets the full text).
 git_err_line() {
-    local text="$1" tail line last before=""        # before: the joined lines but the last
+    local text="$1" tail line last room before=""   # before: the joined lines but the last
     GIT_ERR_LINE=""
     while IFS= read -r line; do
         _git_err_clean "$line"
@@ -157,14 +163,18 @@ git_err_line() {
     last=""
     while IFS= read -r line; do
         _git_err_clean "$line"
-        [ -z "$_GIT_ERR_CLEAN" ] || last="${_GIT_ERR_CLEAN:0:120}"
+        [ -z "$_GIT_ERR_CLEAN" ] || last="$_GIT_ERR_CLEAN"
     done <<<"$tail"
-    if [ "${#text}" -le 2000 ] && [ -n "$before" ] && [ "${#before}" -le 240 ]; then
-        GIT_ERR_LINE="$before | $last"              # the cut would fall inside the last line
+    if [ "${#text}" -le 2000 ] && [ "${#before}" -le 240 ]; then
+        room=$((240 - ${#before}))                  # the cut falls inside the last line
+        [ "$room" -ge 120 ] || room=120
+        _git_err_cut "$last" "$room"
+        GIT_ERR_LINE="$before${before:+ | }$_GIT_ERR_CUT"
         return 0
     fi
+    _git_err_cut "$last" 120
     GIT_ERR_LINE="${GIT_ERR_LINE:0:240}"
-    [[ "$GIT_ERR_LINE" == *"$last"* ]] || GIT_ERR_LINE+=" … $last"
+    [[ "$GIT_ERR_LINE" == *"$_GIT_ERR_CUT"* ]] || GIT_ERR_LINE+=" … $_GIT_ERR_CUT"
 }
 
 # bounded_git <secs> <git args...>   (#843)

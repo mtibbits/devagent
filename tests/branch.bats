@@ -1365,6 +1365,20 @@ _step8_apart() {
     [ "$(git -C "$SOURCE_DIR" rev-parse origin/feature)" = "$HELD_FEATURE" ]     # that ref did fail
 }
 
+@test "#843 the question after a failed fetch has the same bound and never prompts" {
+    _default843; _held_origin
+    _git843 'echo "fatal: refused" >&2; exit 1'
+    # The same shim, for the ls-remote: it notes its environment and hangs.
+    sed -i "2i if [ \"\$1\" = ls-remote ]; then echo \"prompt=\${GIT_TERMINAL_PROMPT-unset}\" >> '$DEVAGENT_TMP/asked'; exec sleep 30; fi" "$DEVAGENT_GIT"
+    local t0=$SECONDS
+    DEVAGENT_FETCH_TIMEOUT=2 run env -u GIT_TERMINAL_PROMPT "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ $((SECONDS - t0)) -lt 15 ]
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEVAGENT_TMP/asked")" = "prompt=0" ]            # asked once
+    [ "$(_ctx baseline_sha)" = "$HELD" ]
+    [[ "$output" == *"could not refresh 'origin/main' from remote 'origin' (the fetch failed; git: fatal: refused); using the last-known commit ${HELD:0:7} "* ]]
+}
+
 @test "#843 a held lock on origin/main itself: a warning that quotes git and blames no network" {
     _default843; _held_origin; _origin_moves
     touch "$SOURCE_DIR/.git/refs/remotes/origin/main.lock"
