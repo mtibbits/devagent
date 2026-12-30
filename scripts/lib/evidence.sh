@@ -35,6 +35,18 @@ evidence_art_head() { sed -n '/^head:/{s/^head:[[:space:]]*\([^ ]*\).*/\1/p;q;}'
 # ("" when there is none).
 evidence_platform_line() { sed -n '/^platform:/{p;q;}' "$1"; }
 
+# evidence_modes_unexercised <artifact> - stdout: `no-op` or `(unknown)` when that is the
+# first token of the first column-0 file_modes: line, i.e. the suite run is no evidence about
+# file modes; else nothing. Always rc 0. The ONE parse of that question (#697): both exits of
+# preship-evidence.sh ask it here. `posix`, `(none)` (no suite ran) and a missing line answer
+# nothing, and modes= in platform: is never read: it records the probe, not the suite. No
+# producer writes `(unknown)` yet (#693).
+evidence_modes_unexercised() {
+  local tok
+  tok="$(sed -n '/^file_modes:/{s/^file_modes:[[:space:]]*\([^;]*\).*/\1/p;q;}' "$1")"
+  case "$tok" in no-op|"(unknown)") printf '%s' "$tok" ;; esac
+}
+
 # evidence_platform_check <raw platform: line> - sets EVIDENCE_PLATFORM_BODY (the line
 # after the colon, leading blanks stripped) and EVIDENCE_PLATFORM_PROBLEM (the message
 # for a line that is not the one shape run-suite writes; "" when it is).

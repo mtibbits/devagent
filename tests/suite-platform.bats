@@ -875,6 +875,30 @@ WARN149="preship-evidence: WARN $D mr.md has no '## Evidence' block; skipping ev
 _art697() { _art654 "$2"; printf 'file_modes:%s\n' "$1" >> "$(_art)"; }
 _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC_DIR/Issue-1/mr.md"; }
 
+@test "#697 lib: evidence_modes_unexercised reads the first token of the first file_modes: line" {
+    # Every artifact also holds a second file_modes: line and a modes=no-op platform: line,
+    # so a parse that reads past the first, or reads modes=, answers no-op where it must not.
+    _lib; . "$DEVAGENT_ROOT/scripts/lib/evidence.sh"
+    type evidence_modes_unexercised
+    local f="$DEVAGENT_TMP/a.txt" row text want got n=0
+    local -a rows=(
+        ' no-op; y|no-op' '   no-op; y|no-op' 'no-op; y|no-op' ' no-op|no-op'
+        ' (unknown); mktemp failed under /x|(unknown)'
+        ' posix|' ' (none)|' ' no-opx; y|' ' posix; no-op|'
+    )
+    for row in "${rows[@]}"; do
+        text="${row%|*}"; want="${row##*|}"
+        printf 'head: x\nfile_modes:%s\nfile_modes: no-op; second\nplatform: %s\n' "$text" "$GIT_BASH" > "$f"
+        got="$(evidence_modes_unexercised "$f")" || { echo "rc non-zero: [$text]"; return 1; }
+        [ "$got" = "$want" ] || { echo "[$text]: got [$got], want [$want]"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -eq 9 ]
+    printf 'head: x\nplatform: %s\n' "$GIT_BASH" > "$f"                # no file_modes: line at all
+    got="$(evidence_modes_unexercised "$f")"
+    [ -z "$got" ]
+}
+
 @test "#697 declared path: failure entries are unchanged (pin)" {
     # Whole outputs, written out here and never read from the script, over a no-op artifact:
     # evidence_platforms already forces the line, so #697 must change no byte under it.
