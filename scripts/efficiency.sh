@@ -187,6 +187,8 @@ if [[ -n "$close_file" ]]; then
   name="${rel#EfficiencyReviews/}"
   crc=0
   devdoc_commit_paths "$devdoc_dir" -q -s -m "efficiency($project): ${name%.md}" -- "$rel" || crc=$?
+  # git's own text, replayed above, says to remove the lock file: say when not to.
+  [[ -z "$DEVDOC_INDEX_LOCK" ]] || info "$DEVDOC_COMMIT_WHY"
   case "$crc" in
     0) done_as="committed" ;;
     # HEAD already holds this closed review (status set, ignore refused above).

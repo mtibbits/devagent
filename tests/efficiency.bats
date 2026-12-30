@@ -767,7 +767,7 @@ _gate_eff() {
   DEVAGENT_DEVDOC_INDEX_WAIT_MS=50 DEVAGENT_GIT="$W" _eff p --close "$f"
   [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
   [[ "$output" == *"git add failed; nothing committed, review reopened"* ]]
-  [[ "$output" == *".git/index.lock"* ]]
+  [[ "$output" == *".git/index.lock after 50 ms; do not remove it while a git process is running"* ]]
   [ "$(grep -c '^add'$'\t' "$TMPROOT/gate/git.log")" -ge 2 ]
   [ "$(_header_field "$f" status)" = "open" ]
   [ "$(_head)" = "$head0" ]

@@ -159,6 +159,17 @@ _mid_merge() {
     [ ! -e "$LP" ]
 }
 
+@test "#1056 devdoc_commit_dir says not to remove a lock held past the bound" {
+    touch "$DEVDOC_REPO/.git/index.lock"
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=50 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+    _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
+    [ "$status" -eq 1 ]
+    # git's own replayed text says to remove the file; an agent must read this too
+    [[ "$stderr" == *".git/index.lock after 50 ms; do not remove it while a git process is running"* ]]
+    [ "$(printf '%s\n' "$stderr" | grep -c WARNING)" -eq 1 ]
+    [ -e "$DEVDOC_REPO/.git/index.lock" ]
+}
+
 @test "#1056 devdoc_commit_dir waits out a held index.lock" {
     g="$DEVAGENT_TMP/gate"
     DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$g")"; export DEVAGENT_GIT

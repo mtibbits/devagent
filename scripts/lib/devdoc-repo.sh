@@ -514,7 +514,8 @@ _devdoc_commit_failed() {
 #   rc 2  nothing to commit
 #   rc 3  mid-merge, nothing staged
 # DEVDOC_COMMIT_AT is the last git step started (status, add, commit), set before the
-# step and NOT cleared on return; DEVDOC_COMMIT_WHY is the reason for rc 1, 2 and 3.
+# step and NOT cleared on return; DEVDOC_COMMIT_WHY is the reason for rc 1, 2 and 3;
+# DEVDOC_INDEX_LOCK is the held index.lock's path when that is why it failed, else empty.
 # With no pathspec it runs no git command: such a commit would take the files other
 # sessions staged. Takes no devDoc lock, sets no trap, never dies: the caller holds the
 # lock and decides what each code means (any other code is a failure).
@@ -522,7 +523,7 @@ _devdoc_commit_failed() {
 devdoc_commit_paths() {
     local dir="${1:-}" add=1 st
     local -a id=() opts=()
-    DEVDOC_COMMIT_AT=""; DEVDOC_COMMIT_WHY=""
+    DEVDOC_COMMIT_AT=""; DEVDOC_COMMIT_WHY=""; DEVDOC_INDEX_LOCK=""
     [ "$#" -eq 0 ] || shift
     while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
         case "$1" in
@@ -584,7 +585,8 @@ _devdoc_commit_warn() {
 # repository holding <devdoc_dir>, under the devDoc lock, as devagent with no
 # sign-off. rc 0: committed, nothing to commit, or devDoc outside git (silent,
 # no lock). rc 1: not committed, exactly one warning printed. A wait for a held
-# index.lock adds one info line (and git's own stderr when it fails). Never dies,
+# index.lock adds one info line, and one more (with git's own stderr) when it stays
+# held. Never dies,
 # never prints to stdout, never pushes, never removes a lock it did not take.
 # Callers run it as `devdoc_commit_dir … || true` (errexit is then off inside,
 # so every git status is tested explicitly).
@@ -619,6 +621,8 @@ devdoc_commit_dir() {
         ! devdoc_mid_operation "$top" || _skip "devdoc repository mid-$DEVDOC_MID_OP" "op:$DEVDOC_MID_OP"
         devdoc_git_ro -C "$top" symbolic-ref -q HEAD >/dev/null 2>&1 || _skip "devdoc repository HEAD is detached" detached
         devdoc_commit_paths "$top" --as-devagent -q -m "$subject" -- "$spec" >&2 || crc=$?
+        # git's own text, replayed above, says to remove the lock file: say when not to.
+        [ -z "$DEVDOC_INDEX_LOCK" ] || info "$DEVDOC_COMMIT_WHY"
         case "$crc" in
             0|2) exit 0 ;;
             3) _skip "devdoc repository mid-merge" op:merge ;;   # it began after the check above
