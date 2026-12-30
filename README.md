@@ -622,8 +622,8 @@ To add a new backend:
 
 Every issue backend MUST implement `fetch`, `create`, `transition`, `state`
 and `comment-list`, and MAY implement `state-list`, `issue-list`,
-`state-exists`, `state-class`, `events`, `comment-records`, `whoami`, `issue-fields`,
-`link-blocked-by` and `viewer-permission`, and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (spec §9.1):
+`state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`,
+filing's `link-blocked-by` and `viewer-permission`, and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (spec §9.1):
 
 | Verb           | Args                                            | Output / exit       |
 |----------------|-------------------------------------------------|---------------------|
