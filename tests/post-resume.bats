@@ -111,7 +111,7 @@ $(_ask_block 01)"
 @test "resume: an unfinished or unreadable answer is never acted on" {
   local mode leg before q="$D/questions/01-improve.md"
   for mode in interactive unattended; do
-    for leg in unfinished stuck option unreadable; do
+    for leg in unfinished stuck option unlisted unreadable; do
       post_reset
       _held 01 names-hit 01
       _pq 01 01 release
@@ -119,6 +119,7 @@ $(_ask_block 01)"
         unfinished) sed -i '/^Done:/d' "$q" ;;
         stuck) sed -i '/^Done:/d' "$q"; mv "$q" "$D/STUCK" ;;
         option) sed -i 's/^Option:.*/Option:      frob/' "$q" ;;
+        unlisted) sed -i '/^- `release` /d' "$q" ;;   # an option of other causes only
         unreadable)
           chmod a-r "$q"
           if [ -r "$q" ]; then continue; fi ;;   # root, or Git Bash
