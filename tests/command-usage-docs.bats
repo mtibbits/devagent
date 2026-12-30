@@ -900,10 +900,9 @@ _tier_calls() {
   _req FR-128 | grep -qF '#1331' || miss+=" FR-128"
   [ "$(changelog_text "$REPO" | grep -cE '^- \*\*Added: .*\(#1331\)\.\*\*')" -eq 1 ] || miss+=" changelog"
   [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
-  # flat, so that a promise wrapped over two lines is seen
-  while IFS= read -r t; do
-    if tr -s '[:space:]#' ' ' < "$t" | grep -qF 'until 1331'; then echo "still promised: $t" >&2; false; fi
-  done < <(find "$REPO/scripts" "$REPO/docs/specs" "$REPO/docs/requirements.md" -type f)
+  # -z, so that a promise wrapped over two lines is seen
+  run grep -rlzE 'until[[:space:]#]+1331' "$REPO/scripts" "$REPO/docs/specs" "$REPO/docs/requirements.md"
+  [ "$status" -eq 1 ] || { echo "still promised (rc $status): $output" >&2; false; }
 }
 
 # --- #1334: /devagent:questions, its script's kinds and exits, and its homes ---------

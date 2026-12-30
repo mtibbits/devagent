@@ -301,7 +301,7 @@ _tree_send() { POST_SH="$TREE/scripts/post.sh" post_send; }
 
 @test "post: a marker with no URL is never sent again" {
   _seed 01 staged
-  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  _dead_marker 01
   post_send
   [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$(post_state 01 Cause)" = post-unconfirmed ]
@@ -328,7 +328,7 @@ _tree_send() { POST_SH="$TREE/scripts/post.sh" post_send; }
   post_reset
   _seed 01 staged
   # the same marker with a dead pid holds
-  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  _dead_marker 01
   post_send
   [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$(pg_gh_calls)" -eq 0 ]
@@ -747,7 +747,7 @@ _stuck_src() {
 @test "post: a marker whose sender finished meanwhile settles by the State read after it" {
   # the sender ends between this run's first State read and its look at the marker
   _seed 01 staged
-  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  _dead_marker 01
   sed "s|^State:.*|State:       posted|; \$a Url:         $POST_URL" "$D/posts/01-comment.state" > "$BATS_TEST_TMPDIR/posted.state"
   _shim uname "[ \"\${1:-}\" != -n ] || cp '$BATS_TEST_TMPDIR/posted.state' '$D/posts/01-comment.state'"
   PATH="$SHIM:$PATH" post_send
@@ -759,7 +759,7 @@ _stuck_src() {
 
 @test "post: a marker gone after the State read is sent, not held" {
   _seed 01 staged
-  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  _dead_marker 01
   _shim uname "[ \"\${1:-}\" != -n ] || rm -f '$D/posts/01-comment.pending'"
   PATH="$SHIM:$PATH" post_send
   [ "$status" -eq 0 ] || { echo "rc=$status: $output $stderr" >&2; false; }

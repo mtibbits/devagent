@@ -76,6 +76,7 @@ _usage() {
 # on its answer until #1374.
 _name_held_answers() {
   local list state nn st kind path rc
+  [[ -d "$issue_dir/posts" ]] || return 0
   list="$(question_list "$issue_dir")" || return 0
   while IFS=$'\t' read -r state nn st kind path; do
     [[ "$state" == "done" && "$st" == "$step" && "$kind" == blocking && "${path##*/}" != STUCK ]] || continue

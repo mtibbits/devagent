@@ -182,9 +182,7 @@ $(_ask_block "$new")" || { echo "$marker $leg" >&2; false; }
         want="01 held names-hit
 $want"
       else
-        mkdir -p "$D/questions"
-        ( _lib; _q "$BATS_TEST_TMPDIR/q.md"
-          question_render "$BATS_TEST_TMPDIR/q.md" alpha Issue-7 improve 5 r "4 scope" 01 t > "$D/questions/01-improve.md" )
+        _own 01
       fi
       _held 02 names-hit
       if [ "$mode" = unattended ]; then
@@ -595,9 +593,7 @@ $(_ask_block 03)"
     run --separate-stderr "$PLUGIN_ROOT/scripts/answer-for-step.sh" alpha Issue-7 improve --blocking
     _is 0 "$own"$'\t'a || { echo "$1" >&2; return 1; }
   }
-  mkdir -p "$D/questions"
-  ( _lib; _q "$BATS_TEST_TMPDIR/q.md"
-    question_render "$BATS_TEST_TMPDIR/q.md" alpha Issue-7 improve 5 r "4 scope" 01 t > "$own" )
+  _own 01
   _done "$own" a
   _hit
   post_send
@@ -647,19 +643,18 @@ $(_ask_block 03)"
 
 @test "resume: the marker is taken under the lock and the sidecar says held during the call" {
   local seen="$BATS_TEST_TMPDIR/seen" opt
+  _stub_verb "cp '$D/posts/01-comment.state' '$seen/state'; kill -0 \"\$(sed -n 's/^pid //p' '$D/posts/01-comment.pending')\" && : > '$seen/alive'; [ -e '$D/questions/.lock' ] || : > '$seen/unlocked'; echo '$POST_URL'; exit 0"
+  _shim ln "[[ \"\${@: -1}\" != *.pending ]] || [ ! -e '$D/questions/.lock' ] || : > '$seen/locked'"
   for opt in release resend; do
     post_reset
     rm -rf "$seen"; mkdir "$seen"
     _held 01 post-unconfirmed 01
     _pq 01 01 "$opt"
     [ "$opt" = release ] || _dead_marker 01
-    _stub_verb "cp '$D/posts/01-comment.state' '$seen/state'; kill -0 \"\$(sed -n 's/^pid //p' '$D/posts/01-comment.pending')\" && : > '$seen/alive'; [ -e '$D/questions/.lock' ] || : > '$seen/unlocked'; echo '$POST_URL'; exit 0"
-    _shim ln "[[ \"\${@: -1}\" != *.pending ]] || [ ! -e '$D/questions/.lock' ] || : > '$seen/locked'"
     PATH="$SHIM:$PATH" POST_SH="$TREE/scripts/post.sh" _resume
     _is 0 "01 posted $POST_URL" || { echo "$opt" >&2; false; }
     [ -e "$seen/locked" ] && [ -e "$seen/alive" ] && [ -e "$seen/unlocked" ] || { ls "$seen" >&2; echo "$opt" >&2; false; }
     grep -qE '^State: +held$' "$seen/state"
-    rm -rf "$TREE"
   done
 }
 

@@ -151,6 +151,8 @@ fi
 
 # ---- the post's record (C2) -------------------------------------------------
 posts_dir="$issue_dir/posts"
+# An issue that never staged a post has nothing to resume.
+if (( resume )) && [[ ! -d "$posts_dir" ]]; then exit 0; fi
 issue_name="${issue_dir##*/}"
 
 # The private temps (copies of the text and the base, the verb's stderr),
@@ -189,6 +191,9 @@ _paths() {
   staged_base="$posts_dir/$nn-$kind.base.md"
   pending="$posts_dir/$nn-$kind.pending"
 }
+
+# _marked: 0 iff the post has a marker, a dangling link included.
+_marked() { [[ -e "$pending" || -L "$pending" ]]; }
 
 # _sc <Key>: a header value of the post's sidecar, or nothing.
 _sc() { stuck_header_value "$sidecar" "$1"; }
@@ -480,12 +485,11 @@ _held_no_question() {
   exit 1
 }
 
-# _wait_behind <token>: --resume alone: the post stays held while the step's live
-# question (_live_question) is another's; the exit is that question's.
-_wait_behind() {
-  _say "$nn held $1"
-  [[ "$_LQ_PATH" != */STUCK ]] || exit "$LEAK_HELD"
-  exit 3
+# _wait_on <question>: --resume alone: the post stays held while <question>, its
+# own or the step's live one, is unanswered; the exit is that question's.
+_wait_on() {
+  [[ "$1" != */STUCK ]] || _still "$LEAK_HELD"
+  _still 3
 }
 
 # _ask <cause>: one operator question for the held post, through hold.sh.
@@ -495,7 +499,7 @@ _ask() {
   # no question is written.
   if _live_question; then
     echo "post.sh: question ${_LQ_NN:-(unnumbered)} of step $step is live ($_LQ_PATH)" >&2
-    (( ! resume )) || _wait_behind "$token"
+    (( ! resume )) || _wait_on "$_LQ_PATH"
     _held_no_question "$token"
   fi
   qf="$_POST_TMPD/question.md"
@@ -571,13 +575,13 @@ _sender_alive() {
 # with no call.
 _pending_check() {
   local st
-  [[ -e "$pending" || -L "$pending" ]] || return 0
+  _marked || return 0
   if _sender_alive; then
     _refuse busy "$noun $nn is being sent by process $_SENDER on this host; wait for it to end"
   fi
   st="$(_sc State)"
   [[ "$st" == staged ]] || _settle "$st"
-  [[ -e "$pending" || -L "$pending" ]] || return 0
+  _marked || return 0
   _hold_post post-unconfirmed
 }
 
@@ -598,7 +602,7 @@ _take_marker() {
 _send() {
   local st
   if ! _take_marker; then
-    [[ -e "$pending" || -L "$pending" ]] || die "cannot write $pending"
+    _marked || die "cannot write $pending"
     _refuse busy "another session has just started to send $noun $nn; wait for it to end"
   fi
   st="$(_sc State)" || st=""
@@ -639,7 +643,7 @@ _call() {
     # held, its answer used up, and a later --resume asks again.
     rm -f "$pending"
     _log_gate
-    (( ! resume )) || _say "$nn held ${cause%% *}"
+    (( ! resume )) || _still "$rc"
     exit "$rc"
   fi
   (( rc != 2 )) || _hold_post cannot-run
@@ -662,6 +666,12 @@ _held_still() {
   fi
 }
 
+# _lock_held: take the question lock on a post that is still held, or exit 1.
+_lock_held() {
+  question_lock "$issue_dir" || exit 1
+  _held_still || exit 1
+}
+
 # _bound: the question the post is held on. It is the newest question of the step
 # that names this post and has at least the number in the sidecar (own): a
 # higher number is a question whose number a crash kept out of the sidecar. A
@@ -676,7 +686,7 @@ _bound() {
   while IFS=$'\t' read -r state n st k path; do
     [[ "$st" == "$step" && "$k" == blocking && "$n" =~ ^[0-9]{2,4}$ ]] || continue
     # The list is in number order, a STUCK before the record of its number.
-    (( 10#$n >= 10#${own:-0} )) && [[ -z "$_BQ" || "$n" != "$_BQ" ]] || continue
+    (( 10#$n >= 10#${own:-0} )) && [[ "$n" != "$_BQ" ]] || continue
     if [[ ! -r "$path" ]]; then
       [[ "$n" == "$own" ]] || continue
       state=unreadable
@@ -694,10 +704,9 @@ _still() { _say "$nn held ${cause%% *}"; exit "$1"; }
 # behind the step's live question. No session can send it meanwhile, but one
 # that is sending it now has used the answer too.
 _ask_again() {
-  question_lock "$issue_dir" || exit 1
-  _held_still || exit 1
+  _lock_held
   question_unlock
-  ! _live_question || _wait_behind "${cause%% *}"
+  ! _live_question || _wait_on "$_LQ_PATH"
   _hold_post "$cause"
 }
 
@@ -709,14 +718,14 @@ _ask_again() {
 # the lock; a send takes its marker there, and the sidecar says `held` until the
 # verb's exit is mapped: a crash leaves a marker, and the next run asks.
 _act() {
-  local opt text id ok=0 rc=0 st=""
+  local opt text ok=0 rc=0 st=""
   opt="$(question_answer_value "$_BQ_PATH" Option)" text="$(question_answer_value "$_BQ_PATH" Text)"
   if [[ -z "$opt" || "$opt" == "(none)" ]]; then
     opt="" ok=1
   else
-    _question_load < <(question_body "$_BQ_PATH")
-    _question_check "$step" issue || true
-    for id in "${_QV_IDS[@]}"; do [[ "$id" != "$opt" ]] || ok=1; done
+    _QV_IDS=()
+    if question_body "$_BQ_PATH" > /dev/null; then _question_check "$step" issue || true; fi
+    [[ " ${_QV_IDS[*]} " != *" $opt "* ]] || ok=1
   fi
   case "$opt" in
     release|resend) ;;
@@ -729,8 +738,7 @@ _act() {
     echo "post.sh: the answer to question $_BQ is not one of its options ($_BQ_PATH); $noun $nn stays held" >&2
     _still "$LEAK_HELD"
   fi
-  question_lock "$issue_dir" || exit 1
-  _held_still || exit 1
+  _lock_held
   question_acted_logged "$issue_dir" "$_BQ" || rc=$?
   if (( rc != 1 )) || [[ "$(_sc Acted)" == "$_BQ" ]]; then
     echo "post.sh: another session has used the answer to question $_BQ; $noun $nn is left alone" >&2
@@ -748,7 +756,7 @@ _act() {
     || echo "post.sh: the operator's text is in $_BQ_PATH; read it" >&2
   # A marker says that the post may be on the tracker. Only posted-by-hand, resend
   # and drop answer that: a superseded post's text could be sent again.
-  if [[ ( "$opt" == release || "$st" == superseded ) && ( -e "$pending" || -L "$pending" ) ]]; then
+  if [[ "$opt" == release || "$st" == superseded ]] && _marked; then
     question_unlock
     _hold_post post-unconfirmed
   fi
@@ -785,7 +793,7 @@ _resume_post() {
     exit 1
   fi
   [[ "$(_sc State)" == held ]] || exit 0
-  by="$(_sc Step)" target="$(_sc Target)" sha="$(_sc Sha256)" base_sha="$(_sc Base-sha256)"
+  by="$(_sc Step)" target="$(_sc Target)" sha="$(_sc Sha256)"
   if [[ "$(_sc Kind)" != "$kind" ]] || ! _kind_words; then bad=Kind
   elif [[ -z "$by" ]]; then bad=Step
   elif ! _target_ok "$target"; then bad=Target
@@ -803,24 +811,21 @@ _resume_post() {
     exit 0
   fi
   own="$(_sc Question)" cause="$(_sc Cause)" acted="$(_sc Acted)"
-  # A marker with no URL: the post may be on the tracker, whatever held it.
-  if [[ ( -e "$pending" || -L "$pending" ) && -z "$(_sc Url)" ]]; then cause=post-unconfirmed; fi
+  # Held with a marker: the post may be on the tracker, whatever held it.
+  if _marked; then cause=post-unconfirmed; fi
   if ! _bound; then
     echo "post.sh: the questions of issue $issue cannot be listed; $noun $nn is left alone" >&2
     exit 1
   fi
   if [[ -n "$_BQ" && "$_BQ" != "$own" ]]; then
-    question_lock "$issue_dir" || exit 1
-    _held_still || exit 1
+    _lock_held
     _sidecar_save held "$(_sc Cause)" "$_BQ"
     own="$_BQ"
     question_unlock
   fi
   case "$_BQ_STATE" in
     none) _ask_again ;;
-    open)
-      [[ "$_BQ_PATH" != */STUCK ]] || _still "$LEAK_HELD"
-      _still 3 ;;
+    open) _wait_on "$_BQ_PATH" ;;
     done)
       # A STUCK becomes a record before its answer is done.
       [[ "$_BQ_PATH" != */STUCK ]] || _still "$LEAK_HELD" ;;

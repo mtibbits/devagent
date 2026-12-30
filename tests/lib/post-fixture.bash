@@ -261,7 +261,7 @@ _held() {
   printf 'Comment %s.\n' "$1" >> "$POST"
   # shellcheck disable=SC2119
   pg_record
-  _seed "$1" held
+  _seed "$1" held "$(sed -n 's/^Reviewed-sha256: //p' "$RECORD")"
   printf '%-13s%s\n' Cause: "$2" >> "$D/posts/$1-comment.state"
   [ -z "${3:-}" ] || printf '%-13s%s\n' Question: "$3" >> "$D/posts/$1-comment.state"
 }
@@ -280,6 +280,13 @@ _pq() {
       > "$BATS_TEST_TMPDIR/pq.md"
     question_render "$BATS_TEST_TMPDIR/pq.md" alpha Issue-7 improve 5 r "4 scope" "$1" t > "$q" )
   [ -z "${3:-}" ] || _done "$q" "$3" "${4:-(none)}"
+}
+
+# _own <QQ>: improve's own open record <QQ>, about no post.
+_own() {
+  mkdir -p "$D/questions"
+  ( _lib; _q "$BATS_TEST_TMPDIR/q.md"
+    question_render "$BATS_TEST_TMPDIR/q.md" alpha Issue-7 improve 5 r "4 scope" "$1" t > "$D/questions/$1-improve.md" )
 }
 
 # _done <record> <option> [<text>]: a finished `## Answer` block.
