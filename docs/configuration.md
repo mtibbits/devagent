@@ -1019,7 +1019,7 @@ maps to, after any `github_labels` / `gitlab_labels` or environment
 override. There is no default label. A
 backend without it exits 78 (or 2, unknown verb), and `wbs update` then
 uses local checklists. `state-class` is the same class for one issue, plus
-its state reason (e.g. `completed` or `not planned`; `-` for none); the merge step and
+its state reason (e.g. `completed` or `not planned`; `-` for none); the merge step, ship and
 `/devagent:depends check` read it to decide whether a dependency is done. `issue-list` is what `wbs init --from-tracker`
 reads to build a new `WBS.md` from the tracker history, and what
 `wbs init --merge` reads to add the issues an existing one lacks; without

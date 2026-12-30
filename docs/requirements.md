@@ -275,11 +275,12 @@ tracker.
 - FR-11: A project may supply its own checklist template; its steps run in
   file order, and the gating steps are found by name. {refines: SR-14}
 - FR-12: devagent records that one issue depends on another, refuses a
-  self-dependency or a cycle, and lists a project's dependency graph. Ship
-  warns about unmerged dependencies, and refuses on request. Either issue
-  may be named by a bare number, including one not yet pulled. A read-only
-  check says, by the merge step's own rule, whether each dependency of an
-  issue is satisfied, waiting or could not be read.
+  self-dependency or a cycle, and lists a project's dependency graph. Either
+  issue may be named by a bare number, including one not yet pulled. A
+  read-only check says, by the merge step's own rule, whether each dependency
+  of an issue is satisfied, waiting or could not be read. By the same rule,
+  ship warns about each recorded dependency that is not satisfied or could not
+  be read, and refuses on request.
   {refines: SR-1}
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a

@@ -25,16 +25,20 @@ Record, display or check dependencies between issues.
 - Refuses to create a cycle (direct or transitive).
 - Idempotent: re-recording the same edge is a no-op.
 - Refuses self-dependency.
-- `ship.sh` calls a pre-flight hook (`depends_ship_preflight`) that warns
-  when an issue is shipped with unmerged dependencies. Pass `--strict-deps`
-  to `/devagent:ship` to escalate the warning to a hard block.
+- `/devagent:ship` warns before it pushes, naming each recorded dependency that
+  is not satisfied and why; the decision and the reasons are `check`'s, below.
+  With `--strict-deps` it stops instead (exit 2, no MR opened). It also warns, or
+  stops, on a dependency file it cannot read. On a code backend other than GitHub
+  no dependency is decided, so each one warns. `DEVAGENT_MERGEMR_READ_SECS` bounds
+  each read, as for `check`.
 
 ## check
 
 `/devagent:depends [--project P] check <issue> [--origin|--fork]`
 
 Answers, for one issue, the question rule 7 of `/devagent:mergemr` asks before a
-merge: is each dependency satisfied? Both use one function, so the answers agree.
+merge: is each dependency satisfied? Both use one function, as `/devagent:ship`'s
+warning does, so the answers agree.
 Unlike mergemr, `check` does not stop at a failed read: it reports that dependency
 and goes on. It writes nothing: no state, no checklist, no tracker. (As with every
 devagent script, an unattended session's watchdog progress mark still moves, #932.)

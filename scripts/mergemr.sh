@@ -32,7 +32,7 @@
 # message are in commands/mergemr.md.
 #
 # Knobs: DEVAGENT_MERGEMR_READ_SECS (20; the PR read, the re-read after a merge, each
-# dependency read (depends.sh check's too), rule 14's behind read),
+# dependency read (depends.sh check's and ship.sh's too), rule 14's behind read),
 # DEVAGENT_MERGEMR_MERGE_SECS (30; the merge
 # call and the auto-merge disable), DEVAGENT_MERGEMR_FETCH_SECS (20; rule 14's base
 # fetch, #1125, and the self-certification scan's fetch of a commit its tree lacks, #1097),
