@@ -11,8 +11,9 @@
 # leak gate with trust off), issue-fields (#953; pull's structured header read
 # under a trust policy), the leak gate's two verbs (#966): the read verb
 # repo-owner and the gated write post-comment, and a body edit's two (#967): the
-# raw read issue-body and the gated write edit-body. Output shape conforms to
-# spec §9.3 and §9.3.1.
+# raw read issue-body and the gated write edit-body; and the two that a filing's
+# dependency links use (#1390): the read viewer-permission and the write
+# link-blocked-by. Output shape conforms to spec §9.3 and §9.3.1.
 
 set -euo pipefail
 
@@ -1290,6 +1291,94 @@ cmd_edit_body() {
     "the body was probably replaced"
 }
 
+# ---- dependency links (#1390) --------------------------------------------------
+
+# viewer-permission <repo>: the account's permission on <repo> as GitHub words it
+# (ADMIN, MAINTAIN, WRITE, TRIAGE or READ), from one read. Exit 1 on bad
+# arguments, the wrong-host refusal, a failed call or an answer that is no such
+# word. Never 2. Stdout stays empty on every failure.
+cmd_viewer_permission() {
+  if [ "$#" -ne 1 ] || ! _gh_ev_args_ok "$@"; then
+    echo "github.sh: usage: viewer-permission <repo>" >&2
+    return 1
+  fi
+  _gh_target viewer-permission "$1" || return 1
+  _need gh
+  _need jq
+  local LC_ALL=C out word
+  out="$(_gh_ev_call repo view "$GT_HOST/$GT_OWNER/$GT_NAME" --json viewerPermission)" || return 1
+  word="$(printf '%s' "$out" | jq -r '.viewerPermission // ""' 2>/dev/null | tr -d '\r')" || word=""
+  if ! [[ "$word" =~ ^[A-Z]{1,20}$ ]]; then
+    echo "github.sh: viewer-permission: $GT_OWNER/$GT_NAME on $GT_HOST names no permission" >&2
+    return 1
+  fi
+  printf '%s\n' "$word"
+}
+
+# _gh_link_gql <query> <jq-args…>: one GraphQL call whose variables are the jq
+# arguments, sent as a request body, so no value is read as a flag or a type.
+_gh_link_gql() {
+  local query="$1"
+  shift
+  jq -n --arg query "$query" "$@" '{query: $query, variables: ($ARGS.named | del(.query))}' \
+    | _gh_ev_call api graphql --hostname "$GT_HOST" --input -
+}
+
+# _gh_link_mutation <issue> <blocker>: the link through the API, for a gh older
+# than the flag. Needs _gh_target's globals.
+_gh_link_mutation() {
+  local n out id ids=()
+  for n in "$1" "$2"; do
+    # shellcheck disable=SC2016  # GraphQL's variables
+    out="$(_gh_link_gql 'query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { id } } }' \
+      --arg owner "$GT_OWNER" --arg name "$GT_NAME" --argjson number "$n")" || return 1
+    id="$(printf '%s' "$out" | jq -r '.data.repository.issue.id // ""' 2>/dev/null | tr -d '\r')" || id=""
+    if [ -z "$id" ]; then
+      echo "github.sh: link-blocked-by: no id for issue $n" >&2
+      return 1
+    fi
+    ids+=("$id")
+  done
+  # shellcheck disable=SC2016  # GraphQL's variables
+  _gh_link_gql 'mutation($issue: ID!, $blocker: ID!) { addBlockedBy(input: {issueId: $issue, blockingIssueId: $blocker}) { issue { number } } }' \
+    --arg issue "${ids[0]}" --arg blocker "${ids[1]}"
+}
+
+# _gh_link_exit <gh-stderr>: the exit a failed link call stands for. GitHub gives
+# no code for these, only its words.
+_gh_link_exit() {
+  case "$1" in
+    *"Target issue has already been taken"*) return 0 ;;
+    *"Field 'addBlockedBy' doesn't exist on type 'Mutation'"* | *"AddBlockedByInput isn't a defined input type"*) return 2 ;;
+    *"does not have the correct permissions to execute"* | *"Resource not accessible by"*) return 3 ;;
+  esac
+  return 1
+}
+
+# link-blocked-by <repo> <issue> <blocker>: record that <blocker> blocks <issue>,
+# both in <repo>. The caller keeps the exit as the link's state:
+#   0 linked, or already linked; 2 this GitHub has no such links; 3 the account
+#   may not write them; 1 anything else, bad arguments and the wrong-host refusal
+#   included (never 2: the caller would take that for a tracker without links).
+# gh's stderr is relayed on every failure.
+cmd_link_blocked_by() {
+  local num='^[1-9][0-9]{0,9}$' err rc=0
+  if [ "$#" -ne 3 ] || ! _gh_ev_args_ok "$@" || ! [[ "$2" =~ $num ]] || ! [[ "$3" =~ $num ]]; then
+    echo "github.sh: usage: link-blocked-by <repo> <issue> <blocker>" >&2
+    return 1
+  fi
+  _gh_target link-blocked-by "$1" || return 1
+  _need gh
+  _need jq
+  err="$(_gh_ev_call issue edit "$2" --repo "$GT_HOST/$GT_OWNER/$GT_NAME" --add-blocked-by "$3" 2>&1 >/dev/null)" && return 0
+  if [[ "$err" == *"unknown flag: --add-blocked-by"* ]]; then
+    err="$(_gh_link_mutation "$2" "$3" 2>&1 >/dev/null)" && return 0
+  fi
+  _gh_link_exit "$err" || rc=$?
+  [ "$rc" -eq 0 ] || printf '%s\n' "$err" >&2
+  return "$rc"
+}
+
 main() {
   local verb="${1:-}"
   if [ -z "$verb" ]; then
@@ -1315,6 +1404,8 @@ main() {
     post-comment)  cmd_post_comment "$@" ;;
     issue-body)    cmd_issue_body   "$@" ;;
     edit-body)     cmd_edit_body    "$@" ;;
+    viewer-permission) cmd_viewer_permission "$@" ;;
+    link-blocked-by) cmd_link_blocked_by "$@" ;;
     *)
       echo "issue/github.sh: unknown verb '$verb'" >&2
       exit 2
