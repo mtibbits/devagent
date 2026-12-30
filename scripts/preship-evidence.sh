@@ -336,6 +336,14 @@ _platform_rung() {   # <artifact file> <its head: sha> [no-block]
 }
 # _qjoin <item...> - stdout: 'a', 'b', ... (the quoted list the failure messages name).
 _qjoin() { local o="" x; for x; do o+="${o:+, }'$x'"; done; printf '%s' "$o"; }
+# _modes_clause <token> - stdout: why a run whose file modes were not exercised needs its
+# platform: line, the text both exits share (#697). Reads a_platform_line, so call it only
+# after _platform_rung.
+_modes_clause() {
+  printf '%s' "the artifact records 'file_modes: $1', so its suite run is no evidence about file modes and the MR body must say so (#697)."
+  [ -n "$a_platform_line" ] \
+    || printf '%s' " The artifact has no platform: line to copy: first re-run run-suite with this plugin's scripts."
+}
 # _fail_exit - report every fails[] entry and exit 1: the ONE FAIL report, for both exits.
 # #1122: with --attestable-exit, exit 4 when every entry is an absent attestation.
 _fail_exit() {
@@ -762,19 +770,26 @@ fi
 #                          line to keep
 #   both lines          -> byte-equal: nothing to report; else FAIL, naming the artifact's line
 #   Evidence line only  -> FAIL, declared or not: no artifact line backs the disclosure
-#   no Evidence line    -> unchecked while nothing is declared (AC3); FAIL under a
-#                          declaration, attested or not, naming the line to paste
+#                          (deleting it is a remedy only when nothing requires the line)
+#   no Evidence line    -> FAIL under a declaration, attested or not, naming the line to
+#                          paste; else FAIL when the run did not exercise file modes
+#                          (#697, _modes_tok), naming the same line; else passes (AC3)
 # An mr.md with NO Evidence block never gets here: the #149 exit above owns it (D10).
+_modes_tok="$(evidence_modes_unexercised "$artifact")"
 if [ "${#ev_platforms[@]}" -gt 1 ]; then
   fails+=("Evidence platform line duplicated: mr.md's Evidence block has ${#ev_platforms[@]} platform: lines ($(_qjoin "${ev_platforms[@]}")), and exactly one may stand (#654). Keep only this line: $_plat_line_hint")
 elif [ -n "$ev_platform" ]; then
   if [ -z "$a_platform_line" ]; then
-    fails+=("Evidence platform line without an artifact line: mr.md has '$ev_platform', but the artifact has no platform: line to back it (#654). Re-run run-suite with this plugin's scripts and copy the platform: line it writes; with no evidence_platforms declared, deleting the Evidence line also clears this")
+    _del_remedy="; with no evidence_platforms declared, deleting the Evidence line also clears this"
+    if ! $PLATFORM_DECLARED_SET && [ -n "$_modes_tok" ]; then _del_remedy=""; fi   # #697 would refuse next
+    fails+=("Evidence platform line without an artifact line: mr.md has '$ev_platform', but the artifact has no platform: line to back it (#654). Re-run run-suite with this plugin's scripts and copy the platform: line it writes$_del_remedy")
   elif [ "$ev_platform" != "$a_platform_line" ]; then
     fails+=("Evidence platform line mismatch: mr.md='$ev_platform' vs artifact='$a_platform_line' — copy the artifact's line whole, byte for byte (#654)")
   fi
 elif $PLATFORM_DECLARED_SET; then
   fails+=("Evidence platform line missing: $_ep_where is declared, so mr.md's Evidence block must say where its evidence was produced, acknowledged or not (#654). Add this line to the block: $_plat_line_hint")
+elif [ -n "$_modes_tok" ]; then
+  fails+=("Evidence platform line missing: $(_modes_clause "$_modes_tok") Write it with \`bash \"\$CLAUDE_PLUGIN_ROOT/scripts/evidence-stamp.sh\" $project $issue_label\`, or add this line to the block: $_plat_line_hint")
 fi
 
 # #677 ANALYZER LINES (header above): the newest step-13 artifacts' counted lines, then

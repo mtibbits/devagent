@@ -971,6 +971,80 @@ _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC
     [[ "$output" == *"preship-evidence: PASS"* ]]
 }
 
+@test "#697 main path: an undisclosed no-op run fails naming the line, and each printed remedy clears it" {
+    _art697 " $NOOP697" "$GIT_BASH"
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^  - ' <<<"$output")" -eq 1 ]                      # one entry, this one
+    [[ "$output" == *"Evidence platform line missing: "*"'file_modes: no-op'"* ]]
+    [[ "$output" != *"preship-evidence: PASS"* ]]
+    local line
+    line="$(sed -n 's/.*add this line to the block: \(platform: .*\)$/\1/p' <<<"$output")"
+    [ "$line" = "platform: $GIT_BASH" ]
+    _pe --attestable-exit                                            # nothing here for a verifier to attest
+    [ "$status" -eq 1 ]
+    # Each printed remedy, executed (register Fork-132): the stamper, then the paste.
+    [[ "$output" == *"scripts/evidence-stamp.sh\" $TEST_PROJECT Issue-1"* ]]
+    run "$DEVAGENT_ROOT/scripts/evidence-stamp.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    _pe
+    [ "$status" -eq 0 ]
+    _mr654
+    printf '%s\n' "$line" >> "$DEVDOC_DIR/Issue-1/mr.md"
+    _pe
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[platform=undeclared: $GIT_BASH]" ]]
+}
+
+@test "#697 main path: an unstamped no-op artifact fails, and re-running run-suite clears it" {
+    _art697 " $NOOP697" ""
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'file_modes: no-op'"* ]]
+    [[ "$output" == *"re-run run-suite with this plugin's scripts"* ]]
+    [[ "$output" == *"add this line to the block: the platform: line of an artifact re-run by run-suite"* ]]
+    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
+    _shim chmod 'exit 0'
+    _shim stat 'echo 644; exit 0'
+    DEVAGENT_DATE_OVERRIDE=2099-01-01 _rs
+    [ "$status" -eq 0 ]
+    _mr654 "$(_line platform)"
+    _pe
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[platform=undeclared: $GIT_BASH]" ]]
+}
+
+@test "#697 main path: an unbacked Evidence line on an unstamped no-op artifact is not told to delete it" {
+    # Deleting it would only reach the refusal above. The #654 b' test of the same arm is the
+    # control: without the trigger the clause still prints.
+    _art697 " $NOOP697" ""
+    _mr654 "$GIT_BASH"
+    _pe
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Evidence platform line without an artifact line"* ]]
+    [[ "$output" == *"copy the platform: line it writes"* ]]
+    [[ "$output" != *"deleting the Evidence line"* ]]
+}
+
+@test "#697 end to end: a no-op run fails without the platform: line and passes with it" {
+    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
+    _shim chmod 'exit 0'
+    _shim stat 'echo 644; exit 0'
+    _rs
+    [ "$status" -eq 0 ]
+    [ "$(_line file_modes)" = "$NOOP697" ]                           # the fixtures' body is the producer's
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'file_modes: no-op'"* ]]
+    [[ "$output" == *"add this line to the block: platform: $GIT_BASH"* ]]
+    _mr654 "$(_line platform)"
+    _pe
+    [ "$status" -eq 0 ]
+}
+
 # ---- documentation ----------------------------------------------------------------
 
 @test "#654 sweep: every docs home names evidence_platforms, and every home naming TREE UNATTESTED names PLATFORM UNATTESTED" {
