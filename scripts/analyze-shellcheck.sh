@@ -19,9 +19,10 @@
 # locale or code page, because names are read as bytes from JSON. A scan whose output
 # is not a list of findings is recorded as `shellcheck: exit=<rc>, output unreadable`,
 # one that names a file that is not there as `shellcheck: exit=<rc>, output names a
-# missing file`; both are failed scans. A name with a line break is shown in $'...'
-# form. The changed-line ranges ignore the user's diff display settings and any `diff`
-# attribute; line-ending conversion still applies, as in any git diff.
+# missing file`; both are failed scans. A name with a control character other than a tab
+# is shown in $'...' form. The scope and the changed-line ranges ignore the user's git
+# diff settings, the environment (GIT_DIFF_OPTS, GIT_EXTERNAL_DIFF, GIT_*_PATHSPECS) and
+# any `diff` attribute; line-ending conversion still applies, as in any git diff.
 #
 # Every git call is anchored to the measured tree, never the cwd (cwd resets are a
 # known hazard and the origin of this issue's sibling CWD bug).
@@ -186,10 +187,11 @@ _scan_recorded() { scan_stage=""; cat "$out" || true; }
 trap _scan_exit EXIT
 
 # _shown <name> - set $shown to the name as the artifact prints it: as it is, or in
-# $'...' form when it holds a line break, which could split or forge a line (#695).
+# $'...' form when it holds a control character other than a tab: a line break could split
+# or forge a line, and the artifact is printed to the terminal (#695).
 _shown() {
     shown="$1"
-    case "$1" in *[$'\n\r']*) printf -v shown '%q' "$1" ;; esac
+    case "${1//$'\t'/}" in *[[:cntrl:]]*) printf -v shown '%q' "$1" ;; esac
 }
 
 {
@@ -229,7 +231,8 @@ fi
 # #695: -f json, because it writes a name's bytes where -f gcc writes text in the
 # host's encoding, and dies on a name that encoding lacks. Not json1: under `-a` its
 # repeated findings carry wrong columns. The call still gets a UTF-8 locale where the
-# host has one: without it, a `source` of a non-ASCII path is not followed.
+# host has one: without it, a `source` of a non-ASCII path is not followed. Failing that
+# it gets C, never the host's own: in a latin-1 locale a name's bytes cannot be recovered.
 #
 # scan_render reads that document on stdin, with the measured tree as its cwd, and writes
 # NAME, LINE and `COL: LEVEL: MESSAGE [SCnnnn]` per finding, NUL-terminated: gcc's line in
@@ -260,6 +263,7 @@ def lines_of(name):
     return files[name]
 
 # -f json counts a tab to the next multiple of 8; gcc lines count it as one character.
+# A column past the end of the line keeps its distance from it.
 def real_column(name, line, column):
     lines = lines_of(name)
     if not 0 < line <= len(lines):
@@ -270,7 +274,7 @@ def real_column(name, line, column):
             break
         seen += 1
         at += 8 - at % 8 if ch == "\t" else 1
-    return seen
+    return seen + max(0, column - at)
 
 try:
     found = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogatepass"))
@@ -287,7 +291,6 @@ try:
         if not os.path.exists(name):
             why("names a file that is not there: " + ascii(name)[1:])
             sys.exit(4)
-        level = level if level in ("error", "warning") else "note"
         text = "%d: %s: %s [SC%d]" % (
             real_column(name, line, column), level, message.replace("\n", ""), code)
         out += [name, b"%d" % line, raw(text)]
@@ -304,7 +307,7 @@ sc_rc=0
 utf8_locale_resolve || true
 sc_out="$(exec 2>"$sc_err"
           cd "$tree_dir" || exit "$sc_cd_failed"
-          [ -z "$UTF8_LOCALE" ] || export LC_ALL="$UTF8_LOCALE"
+          export LC_ALL="${UTF8_LOCALE:-C}"
           "$sc_bin" --severity=warning -f json -- "${files[@]}")" || sc_rc=$?
 if [ "$sc_rc" -eq "$sc_cd_failed" ]; then
     {
@@ -364,9 +367,9 @@ scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
 # is NEW iff its line falls in one of its file's ranges (filter_novel semantics).
 # #695: diff-index is `git diff <baseline>` without the user's diff settings, which can
-# drop or move a hunk. --text does the same for a `-diff` attribute, and
-# --indent-heuristic for the one setting plumbing still reads. :(literal) stops a name
-# from being read as a pattern that matches other files.
+# drop or move a hunk. The flags cover what plumbing still reads: a `-diff` attribute
+# (--text), diff.indentHeuristic, and the algorithm of a `diff=<driver>` attribute.
+# :(literal) stops a name from being read as a pattern that matches other files.
 new_hits=()
 for f in "${files[@]}"; do
     file_hits="${hits_of["$f"]:-}"     # indexes, unquoted below on purpose
@@ -385,7 +388,8 @@ for f in "${files[@]}"; do
     fi
     # The count-0 skip must be an `if` — a `[ ... ] &&` tail on the LAST hunk
     # (pure deletion, `+c,0`) would exit the $() nonzero and set -e kills us.
-    ranges="$(worktree_git "$tree_dir" diff-index -p -U0 --text --indent-heuristic "$baseline" -- ":(literal)$f" \
+    ranges="$(worktree_git "$tree_dir" diff-index -p -U0 --text --indent-heuristic \
+                  --diff-algorithm=default "$baseline" -- ":(literal)$f" \
         | sed -n 's/^@@ -[0-9,]* +\([0-9][0-9,]*\) @@.*/\1/p' \
         | while IFS=, read -r start count; do
               count="${count:-1}"

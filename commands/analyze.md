@@ -94,8 +94,8 @@ project. It also turns preship's refusal of a failed shellcheck artifact left fr
 before into a warning (#692).
 
 Findings are attributed to their files whatever the host's locale or code page, and
-whatever the file's name (#695); a name that holds a line break is shown in `$'...'`
-form. When that cannot be done, the scan has failed, with a status line that says why:
+whatever the file's name (#695); a name that holds a control character other than a tab
+is shown in `$'...'` form. When that cannot be done, the scan has failed, with a status line that says why:
 
 - `shellcheck: exit=<rc>, output unreadable`: the output was cut off, or an `-f` in
   `SHELLCHECK_OPTS` changed its format. Drop the `-f`; if shellcheck stopped on a file
@@ -103,8 +103,9 @@ form. When that cannot be done, the scan has failed, with a status line that say
 - `shellcheck: exit=<rc>, output names a missing file`: a file vanished during the scan,
   or its name was not reported as it is on disk. Re-run once the tree settles.
 
-The changed-line ranges ignore the user's colour, external-diff, textconv, hunk
-(context, merging, algorithm, indent) and pathspec settings, and any `diff` attribute;
+The scope and the changed-line ranges ignore the user's git config for colour, external
+diff, textconv and hunks (context, merging, algorithm, indent), the environment
+(`GIT_DIFF_OPTS`, `GIT_EXTERNAL_DIFF`, `GIT_*_PATHSPECS`) and any `diff` attribute;
 line-ending conversion still applies, as in any git diff.
 
 Under both families a failed run reopens the step (#692): its row goes back to `[ ]`,

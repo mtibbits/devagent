@@ -9240,7 +9240,7 @@ list, and anything under the analyzer's own build dirs (`build_dir`, its
   into the artifact's header (#689; §7.5 Wrong-scope refusal). It reads shellcheck's
   JSON output, so neither the locale nor a file's name can hide a finding, and a scan
   whose output is unreadable or names a missing file is a failed one; its range diff
-  ignores the user's diff display settings and `diff` attributes (#695).
+  ignores the user's git diff settings, `GIT_*` diff variables and `diff` attributes (#695).
 - **`none`** — the step self-marks `[-]` with a logged reason (projects with
   no analyzable source, e.g. docs-only repos).
 
