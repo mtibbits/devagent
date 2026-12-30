@@ -147,6 +147,7 @@ _mid_merge() {
 }
 
 @test "devdoc_commit_dir: a held index.lock warns git add failed and leaves the lock file" {
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=0                     # one attempt: the refusal is the subject (#1056)
     before="$(_count "$DEVDOC_REPO")"
     touch "$DEVDOC_REPO/.git/index.lock"
     _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
@@ -155,6 +156,21 @@ _mid_merge() {
     [[ "$stderr" == *"devdoc commit of $F skipped - git add failed; commit it by hand: git -C"* ]]
     [ -e "$DEVDOC_REPO/.git/index.lock" ]
     [ "$(_count "$DEVDOC_REPO")" -eq "$before" ]
+    [ ! -e "$LP" ]
+}
+
+@test "#1056 devdoc_commit_dir waits out a held index.lock" {
+    g="$DEVAGENT_TMP/gate"
+    DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$g")"; export DEVAGENT_GIT
+    echo 'add 2' > "$g/index-lock-tries"
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+    before="$(_count "$DEVDOC_REPO")"
+    _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [[ "$stderr" != *WARNING* ]]
+    [ "$(_count "$DEVDOC_REPO")" -eq $((before + 1)) ]
+    _all_under testproj/Captures/s1/
     [ ! -e "$LP" ]
 }
 
@@ -199,6 +215,7 @@ _mid_merge() {
 }
 
 @test "devdoc_commit_dir: the printed hand command commits the folder alone" {
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=0
     SUBJ="devdoc: it's s1"
     touch "$DEVDOC_REPO/.git/index.lock"
     _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"

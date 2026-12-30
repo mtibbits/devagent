@@ -518,6 +518,7 @@ _devdoc_commit_failed() {
 # With no pathspec it runs no git command: such a commit would take the files other
 # sessions staged. Takes no devDoc lock, sets no trap, never dies: the caller holds the
 # lock and decides what each code means (any other code is a failure).
+# shellcheck disable=SC2034  # DEVDOC_COMMIT_WHY is a return channel, read by the callers
 devdoc_commit_paths() {
     local dir="${1:-}" add=1 st
     local -a id=() opts=()
@@ -556,12 +557,10 @@ devdoc_commit_paths() {
 
 # ---------------------------------------------------------------------------
 # #1055: the best-effort commit of ONE devDoc folder — filing commits
-# Captures/<slug>/, ship commits the issue folder. This is a POLICY layer over
-# cleanup's steps (in-git check, the lock, the mid-operation check, a porcelain
-# probe, a pathspec add and commit): no commit options, no retry, never a die.
-# #1056 owns the shared add/commit primitive (and its index.lock retry); when
-# it lands, the probe/add/commit lines below move onto it — this is the one
-# site to move.
+# Captures/<slug>/, ship commits the issue folder. This is a POLICY layer (the
+# in-git check, the lock, the mid-operation and detached checks) over
+# devdoc_commit_paths (#1056), which probes, adds and commits: no commit options,
+# never a die.
 # ---------------------------------------------------------------------------
 
 # _devdoc_commit_warn <dir> <subject> <reason> <remedy kind> — the ONE warning
@@ -584,12 +583,13 @@ _devdoc_commit_warn() {
 # commit <dir> alone (a `:(top,literal)` pathspec add and commit) in the
 # repository holding <devdoc_dir>, under the devDoc lock, as devagent with no
 # sign-off. rc 0: committed, nothing to commit, or devDoc outside git (silent,
-# no lock). rc 1: not committed, exactly one warning printed. Never dies,
+# no lock). rc 1: not committed, exactly one warning printed. A wait for a held
+# index.lock adds one info line (and git's own stderr when it fails). Never dies,
 # never prints to stdout, never pushes, never removes a lock it did not take.
 # Callers run it as `devdoc_commit_dir … || true` (errexit is then off inside,
 # so every git status is tested explicitly).
 devdoc_commit_dir() {
-    local devdoc_dir="$1" dir="$2" holder="${3:--}" subject="$4" rc=0 top="" rel=""
+    local devdoc_dir="$1" dir="$2" holder="${3:--}" subject="$4" rc=0 crc=0 top="" rel=""
     devdoc_in_git "$devdoc_dir" >/dev/null || rc=$?
     case "$rc" in
         0) ;;
@@ -618,12 +618,12 @@ devdoc_commit_dir() {
         esac
         ! devdoc_mid_operation "$top" || _skip "devdoc repository mid-$DEVDOC_MID_OP" "op:$DEVDOC_MID_OP"
         devdoc_git_ro -C "$top" symbolic-ref -q HEAD >/dev/null 2>&1 || _skip "devdoc repository HEAD is detached" detached
-        st="$(devdoc_git_ro -C "$top" status --porcelain -- "$spec")" || _skip "git status failed" hand
-        [ -n "$st" ] || exit 0
-        "$DEVAGENT_GIT" -C "$top" add -A -- "$spec" >&2 || _skip "git add failed" hand
-        "$DEVAGENT_GIT" -C "$top" -c user.email=devagent@local -c user.name=devagent \
-            commit -q -m "$subject" -- "$spec" >&2 || _skip "git commit failed" hand
-        exit 0
+        devdoc_commit_paths "$top" --as-devagent -q -m "$subject" -- "$spec" >&2 || crc=$?
+        case "$crc" in
+            0|2) exit 0 ;;
+            3) _skip "devdoc repository mid-merge" op:merge ;;   # it began after the check above
+            *) _skip "git $DEVDOC_COMMIT_AT failed" hand ;;
+        esac
     )
 }
 
