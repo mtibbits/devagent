@@ -32,7 +32,8 @@
 # message are in commands/mergemr.md.
 #
 # Knobs: DEVAGENT_MERGEMR_READ_SECS (20; the PR read, the re-read after a merge, each
-# dependency read, rule 14's behind read), DEVAGENT_MERGEMR_MERGE_SECS (30; the merge
+# dependency read (depends.sh check's too), rule 14's behind read),
+# DEVAGENT_MERGEMR_MERGE_SECS (30; the merge
 # call and the auto-merge disable), DEVAGENT_MERGEMR_FETCH_SECS (20; rule 14's base
 # fetch, #1125, and the self-certification scan's fetch of a commit its tree lacks, #1097),
 # DEVAGENT_CI_GRACE_SECS (120; #782's no-checks grace, and #1097's for a required
@@ -182,20 +183,6 @@ _merged() {
     _on_merge
     checklist_print_next_hint "$cl" "$project" "$issue_arg"
     exit 0
-}
-
-# _call <knob> <default> <cmd> [args...]: one bounded backend call (lib/ci.sh
-# _ci_call: _CALL_OUT, _CALL_RC, _CALL_ERR), CRs stripped from _CALL_OUT.
-_call() {
-    _ci_call "$@"
-    _CALL_OUT="${_CALL_OUT//$'\r'/}"
-}
-
-# _mr_state <url>: one bounded mr-state read (_call); _ST is its output, blanks
-# stripped and lowercased.
-_mr_state() {
-    _call DEVAGENT_MERGEMR_READ_SECS 20 "$code_sh" mr-state "$1"
-    _ST="$(printf '%s' "$_CALL_OUT" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
 }
 
 # _rc_eval (#1097): after a CI read, judges the project's required checks by the lines
@@ -388,7 +375,7 @@ if [ "$backend" != github ]; then
     if [ ! -x "$code_sh" ]; then
         _wait read "could not read PR $mr_url: ${backend:-(none)}.sh not found or not executable"
     fi
-    _mr_state "$mr_url"
+    _mr_state "$code_sh" "$mr_url"
     case "$_CALL_RC" in
         0) ;;
         78|2)
@@ -448,74 +435,20 @@ default_base="$(printf '%s' "$default_baseline_raw" | sed 's|^[^/]*/||')"
 [ -n "$default_base" ] || default_base=main
 [ "$MV_BASE" = "$default_base" ] || _wait 6 "stacked on $MV_BASE"                       # rule 6
 
-# rule 7. Each dependency: the first source that answers decides — (1) its recorded
-# PR (mr-state), (2) its linked PRs (one issue-mrs call per tracker repo; a GitHub
-# tracker only, as issue-mrs reads GitHub issue numbers), (3) its tracker issue
-# (state-class). Any failed read waits at once: it decides nothing. A tracker with no
-# state-class (exit 78 or 2) cannot answer (3): wait with the remedy, never merge.
-_deps_check() {
-    local deps dep url st repo n line cls why
-    local -a order=() unsat=()
-    local -A found=() nums=() dep_of=() batch=() r_be=() r_repo=() r_num=()
-    deps="$(depends_list "$project" "$issue_arg")"
-    for dep in $deps; do
-        order+=("$dep")
-        url="$(state_issue_get "$project" "$dep" mr_url 2>/dev/null || true)"
-        url="${url//$'\r'/}"
-        if [ -n "$url" ]; then
-            _mr_state "$url"
-            [ "$_CALL_RC" -eq 0 ] || _wait 7 "could not read $dep PR state: $_CALL_ERR"
-            case "$_ST" in
-                merged)     found[$dep]="" ;;
-                open|draft) found[$dep]="PR open" ;;
-                closed)     found[$dep]="PR closed unmerged" ;;
-                *) _wait 7 "could not read $dep PR state: unrecognised mr-state output '$_ST'" ;;
-            esac
-            continue
-        fi
-        transition_route "$project" "$dep"
-        r_be[$dep]="$TR_BACKEND" r_repo[$dep]="$TR_REPO" r_num[$dep]="$TR_NUM"
-        if [ "$TR_BACKEND" = github ] && [ -n "$TR_REPO" ] && [[ "$TR_NUM" =~ ^[0-9]+$ ]]; then
-            nums[$TR_REPO]+=" $TR_NUM"
-            batch[$TR_REPO]+=", $dep"
-            dep_of["$TR_REPO#$TR_NUM"]="$dep"
-        fi
-    done
-    for repo in "${!nums[@]}"; do
-        # shellcheck disable=SC2086  # the numbers are digits only
-        _call DEVAGENT_MERGEMR_READ_SECS 20 "$code_sh" issue-mrs "$repo" ${nums[$repo]}
-        [ "$_CALL_RC" -eq 0 ] || _wait 7 "could not read ${batch[$repo]#, } linked PRs: $_CALL_ERR"
-        while IFS=$'\t' read -r line n st; do
-            if [ "$line" != issue ] || [ -z "${dep_of["$repo#$n"]:-}" ]; then continue; fi
-            case "$st" in
-                merged)     found[${dep_of["$repo#$n"]}]="" ;;
-                open|draft) found[${dep_of["$repo#$n"]}]="PR open" ;;
-            esac
-        done <<<"$_CALL_OUT"
-    done
-    for dep in "${order[@]+"${order[@]}"}"; do
-        [ -z "${found[$dep]+set}" ] || continue
-        if [ -z "${r_be[$dep]}" ] || [ -z "${r_repo[$dep]}" ]; then
-            _wait 7 "could not read $dep tracker state: no issue tracker configured"
-        fi
-        _call DEVAGENT_MERGEMR_READ_SECS 20 "$(transition_backend_sh "${r_be[$dep]}")" state-class "${r_repo[$dep]}" "${r_num[$dep]}"
-        case "$_CALL_RC" in
-            0) ;;
-            78|2)
-                _by_hand
-                _wait 7 "cannot read $dep tracker state on ${r_be[$dep]}; merge order is yours: record its PR as [context.$dep].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark$by_hand" ;;
-            *) _wait 7 "could not read $dep tracker state: $_CALL_ERR" ;;
-        esac
-        IFS=$'\t' read -r cls why <<<"$_CALL_OUT"
-        case "$cls" in
-            done) found[$dep]="" ;;
-            open|in_progress) found[$dep]="open, no PR" ;;
-            ?*) [ "${why:--}" != - ] || why="$cls"; found[$dep]="closed: $why" ;;
-            *) _wait 7 "could not read $dep tracker state: unrecognised state-class output" ;;
-        esac
-    done
-    for dep in "${order[@]+"${order[@]}"}"; do
-        [ -z "${found[$dep]}" ] || unsat+=("$dep (${found[$dep]})")
+# rule 7. The decision is lib/depends.sh's depends_decide (#1092), which
+# `depends.sh check` shares. Any failed read waits at once: it decides nothing. A
+# tracker with no state-class cannot answer: wait with the remedy, never merge.
+_deps_rule() {
+    local dep line
+    local -a unsat=()
+    depends_decide "$project" "$issue_arg" first-unknown
+    if [ -n "$DEPS_NO_CLASS" ]; then
+        _by_hand
+        _wait 7 "$DEPS_STOP; merge order is yours: record its PR as [context.$DEPS_NO_CLASS].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark$by_hand"
+    fi
+    [ -z "$DEPS_STOP" ] || _wait 7 "$DEPS_STOP"
+    for dep in "${DEPS_ORDER[@]+"${DEPS_ORDER[@]}"}"; do
+        [ "${DEPS_STATUS[$dep]:-}" = satisfied ] || unsat+=("$dep (${DEPS_REASON[$dep]:-undecided})")
     done
     if [ "${#unsat[@]}" -gt 0 ]; then
         line="$(printf '; %s' "${unsat[@]}")"
@@ -523,7 +456,7 @@ _deps_check() {
     fi
     return 0
 }
-_deps_check
+_deps_rule
 
 # rule 9, the trust boundary: the PR must be on ship's target repo (config_code_target_repo,
 # ship's own rule), compared case-insensitively. An empty target is a config fault.

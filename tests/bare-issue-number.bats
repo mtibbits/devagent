@@ -433,6 +433,26 @@ _cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.to
   [ -z "$(find "$DEVDOC" -name STUCK)" ]
 }
 
+# The fixture names no code backend, so each edge shows as a row with no stub.
+@test "depends check 42 reads the edges 42 on 43 recorded; two 42 dirs -> 15" {
+  local row=$'\tunknown\tdependencies are not decided on the (none) code backend'
+  "$S/depends.sh" --project wid 42 on 43
+  run --separate-stderr "$S/depends.sh" --project wid check 42
+  [ "$status" -eq 3 ] || { echo "rc=$status $stderr"; false; }
+  [ "$output" = "Issue-43$row" ]
+  _fork
+  mkdir "$DEVDOC/Issue-Fork-42"
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/depends.sh" --project wid check 42
+  [ "$status" -eq "$AMB" ]
+  [ -z "$output" ]
+  run --separate-stderr "$S/depends.sh" --project wid check 42 --origin
+  [ "$status" -eq 3 ]
+  [ "$output" = "Issue-43$row" ]
+  run --separate-stderr "$S/depends.sh" --project wid check 42 --fork
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 # ---- cross-command proofs (Task 9) -------------------------------------------
 
 # The 18 ISSUE_RESOLVE_POINTS, each with its argv (%s is the issue token).

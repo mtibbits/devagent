@@ -33,7 +33,7 @@ all listed).
 | `checklist-init.sh` | PROTECTED | resolved project selects the per-project checklist template (§12 registry, `:38-39`); a wrong scope writes another project's template into the named issue dir | no-validation |
 | `claims-check.sh` | PROTECTED | print-only verdict about another project's `mr.md` (#1122): reports its stale claims for the preship preflight to correct, after running git and a pytest collection in that project's resolved tree | validates (`:114`) |
 | `comments.sh` | PROTECTED | writes `<issue-dir>/revisions/r<N>/comments.md` and appends a `## Log` line in the resolved project | no-validation |
-| `depends.sh` | PROTECTED | `depends_add` records into another project's dependency graph; the read-only `list` form shares the same resolution site | no-validation |
+| `depends.sh` | PROTECTED | `depends_add` records into another project's dependency graph; the read-only `list` and `check` forms share the same resolution site (`check` alone validates the name) | no-validation |
 | `efficiency.sh` | PROTECTED | writes `EfficiencyReviews/<host>/<date>.md` into another project's devdoc from that project's cost-report figures (#1168); `--close` marks it closed and commits it there | validates (`:72`) |
 | `evidence-stamp.sh` | PROTECTED | rewrites the `## Evidence` block of another project's `mr.md` from that project's suite-count artifact (#894) — the write side of `preship-evidence.sh`'s verdict | validates (`:94`) |
 | `grep.sh` | EXEMPT | read-only search; every output line is prefixed with the issue-dir path, so a wrong scope is self-identifying and leaves no record | no-validation |
