@@ -298,14 +298,14 @@ _art660() {
         [ -z "$up" ] || printf 'upstream: %s\n' "$up"
     } > "$DEVDOC_DIR/Issue-1/analysis/2026-07-09-suite-count.txt"
 }
-# An mr.md whose Evidence matches a 1/1 bats artifact at $1 (default HEAD). It copies the
+# An mr.md whose Evidence matches a 1/1 bats artifact at HEAD. It copies the
 # newest artifact's platform: line when there is one: on a host whose chmod is a no-op, a
 # real run-suite artifact makes that line mandatory (#697).
 _mr660() {
     . "$DEVAGENT_ROOT/scripts/lib/evidence.sh"
     local art; art="$(evidence_newest_artifact "$DEVDOC_DIR/Issue-1")"
     { echo '## Summary'; echo x; echo '## Evidence'
-      echo "suite: 1/1 bats @ ${1:-$(git -C "$SOURCE_DIR" rev-parse HEAD)}"; echo "files: 1 changed"
+      echo "suite: 1/1 bats @ $(git -C "$SOURCE_DIR" rev-parse HEAD)"; echo "files: 1 changed"
       [ -z "$art" ] || evidence_platform_line "$art"; } \
       > "$DEVDOC_DIR/Issue-1/mr.md"
 }
