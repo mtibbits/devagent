@@ -826,6 +826,90 @@ _quiet() {
   [ ! -e "$CAP/questions/.lock" ]
 }
 
+# ---- a post's question (#1331) -------------------------------------------------
+
+# _post_rec <NN> <post path> [<option>]: improve's question <NN> whose
+# `## Evidence` is <post path> alone; answered and done when given an option.
+_post_rec() {
+  _rec "$D" improve "$1"
+  sed -i "s|^analysis/2026-11-20-improve.md\$|$2|" "$D/questions/$1-improve.md"
+  [ -z "${3:-}" ] || _block "$D/questions/$1-improve.md" "$3" "(none)" 2026-11-28T10:00:00-05:00
+}
+
+@test "question_post: the Evidence alone decides" {
+  local q="$D/questions" ours n rc
+  _post_rec 01 posts/01-comment.md
+  _post_rec 02 posts/0012-edit-body.md
+  _crlf "$q/01-improve.md" "$q/03-improve.md"
+  # not a post's: a second line beside the path, the path in the Impediment
+  # alone, another file, and a file that is not there.
+  _post_rec 04 'posts/01-comment.md\nanalysis/x.md'
+  _rec "$D" improve 05
+  sed -i 's|^improve found 14 bugs.*|posts/01-comment.md|' "$q/05-improve.md"
+  grep -qxF 'posts/01-comment.md' "$q/05-improve.md"
+  _post_rec 06 analysis/x.md
+  [ ! -e "$q/07-improve.md" ]
+  for n in 01 02 03; do
+    ours=posts/01-comment.md
+    [ "$n" != 02 ] || ours=posts/0012-edit-body.md
+    rc=0; question_post "$q/$n-improve.md" || rc=$?
+    [ "$rc" -eq 0 ] || { echo "$n: rc=$rc" >&2; false; }
+    [ "$_QP_PATH" = "$ours" ] || { echo "$n: '$_QP_PATH'" >&2; false; }
+  done
+  for n in 04 05 06 07; do
+    question_post "$q/01-improve.md"
+    [ -n "$_QP_PATH" ]
+    rc=0; question_post "$q/$n-improve.md" || rc=$?
+    [ "$rc" -eq 1 ] || { echo "$n: rc=$rc" >&2; false; }
+    [ -z "$_QP_PATH" ] || { echo "$n: '$_QP_PATH'" >&2; false; }
+  done
+}
+
+@test "question_acted_logged: acted on, not acted on, and cannot tell" {
+  _lib
+  "$S/checklist-log.sh" "$D" improve "acted on question 02 (a)"
+  run question_acted_logged "$D" 02
+  [ "$status" -eq 0 ]
+  run question_acted_logged "$D" 2
+  [ "$status" -eq 1 ]
+  run question_acted_logged "$D" 03
+  [ "$status" -eq 1 ]
+  # no log is "not acted on"; one that is there and cannot be read is neither.
+  rm "$CK"
+  run question_acted_logged "$D" 02
+  [ "$status" -eq 1 ]
+  mkdir "$CK"
+  run question_acted_logged "$D" 02
+  [ "$status" -eq 2 ]
+  [ "$output" = "" ]
+}
+
+@test "read: a post's answer is never returned and never hides the step's own" {
+  local want="$D/questions/04-improve.md${TAB}a" leg flag
+  _answered improve 04 a
+  _post_rec 05 posts/01-comment.md release
+  _post_rec 06 posts/02-edit-body.md drop
+  # the question decides, not the post's files: there is no posts/ here.
+  [ ! -e "$D/posts" ]
+  for leg in waiting acted; do
+    if [ "$leg" = acted ]; then
+      "$S/checklist-log.sh" "$D" improve "acted on question 05 (release)"
+      "$S/checklist-log.sh" "$D" improve "acted on question 06 (drop)"
+    fi
+    for flag in "" --blocking; do
+      run answer_for_step "$D" improve ${flag:+"$flag"}
+      [ "$status" -eq 0 ]
+      [ "$output" = "$want" ] || { echo "$leg $flag: $output" >&2; false; }
+    done
+  done
+  "$S/checklist-log.sh" "$D" improve "acted on question 04 (a)"
+  for flag in "" --blocking; do
+    run answer_for_step "$D" improve ${flag:+"$flag"}
+    [ "$status" -eq 0 ]
+    [ "$output" = "" ]
+  done
+}
+
 # ---- scripts/answer-for-step.sh: the reader's door --------------------------------
 
 DOOR="$S/answer-for-step.sh"
@@ -918,6 +1002,39 @@ USAGE=(
   run --separate-stderr "$DOOR" toy Issue-7 improve
   [ "$status" -eq 0 ]
   [ "$output" = "" ]
+  [ "$stderr" = "" ]
+}
+
+@test "door: a held comment's waiting answer is named on stderr" {
+  local own="$D/questions/01-improve.md${TAB}a" kind
+  local line='answer-for-step.sh: question 02 is a held comment'"'"'s (posts/01-comment.md) and is answered; run post.sh toy Issue-7 --resume first'
+  _answered improve 01 a
+  # a step with no posts
+  run --separate-stderr "$DOOR" toy Issue-7 improve --blocking
+  [ "$status" -eq 0 ]
+  [ "$output" = "$own" ]
+  [ "$stderr" = "" ]
+  mkdir -p "$D/posts"
+  for kind in comment edit-body; do
+    printf 'State:       held\nQuestion:    02\n' > "$D/posts/01-$kind.state"
+    _post_rec 02 "posts/01-$kind.md" release
+    run --separate-stderr "$DOOR" toy Issue-7 improve --blocking
+    [ "$status" -eq 0 ]
+    [ "$output" = "$own" ]
+    # an edit's answer waits for #1374, so nothing names it
+    if [ "$kind" = comment ]; then [ "$stderr" = "$line" ]; else [ "$stderr" = "" ]; fi
+  done
+  _post_rec 02 posts/01-comment.md release
+  # a post that is not held has nothing to resume
+  printf 'State:       dropped\nQuestion:    02\n' > "$D/posts/01-comment.state"
+  run --separate-stderr "$DOOR" toy Issue-7 improve --blocking
+  [ "$output" = "$own" ]
+  [ "$stderr" = "" ]
+  printf 'State:       held\nQuestion:    02\n' > "$D/posts/01-comment.state"
+  "$S/checklist-log.sh" "$D" improve "acted on question 02 (release)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve --blocking
+  [ "$status" -eq 0 ]
+  [ "$output" = "$own" ]
   [ "$stderr" = "" ]
 }
 

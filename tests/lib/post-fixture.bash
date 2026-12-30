@@ -143,3 +143,178 @@ post_clean() {
   printf '%s\n%s\n' "${output:-}" "${stderr:-}" | grep -qi zzq || rc=$?
   [ "$rc" -eq 1 ] || { echo "post_clean: zzq in the output (rc $rc)" >&2; return 1; }
 }
+
+# ---- shared by tests/post-holds.bats and tests/post-resume.bats (#1331) --------
+
+# _code <id>: an exit code, read from the registry by id.
+_code() { ( . "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code "$1" ); }
+
+# _refused <id>: the last run exited 2 with one `post.sh: refused (<id>):` line
+# as its whole stderr, and printed nothing.
+_refused() {
+  [ "$status" -eq 2 ] || { echo "rc=$status, want 2; stderr: $stderr" >&2; return 1; }
+  [ "$(grep -c '' <<<"$stderr")" -eq 1 ] || { echo "stderr: $stderr" >&2; return 1; }
+  [[ "$stderr" == "post.sh: refused ($1): "* ]] || { echo "want id $1; stderr: $stderr" >&2; return 1; }
+  [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
+}
+
+# _seed <NN> <state> [<sha256> [<target>]]: a sidecar for the fixture post (its
+# hash unless one is given), and its staged copies.
+_seed() {
+  local sha="${3:-}"
+  [ -n "$sha" ] || sha="$("$PG" hash "$POST")"
+  mkdir -p "$D/posts"
+  printf '%-13s%s\n' State: "$2" Step: improve Kind: comment Target: "${4:-$POST_TARGET}" \
+    Sha256: "$sha" > "$D/posts/$1-comment.state"
+  cp "$POST" "$D/posts/$1-comment.md"
+  cp "$RECORD" "$D/posts/$1-comment.review.md"
+}
+
+# _backend <name>: alpha's issue_source.backend.
+_backend() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.alpha.issue_source.backend "\"$1\""; }
+
+# _stub_verb <body> [<verb>]: a _tree copy whose github.sh runs <body> for <verb>
+# (default post-comment) and is the real backend for every other verb, sourced or
+# run. Sets TREE.
+_stub_verb() {
+  _tree
+  mv "$TREE/scripts/issue/github.sh" "$TREE/scripts/issue/github.real.sh"
+  {
+    printf '%s\n' '#!/usr/bin/env bash' \
+      "source \"$TREE/scripts/issue/github.real.sh\"" \
+      'if [ "${BASH_SOURCE[0]}" = "$0" ]; then' \
+      "  if [ \"\${1:-}\" = ${2:-post-comment} ]; then"
+    printf '    %s\n' "$1"
+    printf '%s\n' '  fi' '  main "$@"' 'fi'
+  } > "$TREE/scripts/issue/github.sh"
+  chmod +x "$TREE/scripts/issue/github.sh"
+}
+
+# _dead_pid: a pid that was this test's child and has ended.
+_dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
+
+# _shim <command> <body>: a wrapper of <command>, first on PATH in SHIM, that
+# runs <body> and then the command. ${@: -1} is the target of an ln or mv.
+_shim() {
+  SHIM="$BATS_TEST_TMPDIR/shim-$1"
+  mkdir -p "$SHIM"
+  printf '%s\n' '#!/usr/bin/env bash' "$2" "exec \"$(command -v "$1")\" \"\$@\"" > "$SHIM/$1"
+  chmod +x "$SHIM/$1"
+}
+
+# _ids <question file>: its option ids in order, the recommended one marked *.
+_ids() {
+  sed -nE 's/^- `([a-z0-9-]+)`( \(recommended\))? .*$/\1\2/p' "$1" \
+    | sed 's/ (recommended)/*/' | tr '\n' ' ' | sed 's/ $//'
+}
+
+# _crash [<form>...]: post.sh's send form for the fixture post, or the form
+# given, run by a launcher that records its pid, with a gh wrapper that runs the
+# stub and then, once this run's comment is recorded, kills the launcher and then
+# the sender the marker names: --resume sends from a subshell, which outlives a
+# killed parent. The sender waits for this gh, so neither goes on between the two.
+_crash() {
+  local w="$BATS_TEST_TMPDIR/wrap" n st=staged
+  local -a form=(--kind comment --target "$POST_TARGET" --file "$POST" --review "$RECORD")
+  if [ "$#" -gt 0 ]; then form=("$@") st=held; fi
+  n="$(post_posts)"
+  mkdir -p "$w"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "\"$STUB_BIN/gh\" \"\$@\"; rc=\$?" \
+    "if [ -e \"$GH_STUB_GATE_DIR/comment.posts\" ] && [ \"\$(grep -c '' \"$GH_STUB_GATE_DIR/comment.posts\")\" -gt $n ]; then" \
+    "  kill -9 \"\$(cat \"$BATS_TEST_TMPDIR/post.pid\")\" 2>/dev/null" \
+    "  kill -9 \"\$(sed -n 's/^pid //p' \"$D/posts/01-comment.pending\")\" 2>/dev/null" \
+    'fi' 'exit "$rc"' > "$w/gh"
+  chmod +x "$w/gh"
+  # TMPDIR: a killed post.sh leaves its private directory behind.
+  run --separate-stderr env PATH="$w:$PATH" TMPDIR="$BATS_TEST_TMPDIR" bash -c 'echo "$$" > "$0"; exec "$@"' \
+    "$BATS_TEST_TMPDIR/post.pid" "$POST_SH" alpha Issue-7 "${form[@]}"
+  [ "$status" -eq 137 ] || { echo "crash: rc=$status: $output $stderr" >&2; return 1; }
+  [ -e "$D/posts/01-comment.pending" ] || { echo "crash: no marker" >&2; return 1; }
+  [ -z "$(post_state 01 Url)" ]
+  [ "$(post_state 01 State)" = "$st" ] || { echo "crash: $(post_state 01 State)" >&2; return 1; }
+  [ "$(post_posts)" -eq $((n + 1)) ]
+}
+
+# _qfiles: the question files' names and checksums.
+_qfiles() { find "$D" -maxdepth 2 \( -name STUCK -o -path '*/questions/*.md' \) -exec sha256sum {} + | sort; }
+
+# _stub_hold <file> <rc>: a _tree copy whose hold.sh copies <file> to the
+# issue's STUCK (when <file> is not -) and exits <rc>. Sets TREE.
+_stub_hold() {
+  _tree
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "[ \"$1\" = - ] || cp \"$1\" \"$D/STUCK\"" "exit $2" > "$TREE/scripts/hold.sh"
+  chmod +x "$TREE/scripts/hold.sh"
+}
+
+# ---- --resume (#1331) -----------------------------------------------------------
+
+# _resume: post.sh's --resume form, through pg_run.
+_resume() { pg_run "$POST_SH" alpha Issue-7 --resume; }
+
+# _held <NN> <cause> [<QQ>]: a held comment with a text of its own, bound to
+# question <QQ> when one is given.
+_held() {
+  # shellcheck disable=SC2119  # the fixture post and record, at their defaults
+  pg_post
+  printf 'Comment %s.\n' "$1" >> "$POST"
+  # shellcheck disable=SC2119
+  pg_record
+  _seed "$1" held "$(sed -n 's/^Reviewed-sha256: //p' "$RECORD")"
+  printf '%-13s%s\n' Cause: "$2" >> "$D/posts/$1-comment.state"
+  [ -z "${3:-}" ] || printf '%-13s%s\n' Question: "$3" >> "$D/posts/$1-comment.state"
+}
+
+# _pq <QQ> <NN> [<option> [<text>]]: improve's record <QQ> about comment <NN>,
+# with every option a post's question can have; answered and done when an option
+# is given ((none) for a text alone).
+_pq() {
+  local q="$D/questions/$1-improve.md"
+  mkdir -p "$D/questions"
+  ( _lib
+    # shellcheck disable=SC2016  # the backticks are the question's markdown
+    printf '%s\n' '## Question' '' "Post $2: what now?" '' '## Impediment' '' 'It was held.' '' '## Options' '' \
+      '- `recompose` (recommended) Rewrite it.' '- `release` Send it.' '- `resend` Send it once more.' \
+      '- `posted-by-hand` It is there.' '- `drop` Do not send it.' '' '## Evidence' '' "posts/$2-comment.md" \
+      > "$BATS_TEST_TMPDIR/pq.md"
+    question_render "$BATS_TEST_TMPDIR/pq.md" alpha Issue-7 improve 5 r "4 scope" "$1" t > "$q" )
+  [ -z "${3:-}" ] || _done "$q" "$3" "${4:-(none)}"
+}
+
+# _own <QQ>: improve's own open record <QQ>, about no post.
+_own() {
+  mkdir -p "$D/questions"
+  ( _lib; _q "$BATS_TEST_TMPDIR/q.md"
+    question_render "$BATS_TEST_TMPDIR/q.md" alpha Issue-7 improve 5 r "4 scope" "$1" t > "$D/questions/$1-improve.md" )
+}
+
+# _done <record> <option> [<text>]: a finished `## Answer` block.
+_done() {
+  printf '\n## Answer\n\nOption:      %s\nText:        %s\nAnswered:    t\nBy:          operator\nDone:        t\n' \
+    "$2" "${3:-(none)}" >> "$1"
+}
+
+# _acted <QQ> <option>: improve's acted-on entry, and _acted_n: how many there are.
+_acted() { "$PLUGIN_ROOT/scripts/checklist-log.sh" "$D" improve "acted on question $1 ($2)"; }
+_acted_n() { grep -cE '^- [0-9-]+ [0-9:]+  improve: acted on question ' "$CK" || true; }
+
+# _dead_marker <NN>: the marker of a sender that has ended.
+_dead_marker() { printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/$1-comment.pending"; }
+
+# _ask_block <QQ>: the three lines post.sh prints for improve's open record <QQ>.
+_ask_block() {
+  printf '%s\n' "ASK: $D/questions/$1-improve.md" \
+    '  After the reply is recorded, continue: post.sh alpha Issue-7 --resume' \
+    '  No answer in the session: hold.sh alpha Issue-7 --step improve --no-ask'
+}
+
+# _reply <QQ> <option>: post_answer, which must take the answer.
+_reply() {
+  run --separate-stderr post_answer "$1" "$2"
+  [ "$status" -eq 0 ] || { echo "answer $1 $2: rc=$status: $stderr" >&2; return 1; }
+}
+
+# _public: the fixture name, on a `# public:` line of the denylist, which keeps
+# another entry (a list with none left holds denylist-empty).
+_public() { printf '%s\n' "# public: $PG_SENTINEL" zzqother >> "$PG_LIST"; }
