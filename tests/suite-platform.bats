@@ -1045,6 +1045,49 @@ _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC
     [ "$status" -eq 0 ]
 }
 
+@test "#697 cross-exit: one no-op artifact fails on the main path and on the #149 exit" {
+    # One artifact, both exits: deleting the Evidence block is no way round the line.
+    local row pad body n=0
+    for row in " |$GIT_BASH" ' |' "   |$GIT_BASH"; do                # stamped; unstamped; stamped, padded
+        pad="${row%%|*}"; body="${row#*|}"
+        _art697 "$pad$NOOP697" "$body"
+        _mr654
+        _pe
+        [ "$status" -eq 1 ] || { echo "main path passed: [$row]"; return 1; }
+        [[ "$output" == *"file_modes: no-op"* ]] || { echo "main path, trigger unnamed: [$row] $output"; return 1; }
+        _mr697_none
+        _pe
+        [ "$status" -eq 1 ] || { echo "#149 exit passed: [$row]"; return 1; }
+        [[ "$output" == *"file_modes: no-op"* ]] || { echo "#149 exit, trigger unnamed: [$row] $output"; return 1; }
+        [[ "$output" != *"skipping evidence checks"* ]] || { echo "WARN printed: [$row]"; return 1; }
+        [[ "$(sed -n '2p' <<<"$output")" == "  - mr.md has no '## Evidence' block, and "* ]] || { echo "not first: $output"; return 1; }
+        [[ "$output" == *"add one by hand"* ]] || { echo "no by-hand remedy: $output"; return 1; }
+        if [ -n "$body" ]; then
+            [[ "$output" == *"carrying suite:, files: and platform: $GIT_BASH" ]] || { echo "line unnamed: $output"; return 1; }
+        else
+            [[ "$output" == *"carrying suite:, files: and the platform: line of an artifact re-run by run-suite" ]] || { echo "no hint: $output"; return 1; }
+            [[ "$output" == *"re-run run-suite with this plugin's scripts"* ]] || { echo "no re-run remedy: $output"; return 1; }
+        fi
+        n=$((n + 1))
+    done
+    [ "$n" -eq 3 ]
+    _pe --attestable-exit
+    [ "$status" -eq 1 ]                                              # never 4: no attestation covers it
+}
+
+@test "#697 #149 exit: the named remedy clears it" {
+    _art697 " $NOOP697" "$GIT_BASH"
+    _mr697_none
+    _pe
+    [ "$status" -eq 1 ]
+    local line
+    line="$(sed -n 's/.*carrying suite:, files: and \(platform: .*\)$/\1/p' <<<"$output")"
+    [ "$line" = "platform: $GIT_BASH" ]
+    _mr654 "${line#platform: }"                                      # the block, with the line as named
+    _pe
+    [ "$status" -eq 0 ]
+}
+
 # ---- documentation ----------------------------------------------------------------
 
 @test "#654 sweep: every docs home names evidence_platforms, and every home naming TREE UNATTESTED names PLATFORM UNATTESTED" {

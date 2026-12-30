@@ -543,14 +543,23 @@ if ! grep -q '^## Evidence' "$mr"; then
   # deleting the block cannot be the bypass b' closes (the #466 MAJOR-2 shape). The rung's
   # own failures (PLATFORM UNATTESTED, a missing or malformed line) follow, and the rung is
   # told no-block, so it offers no acknowledgment: one cannot clear this exit. The main
-  # path's Evidence arm never runs on this exit, so the fact is reported once. No
-  # declaration, or no artifact: byte-identical.
-  fails=()
-  if $PLATFORM_DECLARED_SET && [ -n "$_early_artifact" ]; then
+  # path's Evidence arm never runs on this exit, so the fact is reported once.
+  # #697: with nothing declared it fails the same way when the artifact says its run did
+  # not exercise file modes, the case the main path's last platform: arm refuses; only the
+  # reason differs. Neither, or no artifact: byte-identical to #149.
+  fails=(); _modes_tok=""
+  [ -z "$_early_artifact" ] || _modes_tok="$(evidence_modes_unexercised "$_early_artifact")"
+  if [ -n "$_early_artifact" ] && { $PLATFORM_DECLARED_SET || [ -n "$_modes_tok" ]; }; then
     _platform_rung "$_early_artifact" "$(evidence_art_head "$_early_artifact")" no-block
     _platform_attest_warn
+    if $PLATFORM_DECLARED_SET; then
+      _nb_why="$_ep_where is declared, so the MR body must say where its evidence was produced (#654)."; _nb_hand=""
+    else
+      _nb_why="$(_modes_clause "$_modes_tok")"
+      _nb_hand="; if this project's own MR template has no Evidence block, add one by hand"
+    fi
     # Prepended, not appended: the rung ran first only because it records a_platform_line.
-    fails=("mr.md has no '## Evidence' block, and $_ep_where is declared, so the MR body must say where its evidence was produced (#654). Give mr.md its ## Evidence block (/devagent:draftmr writes it from templates/mr_template.md), carrying suite:, files: and $_plat_line_hint" ${fails[@]+"${fails[@]}"})
+    fails=("mr.md has no '## Evidence' block, and $_nb_why Give mr.md its ## Evidence block (/devagent:draftmr writes it from templates/mr_template.md$_nb_hand), carrying suite:, files: and $_plat_line_hint" ${fails[@]+"${fails[@]}"})
   fi
   # #689: a step-13 analysis of another branch refuses here too, so deleting the Evidence
   # block is no way round it. After #654's entries, so that report reads as it always has.
