@@ -1385,7 +1385,8 @@ _step8_apart() {
     _step8_apart
     [ "$status" -eq 0 ]
     [ "$(_ctx baseline_sha)" = "$HELD" ]
-    [[ "$stderr" == *"could not refresh 'origin/main' from remote 'origin' (the fetch failed; git: "*"cannot lock ref"* ]]
+    # git 2.53 words a held ref lock as "fetching ref <ref> failed: reference already exists"
+    [[ "$stderr" =~ "could not refresh 'origin/main' from remote 'origin' (the fetch failed; git: ".*("cannot lock ref"|"fetching ref refs/remotes/origin/main failed: ") ]]
     [[ "$stderr" != *"offline"* ]]
 }
 
