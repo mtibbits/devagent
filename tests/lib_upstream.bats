@@ -455,7 +455,7 @@ _argv660() {   # a git that records its argv ELEMENT-delimited (register Issue-5
     [ "$NET_ERR" = err ]
 }
 
-@test "#843 upstream_branch_tip, a held ref lock: the reason quotes cannot lock ref" {
+@test "#843 upstream_branch_tip, a held ref lock: the reason quotes git" {
     _origin660
     local tip; tip="$(_move660)"
     git -C "$REPO" update-ref -d refs/remotes/origin/main
@@ -465,7 +465,8 @@ _argv660() {   # a git that records its argv ELEMENT-delimited (register Issue-5
     [ "$UPSTREAM_TIP" = "$tip" ]
     [ "$UPSTREAM_FETCH_RC" = 1 ]
     [[ "$UPSTREAM_TIP_WHY" == "the refresh fetch exited 1: "* ]]
-    [[ "$UPSTREAM_TIP_WHY" == *"cannot lock ref"* ]]
+    # git 2.53 words a held ref lock as "fetching ref <ref> failed: reference already exists"
+    [[ "$UPSTREAM_TIP_WHY" =~ "cannot lock ref"|"fetching ref refs/remotes/origin/main failed: " ]]
 }
 
 @test "#843 upstream_branch_tip, an old git: the reason quotes unknown option" {
