@@ -89,6 +89,9 @@
 # finish keeps its old row; a row whose file is no longer tagged is dropped.
 # lib_worktree_gitbash.bats (#944): an estimate on the same rule as #1244's (Linux 2.1 s, scaled
 # by 248/65). The PR's own first run replaces it.
+# promote-potholes-gitbash.bats (#1056): PROVISIONAL, no CI time yet. One laptop Git Bash run took
+# 19s; divided by 2.65 as watchdog-fire.bats's row is, and rounded up. The PR's own first run
+# replaces it.
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -134,6 +137,7 @@ pothole-pages-gitbash.bats 3
 preship-deferred.bats 220
 preship-evidence.bats 563
 preship-preflight.bats 54
+promote-potholes-gitbash.bats 8
 question-state.bats 210
 questions.bats 148
 redraft.bats 155

@@ -117,16 +117,6 @@ wf="$_POTHOLES_MEMO_WF"
 pr="$_POTHOLES_MEMO_PR"
 [ -n "$pr" ] || die "promote-potholes: project register path unresolvable (devdoc_dir unset?) for '$project'"
 
-# Path forms diverge on this platform (MSYS `/c/…`, config `c:/…`, git `C:/…`),
-# so every comparison goes through ONE canonical form. An empty or missing dir
-# yields "" (never the caller's cwd — `cd ""` succeeds in place, Issue-571).
-_canon() { [ -n "${1:-}" ] && ( cd "$1" 2>/dev/null && pwd -P ); }
-
-# _repo_of <path> — canonical git toplevel of the nearest EXISTING ancestor of
-# <path> (the path itself may not exist yet). rc 1 / "" when not in a repo.
-# One home for the rule: lib/devdoc-repo.sh (#749, register Issue-565).
-_repo_of() { devdoc_repo_top "$1"; }
-
 # _commit_devdoc_raw — the operator's flag, read RAW (no gate; DA_YES cannot
 # stand in for it).
 _commit_devdoc_raw() { permission_value "$project" commit_devdoc; }   # #713: the policy alone under trust
@@ -433,7 +423,7 @@ case "${1:-}" in
     blk="$(printf '%s\n' "## $section" "layer: $layer" "op: add" "$line")"
     _warn_commit_devdoc
     if [ "$layer" = workflow ]; then
-        _wr="$(_repo_of "$wf" || true)"; _dr="$(_repo_of "$devdoc_dir" || true)"
+        _wr="$(devdoc_repo_top "$wf" || true)"; _dr="$(devdoc_repo_top "$devdoc_dir" || true)"
         [ -n "$_wr" ] && [ "$_wr" = "$_dr" ] \
             || warn "--add: the workflow register $wf is not inside the git repo holding devdoc_dir ($devdoc_dir) — the containment rail will DEFER (rc 3) at cleanup"
     fi
@@ -528,7 +518,7 @@ case "${1:-}" in
         warn "promote-potholes: permissions.commit_devdoc is not true for $project — the devdoc-resident register(s) would go uncommitted; $issue_id stays pending (one-flag fix: [project.$project.permissions] commit_devdoc = true, then re-run --apply)"
         exit 3
     fi
-    doc_repo="$(_repo_of "$devdoc_dir" || true)"
+    doc_repo="$(devdoc_repo_top "$devdoc_dir" || true)"
     [ -n "$doc_repo" ] || { warn "promote-potholes: devdoc_dir $devdoc_dir is not inside a git repo — $issue_id stays pending"; exit 3; }
 
     # Every rail for EVERY staged layer BEFORE any write, so a DEFER on the
@@ -557,20 +547,22 @@ case "${1:-}" in
     _parse_stage
 
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/potholes.XXXXXX")"    # one temp copy per layer lives here
+    # _outside <layer> <target> — the containment refusal.
+    _outside() {
+        warn "promote-potholes: $1 register $2 is not inside the git repo holding devdoc_dir ($doc_repo) — containment bound; $issue_id stays pending"
+        exit 3
+    }
     L_NAME=(); L_TARGET=(); L_REPO=(); L_REL=()
     for ly in workflow project; do
         case " ${OP_LAYER[*]} " in *" $ly "*) ;; *) continue ;; esac   # no op names this layer
         if [ "$ly" = workflow ]; then target="$wf"; else target="$pr"; fi
         [ -n "$target" ] || { warn "promote-potholes: $ly-layer lines are staged but no $ly register path is configured — $issue_id stays pending"; exit 3; }
-        repo="$(_repo_of "$target" || true)"
+        repo="$(devdoc_repo_top "$target" || true)"
         # Containment: the repo holding the layer path MUST be the repo holding
         # devdoc_dir — a mistyped absolute path can never make us commit elsewhere.
-        if [ -z "$repo" ] || [ "$repo" != "$doc_repo" ]; then
-            warn "promote-potholes: $ly register $target is not inside the git repo holding devdoc_dir ($doc_repo) — containment bound; $issue_id stays pending"
-            exit 3
-        fi
-        if "$DEVAGENT_GIT" -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
-            warn "promote-potholes: $repo is mid-merge (MERGE_HEAD present) — $issue_id stays pending; finish the merge and re-run --apply"
+        if [ -z "$repo" ] || [ "$repo" != "$doc_repo" ]; then _outside "$ly" "$target"; fi
+        if devdoc_mid_merge "$repo"; then
+            warn "promote-potholes: $repo is mid-merge — $issue_id stays pending; finish the merge and re-run --apply"
             exit 3
         fi
         if [ -L "$target" ]; then                             # a link would write THROUGH the containment bound
@@ -578,7 +570,9 @@ case "${1:-}" in
             exit 3
         fi
         mkdir -p "$(dirname "$target")"                     # empty dir: invisible to git
-        rel="$(_canon "$(dirname "$target")")/$(basename "$target")"; rel="${rel#"$repo"/}"
+        # git's own repo-relative form (#1056): a path typed in another letter case
+        # names the same file on Windows, and only git's form matches the index.
+        rel="$(_devdoc_rel "$repo" "$target")" || _outside "$ly" "$target"
         st="$(devdoc_git_ro -C "$repo" status --porcelain -- "$rel")"   # #749: no optional index lock
         if [ -n "$st" ]; then
             case "$st" in
@@ -707,33 +701,41 @@ case "${1:-}" in
 
     # WRITE + COMMIT — per file; a failure restores THAT file and dies, earlier
     # commits stand (the re-run converges: their ops read as already applied).
-    # Commit scoped to the ONE path, with the operator's identity (-s), like a
-    # source-tree chore; cleanup's own devdoc commit (devagent@local) never
-    # carries these files. On failure a bootstrapped file is REMOVED (rm --cached
-    # + rm -f + the empty dir) so no stray skeleton is left behind: cleanup
+    # devdoc_commit_paths (#1056) commits the ONE path, with the operator's
+    # identity (-s), like a source-tree chore; cleanup's own devdoc commit
+    # (devagent@local) never carries these files. On ANY failure, a failed add
+    # included, a bootstrapped file is REMOVED (rm --cached when the add had staged
+    # it + rm -f + the empty dir) so no stray skeleton is left behind: cleanup
     # commits only its owned paths (#749) and would only report it, and a later
     # --apply would DEFER on it as untracked; an existing one gets its original
-    # bytes.
+    # bytes. An existing one is never added (--no-add): staged and then restored, it
+    # would read as dirty to every later --apply. "Nothing to commit" is a failure
+    # here: the register was just changed, so git does not see it (an ignored path).
     shas=""
     for i in "${!L_NAME[@]}"; do
         ly="${L_NAME[i]}"; target="${L_TARGET[i]}"; repo="${L_REPO[i]}"; rel="${L_REL[i]}"; t="$tmp/$ly"
         [ "${CHANGED[$ly]}" -gt 0 ] || continue                # this layer already carries every op's result
         cat "$t" > "$target"                                   # preserve mode/inode of an existing file
-        if [ "${BOOT[$ly]}" -eq 1 ]; then
-            "$DEVAGENT_GIT" -C "$repo" add -- "$rel"           # an untracked path needs it before a pathspec commit
-        fi
-        if ! "$DEVAGENT_GIT" -C "$repo" commit -s -q \
+        c_add=(); [ "${BOOT[$ly]}" -eq 1 ] || c_add=(--no-add)
+        c_rc=0
+        devdoc_commit_paths "$repo" "${c_add[@]}" -s -q \
             -m "chore: promote pothole-register entries from #${issue_n}" \
-            -m "layer: $ly; register: $rel; branch: $cur" -- "$rel"; then
+            -m "layer: $ly; register: $rel; branch: $cur" -- "$rel" || c_rc=$?
+        if [ "$c_rc" -ne 0 ]; then
+            c_left=""
             if [ "${BOOT[$ly]}" -eq 1 ]; then
-                "$DEVAGENT_GIT" -C "$repo" rm --cached -q -- "$rel" 2>/dev/null || true
+                # Only a finished add left an index entry to take back.
+                if [ "$DEVDOC_COMMIT_AT" = commit ] \
+                    && ! devdoc_git_index -C "$repo" rm --cached -q --ignore-unmatch -- "$rel"; then
+                    c_left="; its index entry is left: run git -C ${repo@Q} rm --cached --ignore-unmatch -- ${rel@Q}"
+                fi
                 rm -f "$target"
                 rmdir "$target.lock" 2>/dev/null || true       # release first, so an empty templates/ can go too
                 rmdir "$(dirname "$target")" 2>/dev/null || true
             else
                 cat "$t.orig" > "$target"
             fi
-            die "--apply: commit failed in $repo — $ly register restored, $issue_id stays pending (git identity/hooks; fix, then re-run --apply)${shas:+; earlier layer commit(s) $shas already landed}"
+            die "--apply: commit failed in $repo: $DEVDOC_COMMIT_WHY — $ly register restored, $issue_id stays pending (git identity/hooks; fix, then re-run --apply)${shas:+; earlier layer commit(s) $shas already landed}$c_left"
         fi
         sha="$("$DEVAGENT_GIT" -C "$repo" rev-parse --short HEAD)"
         shas="${shas:+$shas,}$sha"
