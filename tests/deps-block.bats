@@ -602,7 +602,7 @@ _left() {
   _set 9 linked
   _left 3 'it records no link to #9'
   local state
-  for state in done 'failed (exit 0)' 'failed (exit 1); x' $'linked\n' ''; do
+  for state in 'done' 'failed (exit 0)' 'failed (exit 1); x' $'linked\n' ''; do
     _set 104 "$state"
     _left 2 ''
   done
