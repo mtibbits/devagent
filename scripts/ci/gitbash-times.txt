@@ -69,6 +69,10 @@
 # CI time yet. One laptop Git Bash run took 42, 162 and 174 s, the three at once; divided by
 # 2.65 as watchdog-fire.bats's row is. The PR's own first green run replaces them.
 #
+# devdoc-sync-entry.bats (#1365): PROVISIONAL, no CI time yet. One laptop Git Bash run took
+# 231 s; divided by 2.65 as watchdog-fire.bats's row is. The PR's own first green run
+# replaces it.
+#
 # file-links.bats (#1105): PROVISIONAL, an estimate on the same rule (Linux 10.6 s, scaled by 248/65
 # and rounded up), not a run's done: line. The PR's own first green run replaces it.
 #
@@ -99,6 +103,7 @@ checklist-readers.bats 399
 checklist-round.bats 113
 claims-check.bats 453
 commit-guard.bats 56
+devdoc-sync-entry.bats 87
 devdoc-sync.bats 324
 evidence-stamp.bats 302
 file-links.bats 41

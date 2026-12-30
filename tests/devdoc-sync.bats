@@ -181,7 +181,9 @@ _stub_holder() {
     sync_other proj/WBS.md '# proj WBS from A' 'A: WBS'
     sync_commit "$SYNC_B" proj/WBS.md '# proj WBS from B' 'B: WBS'
     _refuses conflict
-    [[ "$SYNC_LINE" == *"conflicts in proj/WBS.md."* ]]
+    # #1365: both sides rewrote the title line (and dropped the rows), so the entry merge
+    # refuses too, naming the entry; the hand-merge remedy stays.
+    [[ "$SYNC_LINE" == *"conflicts in proj/WBS.md: the text before the first row differs on both sides."* ]]
     [[ "$SYNC_LINE" == *"by hand"* ]]
 }
 
