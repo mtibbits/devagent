@@ -280,8 +280,6 @@ try:
     done, out = set(), []
     for c in found:
         key = tuple(c[k] for k in ("file", "line", "column", "level", "code", "message"))
-        if [type(v) for v in key] != [str, int, int, str, int, str]:
-            raise TypeError("not a finding")
         if key in done:
             continue
         done.add(key)

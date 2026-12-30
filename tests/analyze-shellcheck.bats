@@ -828,9 +828,10 @@ STUB
     _sh_file one.sh '\t\tcd /tabs\n \t cd /x; cd /y\nx="é\t"; cd /z\t\n'
     _sh_file two.sh 'cd /a\r\n\tfor f in $(ls); do cd "$f"; done\n'
     _sh_file three.sh 'if true; then\n\tcd /open\n'
+    _sh_file four.sh 'x="\xc3\xa9\xe9\t"; cd "$x"\n'     # not UTF-8: read as latin-1
     run_shellcheck_analyzer
     [ "$status" -eq 0 ]
-    ( cd "$SOURCE_DIR" && LC_ALL=C.UTF-8 shellcheck --severity=warning -f gcc -- one.sh two.sh three.sh ) \
+    ( cd "$SOURCE_DIR" && LC_ALL=C.UTF-8 shellcheck --severity=warning -f gcc -- one.sh two.sh three.sh four.sh ) \
         | LC_ALL=C sort > "$DEVAGENT_TMP/gcc.lines" || true
     grep -q ': error: ' "$DEVAGENT_TMP/gcc.lines"
     [ "$(wc -l < "$DEVAGENT_TMP/gcc.lines")" -ge 6 ]
@@ -884,7 +885,7 @@ STUB
 printf '%s\n' "$SC_DOC"
 exit 1
 STUB
-    for doc in 'null' '[null]' '[{}]' '[{"file":"z.sh","line":"2","column":1,"level":"warning","code":2164,"message":"m"}]'; do
+    for doc in 'null' '{}' '[null]' '[{}]' '[{"file":"z.sh","line":"2","column":1,"level":"warning","code":2164,"message":"m"}]'; do
         SC_DOC="$doc" run_shellcheck_analyzer
         [ "$status" -eq 1 ]
         [ "$(_first_status)" = 'shellcheck: exit=1, output unreadable' ]
@@ -954,6 +955,7 @@ STUB
     printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
     mkdir "$SOURCE_DIR/sub"
     _sh_file sub/new.sh 'cd /sub\n'
+    _sh_file CAPS.SH 'cd /not-in-scope\n'     # only ICASE would add it
     local v
     for v in LITERAL GLOB NOGLOB ICASE; do
         export "GIT_${v}_PATHSPECS=1"
