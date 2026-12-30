@@ -710,6 +710,12 @@ _sh_file() {
         && [ -f "$SOURCE_DIR/$1" ] || skip "this filesystem refuses the name"
 }
 _commit_all() { ( cd "$SOURCE_DIR" && git add -A && git commit -q -m "add files" ); }
+# _rebaseline: commit everything and make that the baseline.
+_rebaseline() {
+    _commit_all
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" \
+        baseline_sha "$(cd "$SOURCE_DIR" && git rev-parse HEAD)"
+}
 
 # _stub_shellcheck: PATH-shadow shellcheck with the body on stdin. --version goes to
 # the real binary, which the body reaches as "$REAL".
@@ -798,7 +804,8 @@ STUB
 }
 
 @test "a sourced non-ASCII file is followed under LC_ALL=C (#695)" {
-    locale -a | grep -qiE '^C\.utf-?8$' || skip "no C.UTF-8 locale here"
+    . "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
+    utf8_locale_resolve C.UTF-8 en_US.UTF-8 || skip "no UTF-8 locale the analyzer could pick"
     _sh_file "caf$E_ACUTE.sh" 'export greeting=hi\n'
     _sh_file main.sh ". ./caf$E_ACUTE.sh\necho \"\$greeting\"\n"
     LC_ALL=C LANG=C run_shellcheck_analyzer
@@ -809,16 +816,15 @@ STUB
 
 @test "an inherited UTF-8 locale reaches shellcheck when C.UTF-8 is missing (#695)" {
     # Green before #695 by design: a pin that always overrode the locale would lose this.
-    local other
-    other="$(locale -a | grep -iE '\.utf-?8$' | grep -viE '^C\.' | head -n 1)" || true
-    [ -n "$other" ] || skip "no second UTF-8 locale here"
+    . "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
+    utf8_locale_resolve en_US.UTF-8 || skip "no second UTF-8 locale here"
     _sh_file "caf$E_ACUTE.sh" 'export greeting=hi\n'
     _sh_file main.sh ". ./caf$E_ACUTE.sh\necho \"\$greeting\"\n"
     _stub_shellcheck <<'STUB'
 [ "${LC_ALL:-}" != C.UTF-8 ] || export LC_ALL=C
 exec "$REAL" "$@"
 STUB
-    LC_ALL="$other" run_shellcheck_analyzer
+    LC_ALL="$UTF8_LOCALE" run_shellcheck_analyzer
     [ "$status" -eq 0 ]
     grep -q '^NEW findings: 0 ' "$(_artifact)"
 }
@@ -910,9 +916,7 @@ STUB
 @test "with -a a sourced file's finding counts once, in the total only (#695)" {
     # Green before #695 by design.
     _sh_file lib.sh 'cd /lib\n'
-    _commit_all
-    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" \
-        baseline_sha "$(cd "$SOURCE_DIR" && git rev-parse HEAD)"
+    _rebaseline
     _sh_file main.sh '. ./lib.sh\n\t\tcd /main\n'
     SHELLCHECK_OPTS="-x -a" run_shellcheck_analyzer
     [ "$status" -eq 0 ]
@@ -1007,6 +1011,7 @@ _same_as_control() {
     [ "$status" -eq 0 ]
     diff <(printf '%s\n' "$want") <(_new_lines)
 }
+_set_attribute() { echo "*.sh $ATTRIBUTE" > "$SOURCE_DIR/.gitattributes"; }
 _with_config() { _same_as_control : GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=$1" "GIT_CONFIG_VALUE_0=$2"; }
 
 # _program <body>: an executable in the test's own directory; prints its path.
@@ -1047,33 +1052,26 @@ _program() {
 }
 @test "the ranges ignore a textconv driver (#695)" {
     _two_hunks
-    _attr() { echo '*.sh diff=pad' > "$SOURCE_DIR/.gitattributes"; }
-    _same_as_control _attr GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.pad.textconv \
+    ATTRIBUTE='diff=pad' _same_as_control _set_attribute GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.pad.textconv \
         "GIT_CONFIG_VALUE_0=$(_program 'seq 9; cat "$1"')"
 }
 @test "the ranges ignore a -diff attribute (#695)" {
     _two_hunks
-    _attr() { echo '*.sh -diff' > "$SOURCE_DIR/.gitattributes"; }
-    _same_as_control _attr
+    ATTRIBUTE='-diff' _same_as_control _set_attribute
 }
 
-# _baseline_tool <body>: tool.sh with that body becomes the baseline.
-_baseline_tool() {
-    _sh_file tool.sh "$1"
-    _commit_all
-    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" \
-        baseline_sha "$(cd "$SOURCE_DIR" && git rev-parse HEAD)"
-}
 @test "the ranges ignore diff.algorithm (#695)" {
     # Two functions swapped and a third added: myers and patience disagree on which moved.
     local a='a() {\n  echo 1\n  cd /a\n}\n' b='b() {\n  echo 2\n  cd /b\n}\n'
-    _baseline_tool "$a$b"
+    _sh_file tool.sh "$a$b"
+    _rebaseline
     _sh_file tool.sh "$b${a}c() {\n  echo 3\n}\n"
     _with_config diff.algorithm patience
 }
 @test "the ranges ignore diff.indentHeuristic (#695)" {
     # The added pair can be read as lines 3-4 or as lines 4-5.
-    _baseline_tool 'echo top\ncd /x\necho end\n'
+    _sh_file tool.sh 'echo top\ncd /x\necho end\n'
+    _rebaseline
     _sh_file tool.sh 'echo top\ncd /x\n  echo a\ncd /x\necho end\n'
     _with_config diff.indentHeuristic false
 }
@@ -1082,7 +1080,7 @@ _baseline_tool() {
     # As a pathspec the bare name matches bs.sh too, whose line 2 did change.
     _sh_file 'b\s.sh' 'cd /pre-existing\necho one\n'
     _sh_file bs.sh 'echo one\necho two\n'
-    _baseline_tool 'echo ok\n'
+    _rebaseline
     _sh_file 'b\s.sh' 'cd /pre-existing\necho two\n'
     _sh_file bs.sh 'echo changed\necho two\n'
     run_shellcheck_analyzer

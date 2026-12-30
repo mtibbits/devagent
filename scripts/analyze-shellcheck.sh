@@ -43,7 +43,7 @@
 set -euo pipefail
 
 # #695: git reads these from the environment. A pathspec one empties, shrinks or widens
-# the scope; GIT_DIFF_OPTS overrides the range diff's own flags.
+# the scope; GIT_DIFF_OPTS overrides the range diff's -U0.
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
       GIT_DIFF_OPTS
 
@@ -54,6 +54,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=/dev/null
 . "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 . "$DEVAGENT_ROOT/scripts/lib/state.sh"
+# shellcheck source=lib/utf8-locale.sh
+. "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
 . "$DEVAGENT_ROOT/scripts/lib/active.sh"
 . "$DEVAGENT_ROOT/scripts/lib/worktree.sh"
 
@@ -152,19 +154,11 @@ mapfile -d '' -t untracked_list < <(worktree_git "$tree_dir" ls-files --others -
                                         --exclude-standard --full-name -- "${shell_pathspec[@]}")
 wait "$!" \
     || die "git ls-files in '$tree_dir' failed (no untracked enumeration performed; step 13 left unmarked, fix the repo state and re-run)"
-untracked=() untracked_shown=()
+untracked=()
 declare -A is_untracked=()
-# _shown <name> - set $shown to the name as the artifact prints it: as it is, or in
-# $'...' form when it holds a line break, which could split or forge a line (#695).
-_shown() {
-    shown="$1"
-    case "$1" in *[$'\n\r']*) printf -v shown '%q' "$1" ;; esac
-}
 for f in "${untracked_list[@]}"; do
     [ -f "$tree_dir/$f" ] || continue
     untracked+=("$f")
-    _shown "$f"
-    untracked_shown+=("$shown")
     is_untracked["$f"]=1
 done
 files+=("${untracked[@]}")
@@ -191,6 +185,13 @@ _scan_exit() {
 _scan_recorded() { scan_stage=""; cat "$out" || true; }
 trap _scan_exit EXIT
 
+# _shown <name> - set $shown to the name as the artifact prints it: as it is, or in
+# $'...' form when it holds a line break, which could split or forge a line (#695).
+_shown() {
+    shown="$1"
+    case "$1" in *[$'\n\r']*) printf -v shown '%q' "$1" ;; esac
+}
+
 {
     echo "=== shellcheck (diff-scoped + untracked) ==="
     echo "date: $(date_tag)"
@@ -207,7 +208,9 @@ trap _scan_exit EXIT
     # tests/analyze-shellcheck.bats pins it exactly — one line, space-joined, no
     # trailing space.
     if [ "${#untracked[@]}" -gt 0 ]; then
-        printf '%s\n' "untracked (whole-file scope): ${untracked_shown[*]}"
+        printf 'untracked (whole-file scope):'
+        for f in "${untracked[@]}"; do _shown "$f"; printf ' %s' "$shown"; done
+        echo
     fi
 } > "$out"
 
@@ -225,8 +228,8 @@ fi
 # `--rcfile=rc.sh`) from being parsed as options.
 # #695: -f json, because it writes a name's bytes where -f gcc writes text in the
 # host's encoding, and dies on a name that encoding lacks. Not json1: under `-a` its
-# repeated findings carry wrong columns. The locale matters for following a `source` of
-# a non-ASCII path, so a UTF-8 one is kept and any other is replaced for this call.
+# repeated findings carry wrong columns. The call still gets a UTF-8 locale where the
+# host has one: without it, a `source` of a non-ASCII path is not followed.
 #
 # scan_render reads that document on stdin, with the measured tree as its cwd, and writes
 # NAME, LINE and `COL: LEVEL: MESSAGE [SCnnnn]` per finding, NUL-terminated: gcc's line in
@@ -298,9 +301,10 @@ sc_err="$(mktemp)"
 scan_stage="scan"
 sc_cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
 sc_rc=0
+utf8_locale_resolve || true
 sc_out="$(exec 2>"$sc_err"
           cd "$tree_dir" || exit "$sc_cd_failed"
-          [ "$(locale charmap 2>/dev/null)" = UTF-8 ] || export LC_ALL=C.UTF-8
+          [ -z "$UTF8_LOCALE" ] || export LC_ALL="$UTF8_LOCALE"
           "$sc_bin" --severity=warning -f json -- "${files[@]}")" || sc_rc=$?
 if [ "$sc_rc" -eq "$sc_cd_failed" ]; then
     {
@@ -359,10 +363,10 @@ fi
 scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
 # is NEW iff its line falls in one of its file's ranges (filter_novel semantics).
-# #695: each flag closes a user setting or attribute that would drop or move a hunk, and
-# :(literal) stops a name from being read as a pattern that matches other files.
-range_diff=(diff -U0 --no-color --no-ext-diff --no-textconv --text --inter-hunk-context=0
-            --diff-algorithm=default --indent-heuristic)
+# #695: diff-index is `git diff <baseline>` without the user's diff settings, which can
+# drop or move a hunk. --text does the same for a `-diff` attribute, and
+# --indent-heuristic for the one setting plumbing still reads. :(literal) stops a name
+# from being read as a pattern that matches other files.
 new_hits=()
 for f in "${files[@]}"; do
     file_hits="${hits_of["$f"]:-}"     # indexes, unquoted below on purpose
@@ -381,7 +385,7 @@ for f in "${files[@]}"; do
     fi
     # The count-0 skip must be an `if` — a `[ ... ] &&` tail on the LAST hunk
     # (pure deletion, `+c,0`) would exit the $() nonzero and set -e kills us.
-    ranges="$(worktree_git "$tree_dir" "${range_diff[@]}" "$baseline" -- ":(literal)$f" \
+    ranges="$(worktree_git "$tree_dir" diff-index -p -U0 --text --indent-heuristic "$baseline" -- ":(literal)$f" \
         | sed -n 's/^@@ -[0-9,]* +\([0-9][0-9,]*\) @@.*/\1/p' \
         | while IFS=, read -r start count; do
               count="${count:-1}"
