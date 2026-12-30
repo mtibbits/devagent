@@ -210,6 +210,7 @@ devAgent/
 │   ├── commit_template.md   (relocated from ~/src/devAgent/commitMessageTemplate.md)
 │   ├── mr_template.md       (relocated from ~/src/devAgent/PULL_REQUEST_TEMPLATE.md)
 │   ├── redteam_mr.md        (relocated from ~/src/devAgent/pr-redteam-prompt.md)
+│   ├── redteam_post.md      # #1331: the review of a tracker comment before post.sh sends it
 │   ├── redteam_issue_{shared,light,standard,full}.md   # #443: tier-split issue red-team (shared core + light/standard/full dimension parts, loaded per triage); a monolithic redteam_issue.md override still shadows all tiers
 │   ├── issue_template-bug.md, -feature.md, -docs.md, -perf.md, -chore.md
 │   ├── epic_template.md
@@ -1523,7 +1524,8 @@ the step's name,
 not acted on; `<NN>-<step>.run<n>.<date>.retired<N>.question`, so that its number
 is not used again, §5.3), the report and the subject file, in that order, so a
 stopped retire is finished by the next call; the step then dispatches a fresh
-run. A retired run is not a round, so nothing bounds retires in a row. An empty
+run. A retired run is not a round, so nothing bounds retires in a row. A retire
+never sets aside a held post's question (#1331). An empty
 commit, or one that changes only the devdoc, keeps the subject. `--retire` moves
 the subject file with its report. `record` does not repeat the check, so a round
 recorded by hand is not covered, and improve's loop has no such check.
@@ -5228,6 +5230,21 @@ so a message that quotes the phrase later in its text does not count, and
 neither does the number without its padding. The command a step runs is in
 `skills/next/references/operator-questions.md`.
 
+A held post's question is not the step's (#1331): a record whose `## Evidence`
+is a single `posts/<NN>-<kind>.md` path is never returned, and never hides an
+older answer. When a held comment's answer waits, `answer-for-step.sh` names it
+on stderr with the command that acts on it; stdout and the exit do not change.
+
+**Tracker posts (#1331, operator ruling of 2026-11-08).** A comment that a step
+needs on a tracker goes through `scripts/post.sh` (§9.1), never bare `gh`, and is
+never asked about first: the gate, the review and the question of a refused post
+are the control. The step writes the text to a file under `analysis/`, a fresh
+subagent reviews it with `redteam_post` (§12), and the step sends it. A step runs
+`post.sh … --resume` before it reads its own answers; improve, review and redmr
+name the call. An edit of an issue's body is still asked about first, until
+#1374. The model never runs `record-denylist`. The rules a session follows are in
+`skills/next/references/tracker-posts.md`.
+
 **A capture's answer (#965).** A capture has no checklist, so its answer is
 read, and marked acted on, in the record alone.
 `answer_for_step --capture <capture-dir> <step>` is the reader above over a
@@ -6862,12 +6879,12 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
   config the model can write. A `[project.<name>]` table added for a
   denylisted name removes that name from the roster. A record deleted and a
   config repointed shows through the audit line. In an interactive session
-  nothing technically stops a model running `record-denylist`; the standing
-  answer (#1331) forbids it and the audit line shows it. Preventing these is
+  nothing technically stops a model running `record-denylist`; the rule of
+  §7.6 (#1331) forbids it and the audit line shows it. Preventing these is
   the trust policy's job.
 - With trust off, a bare `gh` post typed by the model, or a direct call to a
-  backend verb that has no gate, bypasses the gate. #1331 writes the rule that
-  forbids it.
+  backend verb that has no gate, bypasses the gate. The rule of §7.6 (#1331)
+  forbids it, and nothing enforces the rule.
 - The gate checks private names only. Secrets in an outward write are #936's,
   under trust.
 - The scan is line-based and whole-word. It does not see an entry split
@@ -6893,15 +6910,16 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
 `scripts/post.sh` stages a tracker comment or an edit of an issue's body, sends
 it through `post-comment` or `edit-body` without asking, turns every hold into
 one operator question (§5.3), and
-does not send a text twice on its own, save the first residual below. No step
-uses it until #1331, which acts on its answers (`--resume`) and writes the
-rule that steps post through it; #1374 does both for a body edit.
+does not send a text twice on its own, save the first residual below. With
+`--resume` it acts on the operator's answers to held comments. The steps post
+their comments through it (§7.6, #1331); #1374 does both for a body edit.
 
     post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
     post.sh <project> <issue> --resume
 
 **The door.** `--flag value` only, each flag once, no empty value; an unknown
-`--*` (`--resume` included, until #1331) or an extra positional is usage.
+`--*` or an extra positional is usage. `--resume` stands alone: with any other
+flag it is usage too.
 `--kind` takes `comment` or `edit-body`. `--base`, the body the edit was made
 from (`issue-body`'s output), is required with `edit-body` and is usage with
 `comment`. The target is
@@ -6930,7 +6948,8 @@ never take one number for one kind. The sidecar is header lines (`question_kv`, 
 `Kind`, `Target`, `Sha256` (`post-gate.sh hash` of the text, the value the
 gate compares), `Base-sha256` (the same of the base, for an edit alone),
 `Cause` (the token, then the gate's detail, such as
-`names-hit hits=2 lines=3,7`), `Question` and `Url`. A key with no value is
+`names-hit hits=2 lines=3,7`), `Question`, `Acted` (the last question whose
+answer was used) and `Url`. A key with no value is
 left out; a sidecar with no `State:` is skipped, and one that cannot be read
 ends the run (exit 1, nothing sent). The text and the base are copied once before
 they are hashed, so the bytes hashed are the bytes staged.
@@ -7005,12 +7024,58 @@ exit 1.
 **A held post sent again** sends, asks and logs nothing. It prints
 `<NN> held <cause>`, then exits 3 with the ASK lines while its question's
 record is open; `leak-held` when that question is an unanswered STUCK, its
-answer is unfinished, unreadable or done (#1331 acts on it, #1374 for an edit),
-or it is gone; 1
-when the post has no question.
+answer is unfinished, unreadable or done (then stderr names `--resume`, or
+#1374 for an edit), or it is gone; 1 when the post has no question.
 
-**Output and exits.** Stdout has one line for the post acted on:
-`<NN> posted <url>`, `<NN> held <cause>` or `<NN> <state> unchanged`. With
+**Resume (#1331).** `post.sh <project> <issue> --resume` acts once on the answer
+to each comment the current step holds. It reads every post that is `held`, in
+the order of their names. A comment another step holds, and an edit of any step
+(until #1374), is named on stderr and left alone, with no effect on the exit. A
+sidecar with a missing or malformed `Kind`, `Step`, `Target` or `Sha256` counts
+as a failure, and the other posts still run. With nothing held it prints nothing
+and exits 0.
+
+The question that decides is the one the sidecar's `Question` names, when its
+`## Evidence` names this post; a newer question of the step that names this post
+(a crash came between `hold.sh` and the sidecar) takes its place.
+
+| the question | what `--resume` does | status |
+|---|---|---|
+| an open record | nothing | 3 |
+| an unanswered STUCK | nothing | `leak-held` |
+| its answer unfinished or unreadable, or an option it does not list | nothing; the reason on stderr | `leak-held` |
+| answered, and the answer not used | acts on it, below | the act's |
+| its answer used, or no question left | asks again, on a new question | 3, or `leak-held` |
+
+An answer is used at most once. Under the question lock `--resume` reads the
+state, the question and the log again, writes `acted on question <NN> (<option>)`
+(§7.6) and the sidecar's `Acted`, and only then acts; when the entry cannot be
+written nothing is done and the status is 1. An answer is used when either of
+the two says so. A marker with no `Url` makes the cause `post-unconfirmed`,
+whatever held the post first.
+
+| answer | act |
+|---|---|
+| `release` | the send, on the staged copies |
+| `resend` | the old marker is replaced, then the send |
+| `posted-by-hand`, `drop` | the post is `posted-by-hand` or `dropped`; nothing is sent |
+| `recompose`, or a text with no option | the post is `superseded`; the step writes the text again |
+
+Over a marker with no `Url` the comment may be on the tracker, so `release`,
+`recompose` and a text with no option do none of this: the marker stays, and the
+post is held again as `post-unconfirmed`.
+
+A staged text that no longer has the hash `Sha256` is not sent: the post is held
+again as `review-stale`. The marker is taken before the lock is released, and the
+sidecar says `held` until the verb's exit is mapped, so a crash in a send leaves
+a marker and a used answer, and the next run asks. A `host` or quarantine code
+from the verb leaves the post `held` with its answer used. An answer's text is
+named on stderr by its record. A post that has to ask while the step has another
+live question waits behind it and changes nothing.
+
+**Output and exits.** Stdout has one line for each post acted on:
+`<NN> posted <url>`, `<NN> held <cause>`, `<NN> <state> unchanged` or, from
+`--resume`, `<NN> closed <state>`. With
 exit 3 the block `next.sh` prints follows, with `--resume` in the place of
 `/devagent:next`:
 
@@ -7023,7 +7088,10 @@ the issue is held on, or saying the post is held with no question. Exits: 0
 posted or unchanged (callers read the state word); 3 ask now; `leak-held` a
 held post (stop); 2 a refusal that wrote nothing; a trust or quarantine code;
 1 a post held with no question, which prints its `<NN> held <cause>` line (an
-abort prints none). post.sh's `leak-held` also covers `post-unconfirmed`, where
+abort prints none). `--resume` prints the block once, last, for the step's one
+live question, and exits with the worst status of its posts, in this order: a
+trust or quarantine code (the first seen); 1 for any other failure;
+`leak-held`; 3; 0. post.sh's `leak-held` also covers `post-unconfirmed`, where
 the tracker may hold the write: "nothing was posted" in the exit table is the
 gate's case.
 
@@ -7039,8 +7107,9 @@ An empty comment and an oversized text fail at the tracker and hold
 `post-unconfirmed`; an edit with no text would clear the issue, so it is refused
 (`file`) and stages nothing. A text of invisible characters alone, such as a byte
 order mark, counts as text.
-A held comment stays held until #1331, a held edit until #1374; a checklist with no
-open row cannot post. Two sessions that stage posts of different kinds in the
+A held comment waits for its step's next `--resume`, a held edit until #1374; a
+checklist with no open row cannot post. No script checks that a step used
+`post.sh`: §7.6's rule is text that the steps load. Two sessions that stage posts of different kinds in the
 same instant can share one `NN`: the log tells them apart by `post` and `edit`.
 An edit made again after someone put the issue back to the same base reads as
 `posted unchanged` and is not made. post.sh does not refresh the local
@@ -7810,6 +7879,7 @@ v1 artifact list:
 | `epic_template` | capture (epic mode), scaffold |
 | `redteam_issue_shared` / `_light` / `_standard` / `_full` | redissue (#443: tier-split; a monolithic `redteam_issue` override, resolved by the same §12 walk, shadows all tiers) |
 | `redteam_mr` | redmr |
+| `redteam_post` | every step that posts a tracker comment (§7.6, #1331) |
 | `imPlan_template` | draft |
 | `actualWork_template` | document |
 | `lessonsLearned_template` | lessonslearned |

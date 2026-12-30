@@ -880,6 +880,32 @@ _tier_calls() {
     | grep -qxF 'Tracker comments go through `scripts/post.sh`, never bare `gh`, and are never asked about first. Rules: references/tracker-posts.md.'
 }
 
+@test "#1331 the spec states --resume's lines, order and rules, and no home still promises them" {
+  . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
+  local s91 s76 t miss=""
+  s91="$(_spec_sec 9.1 | _flat)"
+  s76="$(_spec_sec 7.6 | _flat)"
+  for t in 'post.sh <project> <issue> --resume' '`<NN> closed <state>`' 'Acted' \
+           'a trust or quarantine code (the first seen); 1 for any other failure; `leak-held`; 3; 0' \
+           'No script checks that a step used `post.sh`' 'a held edit until #1374'; do
+    grep -qF -- "$t" <<<"$s91" || miss+=" §9.1:[$t]"
+  done
+  for t in '**Tracker posts (#1331, operator ruling of 2026-11-08).**' 'never asked about first' \
+           "A held post's question is not the step's"; do
+    grep -qF -- "$t" <<<"$s76" || miss+=" §7.6:[$t]"
+  done
+  _spec_sec 5.2 | _flat | grep -qF "never sets aside a held post's question" || miss+=" §5.2"
+  grep -qE '^\| `redteam_post` \| ' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" || miss+=" §12"
+  _flat < "$REPO/README.md" | grep -qF -- '--resume' || miss+=" README"
+  _req FR-128 | grep -qF '#1331' || miss+=" FR-128"
+  [ "$(changelog_text "$REPO" | grep -cE '^- \*\*Added: .*\(#1331\)\.\*\*')" -eq 1 ] || miss+=" changelog"
+  [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+  # flat, so that a promise wrapped over two lines is seen
+  while IFS= read -r t; do
+    if tr -s '[:space:]#' ' ' < "$t" | grep -qF 'until 1331'; then echo "still promised: $t" >&2; false; fi
+  done < <(find "$REPO/scripts" "$REPO/docs/specs" "$REPO/docs/requirements.md" -type f)
+}
+
 # --- #1334: /devagent:questions, its script's kinds and exits, and its homes ---------
 # _q1334: the command's text on one line.
 _q1334() { _flat < "$C/questions.md"; }
