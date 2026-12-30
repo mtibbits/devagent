@@ -414,6 +414,68 @@ potholes_layer_sizes() {
   done
 }
 
+# --- the size ceilings (#1359) -------------------------------------------------
+# Optional, per layer, in triggers and in bytes. The shared layer's two sit in the
+# table that NAMES the shared file, so a ceiling never judges another file; the
+# project layer's two sit in [project.<name>.paths]. They refuse nothing: doctor
+# shows the sizes against them, and cleanup says when a curation is due.
+# shellcheck disable=SC2034  # read by doctor.sh and tests/potholes-ceiling.bats
+POTHOLES_CEILING_KEYS=(potholes_max_triggers potholes_max_bytes potholes_workflow_max_triggers potholes_workflow_max_bytes)
+POTHOLES_CEILING_RE='^[1-9][0-9]{0,17}$'    # 18 digits always fit bash's 64-bit integers; 19 may wrap
+POTHOLES_CEILING_RULE='must be a whole number above 0, of at most 18 digits, got'
+_potholes_ceiling_ok() { local LC_ALL=C; [[ "$1" =~ $POTHOLES_CEILING_RE ]]; }   # C: [0-9] is ASCII only
+
+# The three below are SETTERS: call them bare (with `|| rc=$?`), never inside $( ).
+
+# potholes_ceiling_read <dotted key> — POTHOLES_CEILING (the number, or "") and
+# POTHOLES_CEILING_GOT (what an invalid value is, ready to follow the RULE).
+# rc 0 valid, 1 not set, 2 invalid, 3 the config cannot be read. config_get exits 1
+# for an absent key AND for a table, and only the second says why on stderr, so
+# rc 1 with any output is invalid, never "not set".
+potholes_ceiling_read() {
+  local out rc=0
+  POTHOLES_CEILING="" POTHOLES_CEILING_GOT=""
+  out="$(config_get "$1" 2>&1)" || rc=$?
+  case "$rc" in
+    0) if _potholes_ceiling_ok "$out"; then POTHOLES_CEILING="$out"; return 0; fi
+       out="${out//[[:cntrl:]]/?}"
+       POTHOLES_CEILING_GOT="'${out:0:40}'" ;;
+    1) [ -n "$out" ] || return 1
+       POTHOLES_CEILING_GOT="a table" ;;
+    *) return 3 ;;
+  esac
+  return 2
+}
+
+# potholes_ceiling_table <project> <workflow|project> — POTHOLES_CEILING_TABLE, the
+# dotted table that layer's ceilings are read from. A project "names its own shared
+# file" by template_project_paths_override's rule: a non-empty potholes_workflow.
+potholes_ceiling_table() {
+  POTHOLES_CEILING_TABLE="project.$1.paths"
+  [ "$2" = workflow ] || return 0
+  [ -n "$(config_get "project.$1.paths.potholes_workflow" 2>/dev/null || true)" ] || POTHOLES_CEILING_TABLE=paths
+}
+
+# potholes_ceiling_judge <triggers> <max> <bytes> <max> — a max is a number, `-`
+# (not set) or `invalid`. POTHOLES_SIZE_TEXT is the size line; POTHOLES_SIZE_OVER
+# and POTHOLES_SIZE_NEAR name the numbers above their ceiling and from 90% of it.
+potholes_ceiling_judge() {
+  local what n max
+  POTHOLES_SIZE_TEXT="" POTHOLES_SIZE_OVER="" POTHOLES_SIZE_NEAR=""
+  for what in triggers bytes; do
+    n="$1" max="$2"; shift 2
+    POTHOLES_SIZE_TEXT+="${POTHOLES_SIZE_TEXT:+, }$what $n"
+    case "$max" in
+      -) continue ;;
+      invalid) POTHOLES_SIZE_TEXT+=" of an invalid ceiling"; continue ;;
+    esac
+    POTHOLES_SIZE_TEXT+=" of $max"
+    if [ "$n" -gt "$max" ]; then POTHOLES_SIZE_OVER+="${POTHOLES_SIZE_OVER:+ and }$what"
+    elif [ "$n" -ge $((max - max / 10)) ]; then POTHOLES_SIZE_NEAR+="${POTHOLES_SIZE_NEAR:+ and }$what"; fi   # 90%, rounded up; cannot overflow
+  done
+  case "$POTHOLES_SIZE_TEXT" in *" of "*) ;; *) POTHOLES_SIZE_TEXT+=" (no ceiling)" ;; esac
+}
+
 # Fixture-list parsers shared by doctor, the suite canary and the leak gate
 # (scripts/lib/post-gate.sh, #966) — ONE grammar. Line 1 is first stripped of
 # a UTF-8 BOM (Windows PowerShell 5.1 writes one; left on, it would hide the

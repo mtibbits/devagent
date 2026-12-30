@@ -202,3 +202,136 @@ PY
     [ -n "$want" ]
     [ "$got" = "$want" ]
 }
+
+# --- the ceilings --------------------------------------------------------------
+
+CFG() { printf '%s\n' "$HOME/.claude/devagent/config.toml"; }
+# _toml_add <line>...: raw lines at the end of the config; the config helpers
+# cannot write every malformed kind.
+_toml_add() { printf '%s\n' "$@" >> "$(CFG)"; config_prime_clear; }
+# _read_ceiling <dotted key>: rc in $rc, the setter's globals in this shell.
+_read_ceiling() { rc=0; potholes_ceiling_read "$1" || rc=$?; }
+
+@test "ceiling: every invalid kind is invalid, absent is absent" {
+    potholes_lib
+    cp "$(CFG)" "$BATS_TEST_TMPDIR/clean.toml"
+    local key=project.testproj.paths.potholes_max_bytes rc n=0 v
+    _toml_add '[project.testproj.paths]'
+    _read_ceiling "$key"
+    [ "$rc" -eq 1 ]
+    for v in 0 -5 1.5 '"lots"' '""' true '[100]' '"007"' 2026-12-30 1234567890123456789; do
+        cp "$BATS_TEST_TMPDIR/clean.toml" "$(CFG)"
+        _toml_add '[project.testproj.paths]' "potholes_max_bytes = $v"
+        _read_ceiling "$key"
+        [ "$rc" -eq 2 ] || { echo "$v: rc $rc"; return 1; }
+        [ -z "$POTHOLES_CEILING" ]
+        case "$v" in
+            '[100]') [[ "$POTHOLES_CEILING_GOT" == "'"*100*"'" ]] ;;
+            *) v="${v//\"/}"; [ "$POTHOLES_CEILING_GOT" = "'$v'" ] || { echo "$v: $POTHOLES_CEILING_GOT"; return 1; } ;;
+        esac
+        n=$((n + 1))
+    done
+    for v in '[project.testproj.paths.potholes_max_bytes]' '[[project.testproj.paths.potholes_max_bytes]]'; do
+        cp "$BATS_TEST_TMPDIR/clean.toml" "$(CFG)"
+        _toml_add "$v" 'x = 1'
+        _read_ceiling "$key"
+        [ "$rc" -eq 2 ] || { echo "$v: rc $rc"; return 1; }
+        [ "$POTHOLES_CEILING_GOT" = "a table" ]
+        n=$((n + 1))
+    done
+    [ "$n" -eq 12 ]
+}
+
+@test "ceiling: 18 digits is valid, a quoted number is valid, a non-ASCII digit is not" {
+    potholes_lib
+    local rc
+    _toml_add '[project.testproj.paths]' 'potholes_max_bytes = 999999999999999999' 'potholes_max_triggers = "100"' \
+        'potholes_workflow_max_bytes = "1٣"' 'potholes_workflow_max_triggers = 1_000'
+    _read_ceiling project.testproj.paths.potholes_max_bytes
+    [ "$rc" -eq 0 ]; [ "$POTHOLES_CEILING" = 999999999999999999 ]
+    _read_ceiling project.testproj.paths.potholes_max_triggers
+    [ "$rc" -eq 0 ]; [ "$POTHOLES_CEILING" = 100 ]
+    _read_ceiling project.testproj.paths.potholes_workflow_max_triggers
+    [ "$rc" -eq 0 ]; [ "$POTHOLES_CEILING" = 1000 ]
+    _read_ceiling project.testproj.paths.potholes_workflow_max_bytes
+    [ "$rc" -eq 2 ]
+}
+
+@test "ceiling: a long or multi-line value is shown on one short line" {
+    potholes_lib
+    local rc
+    _toml_add '[project.testproj.paths]' 'potholes_max_bytes = "one\ntwo aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd"'
+    _read_ceiling project.testproj.paths.potholes_max_bytes
+    [ "$rc" -eq 2 ]
+    [ "$POTHOLES_CEILING_GOT" = "'one?two aaaaaaaaaabbbbbbbbbbccccccccccdd'" ]
+}
+
+@test "ceiling: an unreadable config is not \"not set\"" {
+    potholes_lib
+    local rc
+    _toml_add 'broken = ='
+    _read_ceiling paths.potholes_workflow_max_bytes
+    [ "$rc" -eq 3 ]
+}
+
+@test "ceiling: the shared table is the one that names the shared file" {
+    potholes_lib
+    cp "$(CFG)" "$BATS_TEST_TMPDIR/clean.toml"
+    potholes_ceiling_table testproj project
+    [ "$POTHOLES_CEILING_TABLE" = project.testproj.paths ]
+    _toml_add '[paths]' "potholes_workflow = \"$WF\""
+    potholes_ceiling_table testproj workflow
+    [ "$POTHOLES_CEILING_TABLE" = paths ]
+    _toml_add '[project.testproj.paths]' 'potholes_workflow = ""'
+    potholes_ceiling_table testproj workflow
+    [ "$POTHOLES_CEILING_TABLE" = paths ]
+    cp "$BATS_TEST_TMPDIR/clean.toml" "$(CFG)"
+    _toml_add '[paths]' "potholes_workflow = \"$WF\"" '[project.testproj.paths]' 'potholes_workflow = "/own/file.md"'
+    potholes_ceiling_table testproj workflow
+    [ "$POTHOLES_CEILING_TABLE" = project.testproj.paths ]
+}
+
+# _judge <n> <max>: "over", "near" or "below", the same for either number.
+_judge() {
+    potholes_ceiling_judge "$1" "$2" 1 -
+    local t="${POTHOLES_SIZE_OVER:+over}${POTHOLES_SIZE_NEAR:+near}"
+    potholes_ceiling_judge 1 - "$1" "$2"
+    [ "$t" = "${POTHOLES_SIZE_OVER:+over}${POTHOLES_SIZE_NEAR:+near}" ] || return 1
+    printf '%s\n' "${t:-below}"
+}
+
+@test "ceiling: the 90% boundary" {
+    potholes_lib
+    local want got=""
+    want="13/15 below 14/15 near 15/15 near 16/15 over 0/1 below 1/1 near 2/1 over 89/100 below 90/100 near 100/100 near 101/100 over"
+    local c
+    for c in 13/15 14/15 15/15 16/15 0/1 1/1 2/1 89/100 90/100 100/100 101/100; do
+        got+="${got:+ }$c $(_judge "${c%/*}" "${c#*/}")"
+    done
+    [ "$got" = "$want" ] || { echo "$got"; return 1; }
+    # the largest legal ceiling: no overflow on either side of its 90%
+    [ "$(_judge 899999999999999999 999999999999999999)" = below ]
+    [ "$(_judge 900000000000000000 999999999999999999)" = near ]
+    [ "$(_judge 999999999999999999 999999999999999999)" = near ]
+}
+
+@test "ceiling: one number set judges that number only" {
+    potholes_lib
+    potholes_ceiling_judge 87 100 27438 -
+    [ "$POTHOLES_SIZE_TEXT" = "triggers 87 of 100, bytes 27438" ]
+    [ -z "$POTHOLES_SIZE_OVER$POTHOLES_SIZE_NEAR" ]
+    potholes_ceiling_judge 87 - 27438 27000
+    [ "$POTHOLES_SIZE_TEXT" = "triggers 87, bytes 27438 of 27000" ]
+    [ "$POTHOLES_SIZE_OVER" = bytes ]
+    potholes_ceiling_judge 87 - 27438 -
+    [ "$POTHOLES_SIZE_TEXT" = "triggers 87, bytes 27438 (no ceiling)" ]
+    potholes_ceiling_judge 87 80 27438 27000
+    [ "$POTHOLES_SIZE_OVER" = "triggers and bytes" ]
+    # over in one and near in the other: only the first is over
+    potholes_ceiling_judge 87 80 27438 28000
+    [ "$POTHOLES_SIZE_OVER" = triggers ]
+    [ "$POTHOLES_SIZE_NEAR" = bytes ]
+    potholes_ceiling_judge 87 invalid 27438 40000
+    [ "$POTHOLES_SIZE_TEXT" = "triggers 87 of an invalid ceiling, bytes 27438 of 40000" ]
+    [ -z "$POTHOLES_SIZE_OVER$POTHOLES_SIZE_NEAR" ]
+}
