@@ -385,3 +385,31 @@ WANT
     diff "$BATS_TEST_TMPDIR/staging" <(_stable < "$ID/potholes-promotion.md")
     diff "$BATS_TEST_TMPDIR/layer" "$PROJ_REG"
 }
+
+# --- the documents -----------------------------------------------------------------
+
+@test "docs: the four keys are in the skeleton, the configuration page and the spec" {
+    potholes_lib
+    local k f n=0
+    for k in "${POTHOLES_CEILING_KEYS[@]}"; do
+        for f in templates/config.toml.skel docs/configuration.md docs/specs/2026-05-19-devagent-plugin-design.md; do
+            grep -qE "(^|[^a-z_])$k([^a-z_]|\$)" "$DEVAGENT_ROOT/$f" || { echo "$k is not in $f"; return 1; }
+        done
+        n=$((n + 1))
+    done
+    [ "$n" -eq 4 ]
+    # two sentences that the ceilings made false
+    run bash -c "cat '$DEVAGENT_ROOT/docs/configuration.md' '$DEVAGENT_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md' | tr -s ' \n' ' ' | grep -oE 'the one key that reads the global table|no other key reads the global table'"
+    [ "$status" -eq 1 ]
+}
+
+@test "docs: the skeleton's ceilings, uncommented, are read as valid" {
+    potholes_lib
+    local rc what
+    grep -E '^# (\[paths\]|potholes_workflow_max_[a-z]+ = )' "$DEVAGENT_ROOT/templates/config.toml.skel" | sed 's/^# //' >> "$(CFG)"
+    config_prime_clear
+    for what in triggers bytes; do
+        _read_ceiling "paths.potholes_workflow_max_$what"
+        [ "$rc" -eq 0 ]
+    done
+}

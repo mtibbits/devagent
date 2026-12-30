@@ -1176,13 +1176,44 @@ Example keys: `imPlan_template` (step 2), `mr_template` (step 14),
 The pothole register is layered (#611): `show potholes` prints the union of the
 plugin seed, the shared workflow register and the project's own register. The
 workflow register is named by a global `[paths] potholes_workflow = "<absolute
-path>"` (a per-project `[project.<name>.paths]` value overrides it); it is the
-one key that reads the global table, and it has no plugin fallback, so
-`template list` shows it as its own row. `/devagent:draft` and
+path>"` (a per-project `[project.<name>.paths]` value overrides it); apart
+from the ceilings below, no other register key reads the global table. It has no
+plugin fallback, so `template list` shows it as its own row. `/devagent:draft` and
 `/devagent:improve` do not read the union themselves: `devagent:pothole-matcher`
 reads it in pages and returns the entries that fit (#1358). Optional
 `[project.<name>.paths] potholes_domain_nouns = [...]` lists words the shared
 layer refuses at staging time.
+
+**Size ceilings (#1359).** The two private layers grow with every lesson, and a
+merged lesson makes an entry longer without adding one. A ceiling says how large a
+layer may get before it needs a curation: an edit of the layer file, outside any
+issue, that merges, shortens or drops entries. All four keys are optional, and
+either number can be set without the other:
+
+| Key | Table | Limits |
+|---|---|---|
+| `potholes_workflow_max_triggers` | the one that names `potholes_workflow` | the shared layer's triggers |
+| `potholes_workflow_max_bytes` | the same | the shared layer's bytes |
+| `potholes_max_triggers` | `[project.<name>.paths]` | the project layer's triggers |
+| `potholes_max_bytes` | `[project.<name>.paths]` | the project layer's bytes |
+
+A trigger is one citation, so an entry that merges three lessons counts as three.
+Bytes are those of the entries, newlines included. Headings, retired entries, copies
+of a seed entry and repeats of an entry already read count as nothing, because the
+readers do not load them.
+
+- `/devagent:doctor` shows each layer's triggers and bytes, with or without a
+  ceiling. It warns from 90% of either number, and says the layer is over when
+  either is above its ceiling.
+- `/devagent:cleanup` says that a curation is due when a layer is over its ceiling
+  after the issue's entries were applied.
+- Nothing is refused or lost: staging and applying entries work as without a ceiling.
+- The shared ceiling belongs to the shared file. A project that names its own
+  `potholes_workflow` in `[project.<name>.paths]` has no shared ceiling until it sets
+  one there; the `[paths]` numbers describe the other file.
+- A ceiling must be a whole number above 0, of at most 18 digits. Any other value
+  is a doctor FAIL, and cleanup warns about it and goes on. A misspelled ceiling key,
+  or one in a table where nothing reads it, is a doctor FAIL too.
 
 A global `[archive]` table (#731) turns on the durable transcript archive:
 `transcripts_dir` (absolute, required), `host_id` (the machine's partition,

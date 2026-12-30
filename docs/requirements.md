@@ -550,7 +550,9 @@ tracker.
   line per project whose unreviewed closes on this host reach
   `efficiency_review_every` or include one 21 or more days old; that check
   never changes the close's outcome (#1169).
-  {refines: SR-1}
+  It says when a private
+  pothole layer is over its size ceiling, without changing the close's
+  outcome (#1359). {refines: SR-1}
 
 ### Parking, switching and resuming
 
@@ -753,7 +755,9 @@ tracker.
   template resolution, and each backend's credential and reachability, for
   one project or all; it changes no state other than clearing the hook
   stamp cache, and warns about a missing companion plugin and about
-  wrapped runs whose wrapper is gone. {refines: SR-12}
+  wrapped runs whose wrapper is gone. It shows each private pothole
+  layer's size in triggers and bytes, warns from 90% of a ceiling the user
+  set, and fails an invalid ceiling (#1359). {refines: SR-12}
 
 ### Sessions across machines
 
