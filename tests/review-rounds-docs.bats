@@ -168,6 +168,16 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
   [ "$status" -eq 1 ] || { echo "review.md keeps an old name: $output" >&2; return 1; }
 }
 
+@test "#1331 R2 runs --resume before the answer read, and acted-on entries are the step's own" {
+  local r2 names
+  r2="$(_r 2)"
+  _in 'R2' "$r2" 'scripts/post.sh" <project> <issue> --resume' 'skills/next/references/tracker-posts.md' 'exit 0 goes on' \
+    'first write again each post it reports `closed superseded`'
+  [ "$(grep -bo 'post.sh" <project>' <<<"$r2" | head -1 | cut -d: -f1)" -lt "$(grep -bo 'answer-for-step.sh"' <<<"$r2" | head -1 | cut -d: -f1)" ]
+  names="$(_section "$LOOP" '## Names' | _flat)"
+  _in 'Names' "$names" "An **acted-on entry** is one of the step's own questions" 'posts/<NN>-<kind>.md' 'R4, R5, R7 and R8 pass it over'
+}
+
 # Executed docs (register: seed 461/561/583, workflow 597/1229): every scripts
 # call in the loop document names flags its script has, and as many positional
 # arguments as the script's usage line takes. The table's usage fragments are
@@ -186,11 +196,12 @@ usage = {  # script: (positional count, a fragment of its usage text)
     "checklist-stuck.sh": (2, "[--step <N> <name> | --name <step-name>] [--] <issue-dir> <reason...>"),
     "checklist-log.sh": (3, "checklist-log.sh <issue-dir> <step-name> <message...>"),
     "review-wave.sh": (3, "review-wave.sh <project> <Issue-N> <verb> [--skip]"),
+    "post.sh": (2, "| post.sh <project> <issue> --resume"),
     "claims-check.sh": (2, "usage: claims-check.sh <project> <Issue-N>"),
 }
 takes = {"--step": 1, "--reason": 1, "--question-file": 1, "--repo": 1, "--note": 1, "--class": 1,
          "--kind": 1, "--prev": 1, "--adopt": 3, "--ancestor": 1, "--retire": 1, "--dispatching": 1, "--held": 1, "--name": 1,
-         "--skip": 0}
+         "--skip": 0, "--resume": 0}
 text = open(doc, encoding="utf-8").read()
 calls = re.findall(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/([a-z-]+\.sh)"([^`\n]*)', text)
 bad = []

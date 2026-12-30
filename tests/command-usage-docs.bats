@@ -853,6 +853,33 @@ _tier_calls() {
   [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
 }
 
+# --- #1331: where a step's comments go, and what each exit asks for -----------------
+@test "#1331 the reference states the rule, both forms, the exits and the rebuild" {
+  local ref="$REPO/skills/next/references/tracker-posts.md" flat usage t miss=""
+  flat="$(_flat < "$ref")"
+  usage="$(sed -n "s/^POST_USAGE='\\(.*\\)'$/\\1/p" "$REPO/scripts/post.sh")"
+  # both documented forms, less the plugin path, are forms of the script's usage
+  [ "$(grep -cE '^ +bash .*/scripts/post\.sh"' "$ref")" -eq 2 ]
+  while IFS= read -r t; do
+    case "$t" in
+      *--resume) [[ "$usage" == *" | $t" ]] || miss+=" [$t]" ;;
+      *) [ "$t" = "$(sed -e 's/ | post\.sh .*//' -e 's/(--kind comment | [^)]*)/--kind comment/' <<<"$usage")" ] || miss+=" [$t]" ;;
+    esac
+  done < <(sed -n 's|^ *bash "${CLAUDE_PLUGIN_ROOT}/scripts/\(post\.sh\)"|\1|p' "$ref")
+  for t in 'never bare `gh`' 'never asked about first' '#1374' 'redteam_post' 'Reviewed-sha256: %s' 'general-purpose' \
+           'closed superseded' 'also when the same run ends in another exit' '--in-session' '--no-ask' 'checklist-stuck.sh" --unattended-only --name <step>' 'leak-held' \
+           'record-denylist' 'analysis/post-<step>-<n>.md' 'analysis/post-<step>-<n>-review.md'; do
+    grep -qF -- "$t" <<<"$flat" || miss+=" [$t]"
+  done
+  [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+  # the operator's own command is not one the model runs
+  run grep -nF '/devagent:answer' "$ref"
+  [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+  # every invocation of next loads the pointer
+  awk '/^---$/{c++; next} c>=2{print}' "$REPO/skills/next/SKILL.md" \
+    | grep -qxF 'Tracker comments go through `scripts/post.sh`, never bare `gh`, and are never asked about first. Rules: references/tracker-posts.md.'
+}
+
 # --- #1334: /devagent:questions, its script's kinds and exits, and its homes ---------
 # _q1334: the command's text on one line.
 _q1334() { _flat < "$C/questions.md"; }
