@@ -117,6 +117,14 @@ file is removed outright — while an earlier layer's commit stands);
 re-running cleanup is safe — `--check` passes on a pending file and
 `--apply` is idempotent.
 
+After the drain (applied, deferred or nothing staged), cleanup compares each private
+register layer with its size ceiling, when one is set (#1359,
+`docs/configuration.md`, "Templates"). For a layer above it, one warning says that a
+curation is due. That line is information
+for the operator: repeat it in your report, and do not edit the register file in this
+session. A ceiling with an invalid value gets a warning that names its key. Neither
+changes the close, and with no ceiling set nothing is printed.
+
 ## Precondition (#595) — the oneshot no-repo-diff boundary
 
 On a **oneshot**-tier issue only — `cleanup.sh` reads the `Template:` header

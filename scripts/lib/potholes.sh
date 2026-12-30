@@ -310,32 +310,221 @@ potholes_cited_union() {
   return 1
 }
 
-# potholes_show_union <project> — seed + workflow + project. '# layer:' markers
-# ONLY when >1 layer is present (rc 1 and no output otherwise, so template_show
-# falls back to the single-layer form — byte-identical to pre-#611 output).
+# _potholes_walk <show|entries> "<layer names>" <path>… — the ONE decision of which
+# entries the readers load, over the files in READ order. `show` prints the READ
+# union (potholes_show_union), `entries` one record per bullet (potholes_entries),
+# so the sizes and the ceilings (#1359) can never count what the readers skip.
 # Bullets are deduped by their citation-STRIPPED text (the whole multi-token
 # suffix, POTHOLES_CITE_TAIL_RE as a dynamic awk regex): the seed cites (Issue-N)
 # where the workflow layer cites (<project> Issue-N; …) for the same lesson.
-# Each layer's Retired section (#612) is skipped: this is the READ union —
-# retired lines stop costing reads.
+# Each layer's Retired section (#612) is skipped. An indented line right after an
+# entry belongs to it, as pothole_pages.py's blocks() reads the union: after a
+# dropped copy that is the entry printed above the copy. Runs under mawk too.
+_potholes_walk() {
+  local mode="$1" names="$2"; shift 2
+  MODE="$mode" LAYERS="$names" RH="$POTHOLES_RETIRED_HEADING" RE="$POTHOLES_CITE_TAIL_RE" awk '
+    BEGIN { split(ENVIRON["LAYERS"], L, " "); entries = (ENVIRON["MODE"] == "entries") }
+    FNR == 1 {
+      i++; skip = 0; cur = 0
+      if (!entries) { if (i > 1) print ""; printf "# layer: %s\n# source: %s\n\n", L[i], FILENAME }
+    }
+    /^## / { skip = ($0 == ENVIRON["RH"]) }
+    skip && !entries { next }
+    /^- / {
+      class = "read"; from = "-"
+      if (skip) class = "retired"
+      else {
+        k = $0
+        sub(ENVIRON["RE"], "", k)
+        if (k in seen) { class = "copy"; from = seen[k] } else seen[k] = L[i]
+      }
+      if (entries) {
+        n++
+        cites = match($0, ENVIRON["RE"]) ? split(substr($0, RSTART), toks, "; ") : 1   # no citation: still one entry read
+        head[n] = class "\t" L[i] "\t" from "\t" cites; bytes[n] = length($0) + 1; text[n] = $0
+        if (class != "copy") cur = n
+        next
+      }
+      if (class == "copy") next
+    }
+    !entries { print; next }
+    /^[ \t]/ && /[^ \t\r\f\v]/ { if (cur) bytes[cur] += length($0) + 1; next }
+    { cur = 0 }
+    END { for (j = 1; j <= n; j++) print head[j] "\t" bytes[j] "\t" text[j] }' "$@"
+}
+
+# potholes_show_union <project> — seed + workflow + project. '# layer:' markers
+# ONLY when >1 layer is present (rc 1 and no output otherwise, so template_show
+# falls back to the single-layer form — byte-identical to pre-#611 output).
+# What is left out (copies, Retired sections) is _potholes_walk's: this is the
+# READ union — retired lines stop costing reads.
 potholes_show_union() {
   local project="$1"
   local -a layers paths
   _potholes_layers_into "$project" layers paths
   [ "${#paths[@]}" -gt 1 ] || return 1
   printf '# === template potholes (layers=%s) ===\n' "$(IFS=,; printf '%s' "${layers[*]}")"
-  LAYERS="${layers[*]}" RH="$POTHOLES_RETIRED_HEADING" RE="$POTHOLES_CITE_TAIL_RE" awk '
-    BEGIN { split(ENVIRON["LAYERS"], L, " ") }
-    FNR == 1 { i++; skip = 0; if (i > 1) print ""; printf "# layer: %s\n# source: %s\n\n", L[i], FILENAME }
-    /^## / { skip = ($0 == ENVIRON["RH"]) }
-    skip { next }
-    /^- / {
-      k = $0
-      sub(ENVIRON["RE"], "", k)
-      if (k in seen) next
-      seen[k] = 1
-    }
-    { print }' "${paths[@]}"
+  _potholes_walk show "${layers[*]}" "${paths[@]}"
+}
+
+# potholes_entries <layer> <path> [<layer> <path>]… (#1359) — one TAB-separated
+# record per bullet, in file order, no field ever empty:
+#   <read|copy|retired> <layer> <the layer a copy repeats, or -> <triggers> <bytes> <text>
+# A trigger is one citation token; bytes are the line, its newline and the indented
+# lines that belong to it. Every row carries its own size: a reader's total is the
+# sum of the `read` rows. It takes paths, not a project, so a caller can ask about
+# any file: after `potholes_entries seed <seed> workflow <file>` the `copy` rows of
+# `seed` are the seed entries that file repeats. Pass readable regular files.
+potholes_entries() {
+  local names="" ; local -a files=()
+  while [ "$#" -ge 2 ]; do
+    # an empty file has no line to announce its layer (FNR == 1), so it is left out
+    if [ -s "$2" ]; then names+="${names:+ }$1"; files+=("$2"); fi
+    shift 2
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0       # awk with no file would read stdin
+  LC_ALL=C _potholes_walk entries "$names" "${files[@]}"
+}
+
+# potholes_layer_sizes <project> (#1359) — "<layer> TAB <triggers> TAB <bytes> TAB
+# <path>" for each PRESENT private layer: what the readers load from it.
+# `unreadable` stands in both numbers for a layer that is no readable regular file
+# (the other is measured without it). rc 2, and nothing printed, when the seed is
+# present and cannot be read or awk fails: never a zero (Issue-316). An absent seed
+# is no error: the readers then drop no copies either.
+potholes_layer_sizes() {
+  local -a layers paths args=()
+  local -A size=()
+  local i ly out sums
+  _potholes_layers_into "$1" layers paths
+  for i in "${!layers[@]}"; do
+    ly="${layers[i]}"
+    if [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ]; then args+=("$ly" "${paths[i]}") size[$ly]=$'0\t0'
+    elif [ "$ly" = seed ]; then return 2
+    else size[$ly]=$'unreadable\tunreadable'; fi
+  done
+  out="$(potholes_entries "${args[@]}")" || return 2
+  sums="$(awk -F'\t' '$1 == "read" { t[$2] += $4; b[$2] += $5 }
+    END { for (ly in t) print ly "\t" t[ly] "\t" b[ly] }' <<< "$out")" || return 2
+  while IFS=$'\t' read -r ly out; do [ -z "$ly" ] || size[$ly]="$out"; done <<< "$sums"
+  for i in "${!layers[@]}"; do
+    ly="${layers[i]}"
+    [ "$ly" = seed ] || printf '%s\t%s\t%s\n' "$ly" "${size[$ly]}" "${paths[i]}"
+  done
+}
+
+# --- the size ceilings (#1359) -------------------------------------------------
+# Optional, per layer, in triggers and in bytes. The shared layer's two sit in the
+# table that NAMES the shared file, so a ceiling never judges another file; the
+# project layer's two sit in [project.<name>.paths]. They refuse nothing: doctor
+# shows the sizes against them, and cleanup says when a curation is due.
+# shellcheck disable=SC2034  # read by doctor.sh and tests/potholes-ceiling.bats
+POTHOLES_CEILING_KEYS=(potholes_max_triggers potholes_max_bytes potholes_workflow_max_triggers potholes_workflow_max_bytes)
+POTHOLES_CEILING_RE='^[1-9][0-9]{0,17}$'    # 18 digits always fit bash's 64-bit integers; 19 may wrap
+POTHOLES_CEILING_RULE='must be a whole number above 0, of at most 18 digits, got'
+_potholes_ceiling_ok() { local LC_ALL=C; [[ "$1" =~ $POTHOLES_CEILING_RE ]]; }   # C: [0-9] is ASCII only
+
+# The functions below are SETTERS: call them bare (with `|| rc=$?`), never inside $( ).
+
+# potholes_ceiling_read <dotted key> — POTHOLES_CEILING (the number, or "") and
+# POTHOLES_CEILING_GOT (what an invalid value is, ready to follow the RULE).
+# rc 0 valid, 1 not set, 2 invalid, 3 the config cannot be read. config_get exits 1
+# for an absent key AND for a table, and only the second says why on stderr, so
+# rc 1 with any output is invalid, never "not set".
+potholes_ceiling_read() {
+  local out rc=0
+  POTHOLES_CEILING="" POTHOLES_CEILING_GOT=""
+  out="$(config_get "$1" 2>&1)" || rc=$?
+  case "$rc" in
+    0) if _potholes_ceiling_ok "$out"; then POTHOLES_CEILING="$out"; return 0; fi
+       out="${out//[[:cntrl:]]/?}"
+       POTHOLES_CEILING_GOT="'${out:0:40}'" ;;
+    1) [ -n "$out" ] || return 1
+       POTHOLES_CEILING_GOT="a table" ;;
+    *) return 3 ;;
+  esac
+  return 2
+}
+
+# potholes_ceiling_table <project> <workflow|project> — POTHOLES_CEILING_TABLE, the
+# dotted table that layer's ceilings are read from. A project "names its own shared
+# file" by template_project_paths_override's rule: a non-empty potholes_workflow.
+potholes_ceiling_table() {
+  POTHOLES_CEILING_TABLE="project.$1.paths"
+  [ "$2" = workflow ] || return 0
+  [ -n "$(config_get "project.$1.paths.potholes_workflow" 2>/dev/null || true)" ] || POTHOLES_CEILING_TABLE=paths
+}
+
+# potholes_ceiling_max <project> <workflow|project> <triggers|bytes> — that ceiling:
+# POTHOLES_CEILING_KEY is its dotted key and POTHOLES_CEILING_MAX a number, `-`
+# (not set) or `invalid`. rc 3 when the config cannot be read.
+potholes_ceiling_max() {
+  local rc=0
+  potholes_ceiling_table "$1" "$2"
+  POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_max_$3"
+  [ "$2" = project ] || POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_workflow_max_$3"
+  potholes_ceiling_read "$POTHOLES_CEILING_KEY" || rc=$?
+  case "$rc" in
+    0) POTHOLES_CEILING_MAX="$POTHOLES_CEILING" ;;
+    2) POTHOLES_CEILING_MAX=invalid ;;
+    *) POTHOLES_CEILING_MAX=- ;;
+  esac
+  [ "$rc" -ne 3 ] || return 3
+}
+
+# potholes_ceiling_judge <triggers> <max> <bytes> <max> — a max is a number, `-`
+# (not set) or `invalid`. POTHOLES_SIZE_TEXT is the size line; POTHOLES_SIZE_OVER
+# and POTHOLES_SIZE_NEAR name the numbers above their ceiling and from 90% of it.
+potholes_ceiling_judge() {
+  local what n max none=""
+  [ "$2$4" != -- ] || none=" (no ceiling)"
+  POTHOLES_SIZE_TEXT="" POTHOLES_SIZE_OVER="" POTHOLES_SIZE_NEAR=""
+  for what in triggers bytes; do
+    n="$1" max="$2"; shift 2
+    POTHOLES_SIZE_TEXT+="${POTHOLES_SIZE_TEXT:+, }$what $n"
+    case "$max" in
+      -) continue ;;
+      invalid) POTHOLES_SIZE_TEXT+=" of an invalid ceiling"; continue ;;
+    esac
+    POTHOLES_SIZE_TEXT+=" of $max"
+    if [ "$n" -gt "$max" ]; then POTHOLES_SIZE_OVER+="${POTHOLES_SIZE_OVER:+ and }$what"
+    elif [ "$n" -ge $((max - max / 10)) ]; then POTHOLES_SIZE_NEAR+="${POTHOLES_SIZE_NEAR:+ and }$what"; fi   # 90%, rounded up; cannot overflow
+  done
+  POTHOLES_SIZE_TEXT+="$none"
+}
+
+# potholes_ceiling_report <project> — cleanup's warnings: each private layer above
+# its ceiling, and each ceiling whose value is invalid. Silent, and no path lookup,
+# when no ceiling is set. Always rc 0: a report never decides a close. The lines
+# carry their own rule, because under /devagent:next the agent reads this output
+# and never commands/cleanup.md.
+potholes_ceiling_report() {
+  local project="$1" ly what sizes t b f any=0 failed=0
+  local -A max=()
+  for ly in workflow project; do
+    for what in triggers bytes; do
+      potholes_ceiling_max "$project" "$ly" "$what" || failed=1
+      max[$ly.$what]="$POTHOLES_CEILING_MAX"
+      case "$POTHOLES_CEILING_MAX" in
+        -) ;;
+        invalid) warn "cleanup: $POTHOLES_CEILING_KEY $POTHOLES_CEILING_RULE $POTHOLES_CEILING_GOT; this ceiling is not checked" ;;
+        *) any=1 ;;
+      esac
+    done
+  done
+  if [ "$any" -eq 1 ]; then
+    # in $( ): a path lookup that fails dies, and must end only this capture
+    sizes="$(potholes_layer_sizes "$project")" || { sizes=""; failed=1; }
+    while IFS=$'\t' read -r ly t b f; do
+      [ -n "$ly" ] && [ "${max[$ly.triggers]}${max[$ly.bytes]}" != -- ] || continue
+      if [ "$t" = unreadable ]; then failed=1; continue; fi
+      potholes_ceiling_judge "$t" "${max[$ly.triggers]}" "$b" "${max[$ly.bytes]}"
+      [ -z "$POTHOLES_SIZE_OVER" ] \
+        || warn "cleanup: the pothole register's $ly layer is over its ceiling ($POTHOLES_SIZE_TEXT): a curation is due. For the operator: repeat this line in your report, and do not edit $f in this session"
+    done <<< "$sizes"
+  fi
+  [ "$failed" -eq 0 ] || warn "cleanup: the pothole register's size could not be checked against its ceiling"
+  return 0
 }
 
 # Fixture-list parsers shared by doctor, the suite canary and the leak gate

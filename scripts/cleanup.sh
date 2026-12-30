@@ -261,6 +261,10 @@ if [ -f "$issue_dir/potholes-promotion.md" ]; then
     fi
 fi
 
+# #1359: say when a register layer is over its size ceiling, as the drain left it
+# (applied, deferred or nothing staged). Information only: never this close's outcome.
+potholes_ceiling_report "$project" || true
+
 # Record cleanup as done BEFORE the devdoc commit, so the commit carries the
 # row and its log line. From here a failed close is armed: the EXIT trap puts
 # the row back to [~] (a later cleanup_open line tells statusreport the close

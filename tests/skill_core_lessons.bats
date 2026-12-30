@@ -59,3 +59,7 @@ setup() {
   run grep -n 'every project but devagent' "$SKILL/SKILL.md"
   [ "$status" -eq 1 ]
 }
+
+@test "the skill says merging makes no room over the ceiling (#1359)" {
+  tr -s ' \n' ' ' < "$SKILL/SKILL.md" | grep -qF 'Merging (7b) does not make room in a layer that is over its size ceiling: only a curation, done outside this issue, does. Record the lesson now all the same.'
+}

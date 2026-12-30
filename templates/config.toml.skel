@@ -118,6 +118,12 @@ ship_as_draft = false
 # <devdoc>/templates/potholes.md. Global table; a [project.<name>.paths]
 # potholes_workflow overrides it per project. Optional per-project
 # potholes_domain_nouns = ["..."] lists words the shared layer refuses.
+# potholes_workflow_max_triggers / _max_bytes (#1359): the shared layer's size
+# ceiling, optional, either one alone or both. Past it, cleanup says a curation
+# is due and /devagent:doctor warns, which it does from 90% on; nothing is
+# refused. They belong in the table that names potholes_workflow. A project's own
+# layer has potholes_max_triggers and potholes_max_bytes, in
+# [project.<name>.paths]. The figures below are examples; doctor prints the sizes.
 # denylist_path (#966): the leak gate's private-names list, one name per line
 # ('#' comments; a "# public: <name> <name>" line lists names that are allowed
 # on a tracker, split on spaces, so a public name cannot hold a space). Read only
@@ -127,6 +133,8 @@ ship_as_draft = false
 # --yes, and a list with no entry is refused even then.
 # [paths]                       # TOP-LEVEL table: keep it above the first [project.*] header
 # potholes_workflow = "~/src/devDoc/templates/potholes.md"
+# potholes_workflow_max_triggers = 1000
+# potholes_workflow_max_bytes = 250000
 # denylist_path = "~/.config/denylist.txt"
 
 # Durable transcript archive (#731): scripts/archive-transcripts.sh copies this
