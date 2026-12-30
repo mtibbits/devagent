@@ -310,32 +310,108 @@ potholes_cited_union() {
   return 1
 }
 
-# potholes_show_union <project> — seed + workflow + project. '# layer:' markers
-# ONLY when >1 layer is present (rc 1 and no output otherwise, so template_show
-# falls back to the single-layer form — byte-identical to pre-#611 output).
+# _potholes_walk <show|entries> "<layer names>" <path>… — the ONE decision of which
+# entries the readers load, over the files in READ order. `show` prints the READ
+# union (potholes_show_union), `entries` one record per bullet (potholes_entries),
+# so the sizes and the ceilings (#1359) can never count what the readers skip.
 # Bullets are deduped by their citation-STRIPPED text (the whole multi-token
 # suffix, POTHOLES_CITE_TAIL_RE as a dynamic awk regex): the seed cites (Issue-N)
 # where the workflow layer cites (<project> Issue-N; …) for the same lesson.
-# Each layer's Retired section (#612) is skipped: this is the READ union —
-# retired lines stop costing reads.
+# Each layer's Retired section (#612) is skipped. An indented line right after an
+# entry belongs to it, as pothole_pages.py's blocks() reads the union: after a
+# dropped copy that is the entry printed above the copy. Runs under mawk too.
+_potholes_walk() {
+  local mode="$1" names="$2"; shift 2
+  MODE="$mode" LAYERS="$names" RH="$POTHOLES_RETIRED_HEADING" RE="$POTHOLES_CITE_TAIL_RE" awk '
+    BEGIN { split(ENVIRON["LAYERS"], L, " "); entries = (ENVIRON["MODE"] == "entries") }
+    FNR == 1 {
+      i++; skip = 0; cur = 0
+      if (!entries) { if (i > 1) print ""; printf "# layer: %s\n# source: %s\n\n", L[i], FILENAME }
+    }
+    /^## / { skip = ($0 == ENVIRON["RH"]) }
+    skip && !entries { next }
+    /^- / {
+      class = "read"; from = "-"
+      if (skip) class = "retired"
+      else {
+        k = $0
+        sub(ENVIRON["RE"], "", k)
+        if (k in seen) { class = "copy"; from = seen[k] } else seen[k] = L[i]
+      }
+      if (entries) {
+        n++
+        cites = match($0, ENVIRON["RE"]) ? split(substr($0, RSTART), toks, "; ") : 1   # no citation: still one entry read
+        head[n] = class "\t" L[i] "\t" from "\t" cites; bytes[n] = length($0) + 1; text[n] = $0
+        if (class != "copy") cur = n
+        next
+      }
+      if (class == "copy") next
+    }
+    !entries { print; next }
+    /^[ \t]/ && /[^ \t\r\f\v]/ { if (cur) bytes[cur] += length($0) + 1; next }
+    { cur = 0 }
+    END { for (j = 1; j <= n; j++) print head[j] "\t" bytes[j] "\t" text[j] }' "$@"
+}
+
+# potholes_show_union <project> — seed + workflow + project. '# layer:' markers
+# ONLY when >1 layer is present (rc 1 and no output otherwise, so template_show
+# falls back to the single-layer form — byte-identical to pre-#611 output).
+# What is left out (copies, Retired sections) is _potholes_walk's: this is the
+# READ union — retired lines stop costing reads.
 potholes_show_union() {
   local project="$1"
   local -a layers paths
   _potholes_layers_into "$project" layers paths
   [ "${#paths[@]}" -gt 1 ] || return 1
   printf '# === template potholes (layers=%s) ===\n' "$(IFS=,; printf '%s' "${layers[*]}")"
-  LAYERS="${layers[*]}" RH="$POTHOLES_RETIRED_HEADING" RE="$POTHOLES_CITE_TAIL_RE" awk '
-    BEGIN { split(ENVIRON["LAYERS"], L, " ") }
-    FNR == 1 { i++; skip = 0; if (i > 1) print ""; printf "# layer: %s\n# source: %s\n\n", L[i], FILENAME }
-    /^## / { skip = ($0 == ENVIRON["RH"]) }
-    skip { next }
-    /^- / {
-      k = $0
-      sub(ENVIRON["RE"], "", k)
-      if (k in seen) next
-      seen[k] = 1
-    }
-    { print }' "${paths[@]}"
+  _potholes_walk show "${layers[*]}" "${paths[@]}"
+}
+
+# potholes_entries <layer> <path> [<layer> <path>]… (#1359) — one TAB-separated
+# record per bullet, in file order, no field ever empty:
+#   <read|copy|retired> <layer> <the layer a copy repeats, or -> <triggers> <bytes> <text>
+# A trigger is one citation token; bytes are the line, its newline and the indented
+# lines that belong to it. Every row carries its own size: a reader's total is the
+# sum of the `read` rows. It takes paths, not a project, so a caller can ask about
+# any file: `potholes_entries seed <seed> workflow <file>`, then the `copy` rows of
+# `seed`, is the one test for a copy of a seed entry. Pass readable regular files.
+potholes_entries() {
+  local names="" ; local -a files=()
+  while [ "$#" -ge 2 ]; do
+    # an empty file has no line to announce its layer (FNR == 1), so it is left out
+    if [ -s "$2" ]; then names+="${names:+ }$1"; files+=("$2"); fi
+    shift 2
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0       # awk with no file would read stdin
+  LC_ALL=C _potholes_walk entries "$names" "${files[@]}"
+}
+
+# potholes_layer_sizes <project> (#1359) — "<layer> TAB <triggers> TAB <bytes> TAB
+# <path>" for each PRESENT private layer: what the readers load from it.
+# `unreadable` stands in both numbers for a layer that is no readable regular file
+# (the other is measured without it). rc 2, and nothing printed, when the seed is
+# present and cannot be read or awk fails: never a zero (Issue-316). An absent seed
+# is no error: the readers then drop no copies either.
+potholes_layer_sizes() {
+  local -a layers paths args=()
+  local -A triggers=() bytes=()
+  local i ly out sums t b
+  _potholes_layers_into "$1" layers paths
+  for i in "${!layers[@]}"; do
+    if [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ]; then args+=("${layers[i]}" "${paths[i]}")
+    elif [ "${layers[i]}" = seed ]; then return 2; fi
+  done
+  out="$(potholes_entries "${args[@]}")" || return 2
+  sums="$(awk -F'\t' '$1 == "read" { t[$2] += $4; b[$2] += $5 }
+    END { print "workflow", t["workflow"] + 0, b["workflow"] + 0; print "project", t["project"] + 0, b["project"] + 0 }' <<< "$out")" \
+    || return 2
+  while read -r ly t b; do triggers[$ly]="$t" bytes[$ly]="$b"; done <<< "$sums"
+  for i in "${!layers[@]}"; do
+    ly="${layers[i]}"
+    [ "$ly" != seed ] || continue
+    [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ] || { triggers[$ly]=unreadable; bytes[$ly]=unreadable; }
+    printf '%s\t%s\t%s\t%s\n' "$ly" "${triggers[$ly]}" "${bytes[$ly]}" "${paths[i]}"
+  done
 }
 
 # Fixture-list parsers shared by doctor, the suite canary and the leak gate
