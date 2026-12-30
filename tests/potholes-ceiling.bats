@@ -335,3 +335,53 @@ _judge() {
     [ "$POTHOLES_SIZE_TEXT" = "triggers 87 of an invalid ceiling, bytes 27438 of 40000" ]
     [ -z "$POTHOLES_SIZE_OVER$POTHOLES_SIZE_NEAR" ]
 }
+
+# --- what an over-ceiling layer leaves alone -------------------------------------
+
+# _ops: stage one op of each kind on the project layer, then drain them. Every
+# line printed, with the temp root and the commit id made stable.
+_ops() {
+    local a flag old new
+    for a in \
+        "--add|Docs / edit-neighborhood hygiene|- a new line (Issue-1)." \
+        "--amend|- to amend (Issue-21).|- amended (Issue-21; Issue-1)." \
+        "--retire|- to retire (Issue-20).|a check"; do
+        IFS='|' read -r flag old new <<< "$a"
+        bash "$PP" testproj "$ID" "$flag" --layer project "$old" "$new" 2>&1; echo "rc $?"
+    done
+    bash "$PP" testproj "$ID" --apply 2>&1; echo "rc $?"
+}
+_stable() { sed -E -e "s#$DEVAGENT_TMP#TMP#g" -e 's/(committed|status: applied) [0-9a-f]{7,40}/\1 SHA/'; }
+
+@test "over its ceiling, --add, --amend and --retire stage and apply as with none, and as they do today" {
+    potholes_lib
+    seed_project_layer '- to retire (Issue-20).' '- to amend (Issue-21).'
+    local start; start="$(git -C "$DEVDOC_REPO" rev-parse HEAD)"
+    # what promote-potholes.sh printed at 84c0c730, before the ceilings
+    cat > "$BATS_TEST_TMPDIR/today" <<'WANT'
+promote-potholes.sh: staged for Issue-1 (project layer): - a new line (Issue-1).
+rc 0
+promote-potholes.sh: staged amend for Issue-1 (project layer): - to amend (Issue-21). → - amended (Issue-21; Issue-1).
+rc 0
+promote-potholes.sh: staged retire for Issue-1 (project layer): - to retire (Issue-20). → - [Docs / edit-neighborhood hygiene] to retire — mechanised by a check (Issue-20; Issue-1).
+rc 0
+promote-potholes.sh: promote-potholes: 3 op(s) applied for Issue-1 to TMP/devdoc/testproj/templates/potholes.md (project layer) — committed SHA on main (NOT pushed)
+rc 0
+WANT
+    _ops | _stable > "$BATS_TEST_TMPDIR/without"
+    _stable < "$ID/potholes-promotion.md" > "$BATS_TEST_TMPDIR/staging"
+    cp "$PROJ_REG" "$BATS_TEST_TMPDIR/layer"
+    diff "$BATS_TEST_TMPDIR/today" "$BATS_TEST_TMPDIR/without"
+
+    git -C "$DEVDOC_REPO" reset -q --hard "$start"
+    rm -f "$ID/potholes-promotion.md"
+    _toml_add '[project.testproj.paths]' 'potholes_max_triggers = 1' 'potholes_max_bytes = 1'
+    potholes_ceiling_table testproj project
+    potholes_ceiling_max project triggers
+    [ "$POTHOLES_CEILING_MAX" = 1 ]          # the ceiling is live, and the layer is over it
+    [ "$(_size project | cut -d' ' -f1)" -gt 1 ]
+    _ops | _stable > "$BATS_TEST_TMPDIR/with"
+    diff "$BATS_TEST_TMPDIR/without" "$BATS_TEST_TMPDIR/with"
+    diff "$BATS_TEST_TMPDIR/staging" <(_stable < "$ID/potholes-promotion.md")
+    diff "$BATS_TEST_TMPDIR/layer" "$PROJ_REG"
+}

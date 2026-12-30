@@ -493,6 +493,41 @@ potholes_ceiling_judge() {
   case "$POTHOLES_SIZE_TEXT" in *" of "*) ;; *) POTHOLES_SIZE_TEXT+=" (no ceiling)" ;; esac
 }
 
+# potholes_ceiling_report <project> — cleanup's warnings: each private layer above
+# its ceiling, and each ceiling whose value is invalid. Silent, and no path lookup,
+# when no ceiling is set. Always rc 0: a report never decides a close. The lines
+# carry their own rule, because under /devagent:next the agent reads this output
+# and never commands/cleanup.md.
+potholes_ceiling_report() {
+  local project="$1" ly what sizes t b f any=0 failed=0
+  local -A max=()
+  for ly in workflow project; do
+    potholes_ceiling_table "$project" "$ly"
+    for what in triggers bytes; do
+      potholes_ceiling_max "$ly" "$what" || failed=1
+      max[$ly.$what]="$POTHOLES_CEILING_MAX"
+      case "$POTHOLES_CEILING_MAX" in
+        -) ;;
+        invalid) warn "cleanup: $POTHOLES_CEILING_KEY $POTHOLES_CEILING_RULE $POTHOLES_CEILING_GOT; this ceiling is not checked" ;;
+        *) any=1 ;;
+      esac
+    done
+  done
+  if [ "$any" -eq 1 ]; then
+    # in $( ): a path lookup that fails dies, and must end only this capture
+    sizes="$(potholes_layer_sizes "$project")" || { sizes=""; failed=1; }
+    while IFS=$'\t' read -r ly t b f; do
+      [ -n "$ly" ] && [ "${max[$ly.triggers]}${max[$ly.bytes]}" != -- ] || continue
+      if [ "$t" = unreadable ]; then failed=1; continue; fi
+      potholes_ceiling_judge "$t" "${max[$ly.triggers]}" "$b" "${max[$ly.bytes]}"
+      [ -z "$POTHOLES_SIZE_OVER" ] \
+        || warn "cleanup: the pothole register's $ly layer is over its ceiling ($POTHOLES_SIZE_TEXT): a curation is due. For the operator: repeat this line in your report, and do not edit $f in this session"
+    done <<< "$sizes"
+  fi
+  [ "$failed" -eq 0 ] || warn "cleanup: the pothole register's size could not be checked against its ceiling"
+  return 0
+}
+
 # Fixture-list parsers shared by doctor, the suite canary and the leak gate
 # (scripts/lib/post-gate.sh, #966) — ONE grammar. Line 1 is first stripped of
 # a UTF-8 BOM (Windows PowerShell 5.1 writes one; left on, it would hide the
