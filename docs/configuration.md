@@ -1178,7 +1178,9 @@ plugin seed, the shared workflow register and the project's own register. The
 workflow register is named by a global `[paths] potholes_workflow = "<absolute
 path>"` (a per-project `[project.<name>.paths]` value overrides it); it is the
 one key that reads the global table, and it has no plugin fallback, so
-`template list` shows it as its own row. Optional
+`template list` shows it as its own row. `/devagent:draft` and
+`/devagent:improve` do not read the union themselves: `devagent:pothole-matcher`
+reads it in pages and returns the entries that fit (#1358). Optional
 `[project.<name>.paths] potholes_domain_nouns = [...]` lists words the shared
 layer refuses at staging time.
 

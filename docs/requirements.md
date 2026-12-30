@@ -207,7 +207,8 @@ tracker.
   the author's conversation.
 - SR-16: devagent learns from finished issues: it records tagged lessons and
   a layered pothole register that later plans and checks read.
-- SR-17: devagent backs some workflow rules with opt-in Claude Code hooks.
+- SR-17: devagent backs some workflow rules with Claude Code hooks: opt-in ones,
+  and one that is always on and limits only two of its own agents.
 - SR-18: devagent's evidence can be taken at face value: a suite artifact
   records the tree, head, branch and environment it measured in the issue's
   own directory, and (planned) every other evidence artifact does too.
@@ -303,8 +304,10 @@ tracker.
   preconditions that dispose of every stale input, declared load-bearing
   unknowns, the matching potholes and any pending reviewer feedback, and
   records the issue's type and short title for the branch and commit. The
-  planner reads the whole pothole register and the plan says whether it did;
-  after a partial read the matches are marked incomplete (#1355).
+  matching potholes come from a separate agent that reads the whole register,
+  or from the planner's own read where no agent can be started, and the plan
+  says which; after a partial read the matches are marked incomplete, and after
+  two failed matches the plan lists none (#1355, #1358).
   {refines: SR-1}
 - FR-18: When a thinking-class model tier is configured, devagent hands the
   operator's intent to a dispatched planner through `intent.md`, answers its
@@ -330,9 +333,11 @@ tracker.
   rounds: the plan is fixed and checked again, for three rounds plus the
   operator's grants; the step asks the operator at the cap, when a fix
   changes nothing, and at once for a finding that needs an AC or scope
-  change (#929). A first run that did not read the whole pothole register is
-  stopped before it is recorded, and the run that replaces it is a first run
-  again (#1355). {refines: SR-15}
+  change (#929). The potholes that fit come from a separate agent that reads
+  the whole register (#1358). A first run whose match failed twice, whose
+  matched entries could not be read, or whose own read was partial, is stopped
+  before it is recorded, and the run that replaces it is a first run again
+  (#1355). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and asks before it prunes the
   plan to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
@@ -418,8 +423,9 @@ tracker.
   and the model), rejects a garbled report, re-dispatches once, and then
   marks the step stuck. An improve report is linted for its count line and,
   on a re-check, its ledger of the previous bugs, in either context (#929);
-  a first run's report also for the line that says whether the pothole
-  register was read whole (#1355).
+  a first run's report also for the line that says how the pothole register
+  was checked: matched, read whole or not read whole (#1355, #1358). Of these
+  agents only the improver can start another agent, the pothole matcher.
   A review report is linted for its `<B> blocking` count line and a redmr
   report for its Summary count line and tagged findings, each with its
   re-check ledger, in either context (#930).
@@ -839,6 +845,10 @@ tracker.
   source tree, deny a write to the active-project pointer from a pinned
   session except through use, and report untracked files left after ship.
   {refines: SR-17}
+- FR-154: An always-on hook refuses the plan improver and the planner every
+  agent but the pothole matcher, and leaves every other caller alone. It fails
+  open: when it cannot run, only the two agents' instructions hold the limit
+  (#1358). {refines: SR-17}
 
 ### Screening tickets from a shared queue
 
@@ -1176,7 +1186,8 @@ Partly delivered. A requirement here that is not built yet starts with
   and commits to the project's devdoc repository.
 - EI-4: Claude Code plugin host: devagent exposes slash commands and skills,
   dispatches its bound checker agents and a planner as subagents and reads
-  their reports back as text, registers opt-in hooks, declares enable-time
+  their reports back as text, registers opt-in hooks and one that is always
+  on (FR-154), declares enable-time
   config options, and grants itself no Bash call but its own scripts.
 - EI-5: The global config `config.toml`: devagent reads defaults, global
   paths, the transcript archive and one table per project (source and devdoc

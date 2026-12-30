@@ -210,6 +210,7 @@ long-run.bats 20
 longrun-sweep.bats 10
 longrun-wsl.bats 10
 marker-files.bats 2
+matcher-only-guard.bats 3
 mawk-portability.bats 2
 merge-forward-config.bats 26
 merge-forward.bats 87
@@ -236,6 +237,9 @@ portfolio.bats 15
 post-gate-modes.bats 2
 post-gate-names.bats 24
 post-gate.bats 29
+pothole-matcher.bats 1
+pothole-pages-gitbash.bats 1
+pothole-pages.bats 9
 potholes-postcondition.bats 1
 potholes-seed-canary.bats 1
 preship-deferred-parse.bats 101
