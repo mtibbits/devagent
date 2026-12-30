@@ -145,6 +145,19 @@ _disk_folder() {
 # (an argument such as a `/`-leading title must reach it unchanged).
 _disk_mod() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${DISK_PY[@]}" "$@"; }
 
+# _disk_set <N> <module args…>: change <N>.md, exiting 5 when it fails the check
+# and 1 on anything else the module refuses. Call it bare.
+_disk_set() {
+  local n="$1" rc=0
+  shift
+  _disk_mod set "$n.md" "$@" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    4) exit 5 ;;
+    *) exit 1 ;;
+  esac
+}
+
 # _disk_py <mode> [args…]: the renderer below, reading module JSON on stdin.
 _disk_py() {
   MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' DISK_GIT="$DISK_GIT" "$PY" -I -c "$_DISK_PY" "$@"
@@ -559,13 +572,7 @@ cmd_transition() {
   else
     entry="$TA_STAGE: status $t"
   fi
-  rc=0
-  _disk_mod set "$TA_NUM.md" "${args[@]}" --comment "$entry" || rc=$?
-  case "$rc" in
-    0) return 0 ;;
-    4) exit 5 ;;
-    *) exit 1 ;;
-  esac
+  _disk_set "$TA_NUM" "${args[@]}" --comment "$entry"
 }
 
 # --- the list verbs ---------------------------------------------------------
@@ -631,7 +638,7 @@ cmd_state_exists() {
 # link-blocked-by <dir> <N> <blocker>: add <blocker> to <N>'s blocked_by key
 # (#1390). That the blocker exists is not checked: the draft's review is.
 cmd_link_blocked_by() {
-  local value rc=0
+  local value
   [ "$#" -eq 3 ] && _disk_is_num "$2" && _disk_is_num "$3" || _disk_die 1 "usage: link-blocked-by <dir> <N> <blocker>"
   [ "$2" != "$3" ] || _disk_die 1 "link-blocked-by: an issue cannot block itself"
   [ "${#3}" -le 18 ] || _disk_die 1 "link-blocked-by: an issue number has at most 18 digits"
@@ -640,12 +647,7 @@ cmd_link_blocked_by() {
   _disk_parse "$2"
   value="$(printf '%s\n' "$DISK_JSON" | _disk_py blocked-by "$3")" || exit 1
   [ -n "$value" ] || return 0
-  _disk_mod set "$2.md" "blocked_by=$value" || rc=$?
-  case "$rc" in
-    0) return 0 ;;
-    4) exit 5 ;;
-    *) exit 1 ;;
-  esac
+  _disk_set "$2" "blocked_by=$value"
 }
 
 main() {

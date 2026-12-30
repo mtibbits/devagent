@@ -105,9 +105,8 @@ class Entry(NamedTuple):
 
 class Value(NamedTuple):
     key: str
-    line: int
     parts: list     # the value's text, one string per line
-    lines: list     # the numbers of those lines
+    lines: list     # the numbers of those lines; the first is the key's
 
 
 class Block(NamedTuple):
@@ -205,8 +204,8 @@ def _scan(text: str) -> Block | None:
         if key:
             name = KEYS[key.group(1).lower()]
             if name in values:
-                raise Refusal(n, f"a second {name} line; the first is on line {values[name].line}")
-            last = values[name] = Value(name, n, [key.group(2)], [n])
+                raise Refusal(n, f"a second {name} line; the first is on line {values[name].lines[0]}")
+            last = values[name] = Value(name, [key.group(2)], [n])
         elif line[0] in " \t" and last and not BULLET_RE.match(body):
             last.parts.append(body)
             last.lines.append(n)
@@ -239,7 +238,7 @@ def _split(value: Value) -> list[str]:
             out.append(text[start:i].strip())
             start = i + 1
     if depth:
-        raise Refusal(value.line, f"{value.key} has an unclosed parenthesis")
+        raise Refusal(value.lines[0], f"{value.key} has an unclosed parenthesis")
     return out + [text[start:].strip()]
 
 
@@ -288,7 +287,7 @@ def _reason(rest: str) -> tuple[str, str]:
 
 
 def _entries(value: Value, backend: str, repo: str, slug: str) -> list[Entry]:
-    key, line = value.key, value.line
+    key, line = value.key, value.lines[0]
     text = " ".join(value.parts).strip()
     if text.startswith(PLACEHOLDER):
         raise Refusal(line, f"{key} still holds the template's placeholder; write none or a list of references")
@@ -367,14 +366,13 @@ def render(text: str, backend: str = "", repo: str = "", slug: str = "", links: 
         lines.pop()
     cr = "\r" if lines[block.heading - 1].endswith("\r") else ""
     drop: set[int] = set()
-    swap: dict[int, str] = {}
     keep = blocked[0].form == "none"
     if not keep:
         first, *more = block.values[BLOCKED].lines
         drop.update(more)
         stay = [e.ref for e in blocked if not (links and e.number)]
         keep = bool(stay)
-        swap[first] = NOT_LINKED + ", ".join(stay) + cr
+        lines[first - 1] = NOT_LINKED + ", ".join(stay) + cr
     moved = []
     if NOT in block.values:
         at = block.values[NOT].lines
@@ -386,7 +384,7 @@ def render(text: str, backend: str = "", repo: str = "", slug: str = "", links: 
     out: list[str] = []
     for n, line in enumerate(lines, start=1):
         if n not in drop:
-            out.append(swap.get(n, line))
+            out.append(line)
         if not moved or n != home:
             continue
         if out and out[-1].strip(BLANK) and (keep or block.related):

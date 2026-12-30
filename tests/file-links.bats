@@ -184,10 +184,10 @@ _states() { printf '%s\n' "$@" | diff - <(sed '1,/^\[blocked_by\]$/d' "$CAP/file
 # _lines <line>...: stderr, without the leak gate's own lines.
 _lines() { printf '%s\n' "$@" | diff - <(grep -v '^post-gate: ' <<<"$stderr"); }
 
-# _shim <words>: a python3 that fails when its arguments hold <words>.
+# _shim <words> [<stderr line>]: a python3 that fails when its arguments hold <words>.
 _shim() {
   mkdir -p "$BATS_TEST_TMPDIR/bin"
-  printf '%s\n' '#!/usr/bin/env bash' "case \"\$*\" in *'$1'*) exit 1 ;; esac" \
+  printf '%s\n' '#!/usr/bin/env bash' "case \"\$*\" in *'$1'*) [ -z '${2:-}' ] || echo '${2:-}' >&2; exit 1 ;; esac" \
     "exec \"$(command -v python3)\" \"\$@\"" > "$BATS_TEST_TMPDIR/bin/python3"
   chmod +x "$BATS_TEST_TMPDIR/bin/python3"
 }
@@ -243,11 +243,7 @@ $TAIL"
 
 @test "a reader that cannot run files nothing" {
   _draft '## Dependencies' 'Blocked by: none'
-  mkdir -p "$BATS_TEST_TMPDIR/bin"
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "case \"\$*\" in *deps-block.py*) echo 'Traceback $FG_SENTINEL' >&2; exit 1 ;; esac" \
-    "exec \"$(command -v python3)\" \"\$@\"" > "$BATS_TEST_TMPDIR/bin/python3"
-  chmod +x "$BATS_TEST_TMPDIR/bin/python3"
+  _shim deps-block.py "Traceback $FG_SENTINEL"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" _file
   _stopped 'file.sh: cannot check the ## Dependencies block (deps-block.py exit 1); nothing was filed'
   [ ! -e "$CAP/filed.toml" ]

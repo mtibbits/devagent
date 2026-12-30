@@ -25,6 +25,8 @@ source "${SCRIPT_DIR}/lib/deps.sh"
 # #1055: the best-effort devDoc commit of the filed capture (needs io.sh's warn).
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../lib/io.sh"
+# shellcheck source=scripts/lib/issue-source.sh
+source "${SCRIPT_DIR}/../lib/issue-source.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../lib/devdoc-repo.sh"
 # #965: the operator questions of the capture (question_present, question_list,
@@ -254,6 +256,11 @@ backend_kind() {
   [[ ! "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" -ef "$(plugin_root)/scripts/issue/disk.sh" ]] || gate_exempt=1
 }
 
+# push_gate_open: may this run write to the tracker? (spec §8)
+push_gate_open() {
+  [[ "${gate_exempt}" -eq 1 || "${DEVAGENT_PERMISSION_PUSH_MR:-false}" == true || "${YES}" -eq 1 ]]
+}
+
 # links_only (#1390): write the links filed.toml still holds as pending or failed,
 # then exit. It sends recorded issue numbers alone, so draft.md is never opened and
 # none of a filing's checks of it run. DEVAGENT_ISSUE_BACKEND and DEVAGENT_REPO_*
@@ -289,12 +296,12 @@ links_only() {
   [[ ! -e "${pending}" ]] || echo "file.sh: capture ${SLUG} also has a .pending marker: the last filing may not have finished; retrying the links of ${backend}:${label}#${issue}, the one filed.toml records" >&2
 
   : "${DEVAGENT_ISSUE_BACKEND_DIR:=$(plugin_root)/scripts/issue}"
+  config_prime_all   # one read for the lookups below
   _proj="$(trust_project_for_devdoc "${DEVAGENT_DEVDOC_DIR:-}")"
   backend_kind
   if [[ "${is_disk}" -eq 1 ]]; then
     # The record never names the folder, so the owner's config does.
-    section=issue_source folder=""
-    [[ "${side}" != fork ]] || section=issue_source_fork
+    section="$(issue_source_section "${side}")" folder=""
     if [[ -n "${_proj}" ]] && issue_backend_is_disk "$(config_get_project_field "${_proj}" "${section}.backend" 2>/dev/null || true)"; then
       folder="$(config_get_project_field "${_proj}" "${section}.repo" 2>/dev/null || true)"
     fi
@@ -307,7 +314,7 @@ links_only() {
   backend_script="${DEVAGENT_ISSUE_BACKEND_DIR}/${backend}.sh"
   [[ -x "${backend_script}" ]] || { echo "backend not executable: ${backend_script}" >&2; exit 3; }
 
-  if [[ "${gate_exempt}" -ne 1 && "${DEVAGENT_PERMISSION_PUSH_MR:-false}" != true && "${YES}" -ne 1 ]]; then
+  if ! push_gate_open; then
     printf -v a ', #%s' "${todo[@]}"
     cat >&2 <<EOF
 Permission gate: push_mr=${DEVAGENT_PERMISSION_PUSH_MR:-false}
@@ -325,7 +332,6 @@ EOF
   fi
 
   deps_link_all "${backend_script}" "${repo}" "${issue}" "${SLUG}" "${filed}" "${todo[@]}"
-  rm -f -- "${cap_dir}/.filed.toml.tmp"
   commit_capture "devdoc: links of ${SLUG} (${label}#${issue})"
   [[ "${DEPS_LINKS_OPEN}" -eq 0 ]] || exit 3
   exit 0
@@ -391,6 +397,8 @@ trust_entry_check_devdoc "capture/file" "${DEVAGENT_DEVDOC_DIR:-}"
 # read through permission_value; no owner → no commit. Best effort: a failure
 # prints one warning and changes no exit code — the tracker issue already exists.
 commit_capture() {
+  # What a killed state write left (#1390); the commit takes the whole folder.
+  [[ ! -e "${cap_dir}/.filed.toml.tmp" ]] || rm -f -- "${cap_dir}/.filed.toml.tmp"
   [[ -n "${_proj}" && "$(permission_value "${_proj}" commit_devdoc)" == true ]] || return 0
   devdoc_commit_dir "${DEVAGENT_DEVDOC_DIR}" "${cap_dir}" - "$1" || true
 }
@@ -540,7 +548,7 @@ done <<<"${DEPS_ROWS}"
 [[ "${TRUST_HOST:-0}" != 1 && ("${_shape}" == github || "${_shape}" == disk) ]] || _links=()
 
 gate="${DEVAGENT_PERMISSION_PUSH_MR:-false}"
-if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
+if ! push_gate_open; then
   # #1101 D7: the labels: line prints only when tiers.toml exists, so a capture
   # without one gets a byte-identical plan.
   _labels_line=""
@@ -694,9 +702,7 @@ if [[ "${_render}" -eq 1 ]]; then
   }
   trap 'rm -f -- "${_body_tmp}"' EXIT
   _rc=0
-  _render_args=("${draft}" "${SLUG}" "${backend}" "${repo}" "${_body_tmp}")
-  [[ "${#_links[@]}" -eq 0 ]] || _render_args+=(--links)
-  deps_render "${_render_args[@]}" || _rc=$?
+  deps_render "${draft}" "${SLUG}" "${backend}" "${repo}" "${_body_tmp}" ${_links[0]:+--links} || _rc=$?
   [[ "${_rc}" -eq 0 ]] || {
     echo "file.sh: cannot write the issue body (deps-block.py exit ${_rc}); nothing was filed" >&2
     exit 3
@@ -711,7 +717,7 @@ fi
 
 _rc=0
 issue_num="$("${backend_script}" create "${repo}" "${title}" "${body}" ${_label_args[@]+"${_label_args[@]}"})" || _rc=$?
-[[ -z "${_body_tmp}" ]] || rm -f -- "${_body_tmp}"
+[[ -z "${_body_tmp}" ]] || { rm -f -- "${_body_tmp}"; trap - EXIT; }
 if [[ "${_rc}" -ne 0 ]]; then
   [[ "${is_disk}" -eq 1 ]] || exit "${_rc}"
   # #1009: disk.sh exits 1 or 2 only when it wrote no issue file (a folder
@@ -795,7 +801,6 @@ printf '%s\n' "${url}"
 # #1390: the links, after the URL, so a kill among them does not lose it.
 [[ "${#_links[@]}" -eq 0 ]] || \
   deps_link_all "${backend_script}" "${_link_repo}" "${issue_num}" "${SLUG}" "${filed}" "${_links[@]}"
-rm -f -- "${cap_dir}/.filed.toml.tmp"   # what a killed state write left; the commit takes the folder
 
 # #1055: commit the filed capture's folder alone, AFTER the URL is on stdout (a
 # kill during the bounded lock wait loses only this commit).
