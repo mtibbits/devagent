@@ -74,9 +74,10 @@ _devdoc_rel() {
 # reconcile's and the step-7 copy's output, and any hand edit riding with
 # them). THE ONE DEFINITION OF THE OWNED SET — a new owned path joins here.
 # rc 1 outside a repo; rc 2 when the issue dir is outside the repo holding
-# devdoc_dir.
+# devdoc_dir; rc 3 when `git status` failed (#1056): which files changed is then
+# unknown and DEVDOC_OWNED is not usable, never the set without them.
 devdoc_owned_pathspecs() {
-    local devdoc_dir="$1" issue_dir="$2" top rel spec name
+    local devdoc_dir="$1" issue_dir="$2" top rel spec name st
     DEVDOC_OWNED=()
     top="$(devdoc_repo_top "$devdoc_dir")" || return 1
     rel="$(_devdoc_rel "$top" "$issue_dir")" || return 2
@@ -85,9 +86,8 @@ devdoc_owned_pathspecs() {
     for name in WBS.md WBS-ownership.jsonl; do
         if rel="$(_devdoc_rel "$top" "$devdoc_dir/$name")"; then
             spec=":(top,literal)$rel"
-            if [ -n "$(devdoc_git_ro -C "$top" status --porcelain -- "$spec")" ]; then
-                DEVDOC_OWNED+=("$spec")
-            fi
+            st="$(devdoc_git_ro -C "$top" status --porcelain -- "$spec")" || return 3
+            if [ -n "$st" ]; then DEVDOC_OWNED+=("$spec"); fi
         fi
     done
 }
