@@ -509,7 +509,8 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     mv "$SYNC_ORIGIN" "$R/gone.git"
     sync_run "$SYNC_B_DOC" Issue-7 30
     [ "$SYNC_REASON" = fetch-failed ]; [ "$SYNC_OUTCOME" != pushed ]
-    [[ "$SYNC_LINE" == *"the fetch failed (git ls-remote exited 128)"* ]]
+    [[ "$SYNC_LINE" == *"the fetch failed (git ls-remote exited 128"* ]]
+    [[ "$SYNC_LINE" == *"exited 128: "* ]]                           # #843: git's own text follows
     _leg b                                                           # b: behind, the ref-lock race
     export DEVAGENT_GIT; DEVAGENT_GIT="$(sync_git_wrapper "$R/b/w" fetch-race)"
     sync_run "$SYNC_B_DOC" Issue-7 30
@@ -523,6 +524,8 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     sync_run "$SYNC_B_DOC" Issue-7 30
     [ "$SYNC_REASON" = fetch-failed ]
     [[ "$SYNC_LINE" == *"the fetch failed (git fetch exited 128)"* ]]
+    run cat "$SYNC_ERR"
+    [[ "$output" != *"synthetic fetch failure"* ]]                   # #843: the retry drops git's text
     [ "$(_calls "$R/d/w" fetch)" = 2 ]
     _leg e; DEVAGENT_GIT="$(sync_git_wrapper "$R/e/w" slow:ls-remote=3)"
     sync_run "$SYNC_B_DOC" Issue-7 2

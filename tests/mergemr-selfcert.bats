@@ -453,6 +453,20 @@ load 'helpers/mergemr'
     done
 }
 
+@test "#843 a failed object fetch prints nothing of git's" {
+    local clone="$DEVAGENT_TMP/clone-843"
+    _req "[\"$GBT\"]"
+    _sc_put "$WF" 'on: push'
+    _sc_head
+    _sc_origin
+    git clone -q --single-branch -b main "file://$SC_ORIGIN" "$clone"
+    _set source_dir "$clone"
+    load 'helpers/devdoc-sync'
+    DEVAGENT_GIT="$(sync_git_wrapper "$DEVAGENT_TMP/w" fail:fetch:1)" run "$MM" "$TEST_PROJECT" </dev/null
+    grep -qx fetch "$DEVAGENT_TMP/w/calls"
+    [[ "$output" != *"synthetic fetch failure"* ]]
+}
+
 # The entry check and the diff must read an entry the same way: literally. A form git
 # would otherwise read as pathspec magic names a path for one and nothing for the other.
 @test "#1097 selfcert: a required_checks_paths entry written as pathspec magic names no path: it stops \"unknown\", never matching nothing" {

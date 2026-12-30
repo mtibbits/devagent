@@ -56,6 +56,26 @@ _relint() { run --separate-stderr "$S/dispatch-lint.sh" "$D/analysis/$TODAY-impr
   [ "$output" = "run=1 rounds=0 allowance=3" ]
 }
 
+@test "#1358 a report whose matcher failed twice is retired like a partial read" {
+  export DEVAGENT_UNATTENDED=1
+  local why='the matcher failed twice: wrong-code bad-line'
+  PART="Pothole register: not read whole: $why" _partial 1
+  _retire
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+  [ "$output" = "$D/analysis/rejected/$TODAY-improve-run1-retired1.md" ]
+  _stuck "the pothole register was not read whole ($why): clear the cause, see $output"
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+  grep -qF "($why): clear the cause" "$D/STUCK"
+  _status
+  [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ]
+  # The entry names this case, and the lint would not take an unfilled reason.
+  tr -s '[:space:]' ' ' < "$PLUGIN_ROOT/commands/improve.md" | grep -qF 'or the matcher failed twice'
+  REG='Pothole register: not read whole: the matcher failed twice: <reason>' \
+    _rep "$D/analysis/$TODAY-improve-run1.candidate.md" subagent 2
+  run "$S/dispatch-lint.sh" "$D/analysis/$TODAY-improve-run1.candidate.md" subagent --class improve --kind full
+  [ "$status" -eq 1 ]
+}
+
 @test "#1355 unattended, the partial stop leaves a STUCK with the reason, and after unstuck the next run is first" {
   export DEVAGENT_UNATTENDED=1
   _partial 1

@@ -47,3 +47,16 @@ _advance_origin() {   # push one upstream commit so origin/main is ahead of all_
     ( cd "$SOURCE_DIR" && git log --oneline dev/all-prs ) | grep -q "feat: x"
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
 }
+
+@test "#843 a hung pre-flight fetch does not hang mergetoall" {
+    load 'helpers/devdoc-sync'
+    local hang; hang="$(sync_git_wrapper "$DEVAGENT_TMP/hang" slow:fetch=30)"
+    local t0=$SECONDS
+    DEVAGENT_GIT="$hang" DEVAGENT_FETCH_TIMEOUT=2 \
+        run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    local took=$((SECONDS - t0))
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"fetch of 'origin' failed (timed out after 2s"* ]]
+    [ "$took" -lt 15 ]
+    ( cd "$SOURCE_DIR" && git log --oneline dev/all-prs ) | grep -q "feat: x"
+}

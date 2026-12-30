@@ -192,6 +192,7 @@ _advance() {
     grep -q '^upstream: (unreachable)$' "$(_art)"
     [[ "$output" == *"recording upstream: (unreachable)"* ]]
     [[ "$output" == *"git ls-remote exited"* ]]
+    [[ "$output" == *"does not appear to be a git repository"* ]]                 # #843: git's own text
 }
 
 @test "#660 AC2: a hung fetch is cut off by DEVAGENT_FETCH_TIMEOUT and recorded (unreachable)" {

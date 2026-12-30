@@ -207,7 +207,8 @@ tracker.
   the author's conversation.
 - SR-16: devagent learns from finished issues: it records tagged lessons and
   a layered pothole register that later plans and checks read.
-- SR-17: devagent backs some workflow rules with opt-in Claude Code hooks.
+- SR-17: devagent backs some workflow rules with Claude Code hooks: opt-in ones,
+  and one that is always on and limits only two of its own agents.
 - SR-18: devagent's evidence can be taken at face value: a suite artifact
   records the tree, head, branch and environment it measured in the issue's
   own directory, and (planned) every other evidence artifact does too.
@@ -276,7 +277,9 @@ tracker.
 - FR-12: devagent records that one issue depends on another, refuses a
   self-dependency or a cycle, and lists a project's dependency graph. Ship
   warns about unmerged dependencies, and refuses on request. Either issue
-  may be named by a bare number, including one not yet pulled.
+  may be named by a bare number, including one not yet pulled. A read-only
+  check says, by the merge step's own rule, whether each dependency of an
+  issue is satisfied, waiting or could not be read.
   {refines: SR-1}
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a
@@ -296,13 +299,16 @@ tracker.
   {refines: SR-1}
 - FR-16: Before drafting, devagent re-derives the issue's named inputs at
   HEAD: whether the checkout is behind its base, which named files exist, and
-  what changed since the issue was filed. {refines: SR-1}
+  what changed since the issue was filed. The fetch behind the first has a time
+  limit, and an expired one is recorded as a failed fetch. {refines: SR-1}
 - FR-17: The draft step writes the implementation plan `imPlan.md`, with
   preconditions that dispose of every stale input, declared load-bearing
   unknowns, the matching potholes and any pending reviewer feedback, and
   records the issue's type and short title for the branch and commit. The
-  planner reads the whole pothole register and the plan says whether it did;
-  after a partial read the matches are marked incomplete (#1355).
+  matching potholes come from a separate agent that reads the whole register,
+  or from the planner's own read where no agent can be started, and the plan
+  says which; after a partial read the matches are marked incomplete, and after
+  two failed matches the plan lists none (#1355, #1358).
   {refines: SR-1}
 - FR-18: When a thinking-class model tier is configured, devagent hands the
   operator's intent to a dispatched planner through `intent.md`, answers its
@@ -314,7 +320,9 @@ tracker.
 - FR-19: The spike step, when the issue flags it, runs each load-bearing
   unknown in a throwaway worktree, records a verified, falsified or
   inconclusive verdict with evidence, and always removes the worktree. A
-  falsified core bet sends the issue back to drafting. {refines: SR-1}
+  falsified core bet sends the issue back to drafting. Its baseline fetch
+  follows FR-24's rules for the time limit and for a failed fetch.
+  {refines: SR-1}
 - FR-20: The scope step appends a scope evaluation to the plan (in and out
   of scope, size, ambiguities, preconditions, success criteria). It holds the
   issue with a proposed split when production, or production plus tests, is
@@ -328,9 +336,11 @@ tracker.
   rounds: the plan is fixed and checked again, for three rounds plus the
   operator's grants; the step asks the operator at the cap, when a fix
   changes nothing, and at once for a finding that needs an AC or scope
-  change (#929). A first run that did not read the whole pothole register is
-  stopped before it is recorded, and the run that replaces it is a first run
-  again (#1355). {refines: SR-15}
+  change (#929). The potholes that fit come from a separate agent that reads
+  the whole register (#1358). A first run whose match failed twice, whose
+  matched entries could not be read, or whose own read was partial, is stopped
+  before it is recorded, and the run that replaces it is a first run again
+  (#1355). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and asks before it prunes the
   plan to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
@@ -343,7 +353,11 @@ tracker.
 
 - FR-24: The branch step cuts the issue branch from the project's baseline,
   or from a per-issue baseline override, with a prefix from the issue's
-  type, and fails without a branch when an override does not resolve. On a
+  type, and fails without a branch when an override does not resolve. The
+  baseline fetch has a time limit and never prompts; when it fails or expires,
+  the step fails without a branch if the clone lacks the baseline ref, and
+  otherwise uses the last-known commit and, unless the remote confirms it as
+  current, warns that it may be behind. On a
   re-run with a recorded branch and no recorded worktree, it checks that
   branch out unchanged, and fails without a branch when the recorded branch
   is missing locally. Without a worktree, either checkout fails, with nothing
@@ -416,8 +430,9 @@ tracker.
   and the model), rejects a garbled report, re-dispatches once, and then
   marks the step stuck. An improve report is linted for its count line and,
   on a re-check, its ledger of the previous bugs, in either context (#929);
-  a first run's report also for the line that says whether the pothole
-  register was read whole (#1355).
+  a first run's report also for the line that says how the pothole register
+  was checked: matched, read whole or not read whole (#1355, #1358). Of these
+  agents only the improver can start another agent, the pothole matcher.
   A review report is linted for its `<B> blocking` count line and a redmr
   report for its Summary count line and tagged findings, each with its
   re-check ledger, in either context (#930).
@@ -450,7 +465,8 @@ tracker.
   as a draft when the project or the issue asks, and, when permitted, commits
   the issue's devDoc folder alone. Each push and code-backend call has a time
   limit: an expired branch push or MR creation stops ship and says so, and the
-  latter says that the MR may exist.
+  latter says that the MR may exist. The fork-first check's fetches have one
+  too, and an expired one only warns.
   {refines: SR-1}
 - FR-41: devagent resolves each step's model from the per-issue marker, then
   a per-step override, then the step class's tier, then the default tier,
@@ -472,7 +488,8 @@ tracker.
   CI marks it stuck with the failing line, and so does an MR that was closed
   unmerged, with the reason. While CI is unfinished or unreadable it marks
   nothing and exits with a code of its own. Its optional push of that branch
-  has a time limit, and an expired push counts as a failed one: a warning.
+  has a time limit, and an expired push counts as a failed one: a warning. So
+  does its fetch of the base branch.
   It does not close the PR. {refines: SR-1}
 - FR-44: The mergemr step merges the PR only when the project's merge
   permission is exactly `true` and only at the head preship verified, or at a head
@@ -840,6 +857,10 @@ tracker.
   source tree, deny a write to the active-project pointer from a pinned
   session except through use, and report untracked files left after ship.
   {refines: SR-17}
+- FR-154: An always-on hook refuses the plan improver and the planner every
+  agent but the pothole matcher, and leaves every other caller alone. It fails
+  open: when it cannot run, only the two agents' instructions hold the limit
+  (#1358). {refines: SR-17}
 
 ### Screening tickets from a shared queue
 
@@ -1178,7 +1199,8 @@ Partly delivered. A requirement here that is not built yet starts with
   and commits to the project's devdoc repository.
 - EI-4: Claude Code plugin host: devagent exposes slash commands and skills,
   dispatches its bound checker agents and a planner as subagents and reads
-  their reports back as text, registers opt-in hooks, declares enable-time
+  their reports back as text, registers opt-in hooks and one that is always
+  on (FR-154), declares enable-time
   config options, and grants itself no Bash call but its own scripts.
 - EI-5: The global config `config.toml`: devagent reads defaults, global
   paths, the transcript archive and one table per project (source and devdoc

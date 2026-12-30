@@ -173,10 +173,11 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "#1220 the record check accepts a skill-fork PASS without SubagentHandback and rejects path or session-id labels, a PASS without Read, and a pass_rate that does not match the runs" {
+@test "#1220 the record check accepts a PASS without SubagentHandback and rejects path or session-id labels, a PASS without Read, and a pass_rate that does not match the runs" {
   # Synthetic records through the same helper the baseline test uses. The rc-2
   # core-* skill fork runs as an interactive background child yet gets no
-  # SubagentHandback (measured at #1220, U3); an Agent-tool dispatch must have it.
+  # SubagentHandback (measured at #1220, U3). An Agent-tool dispatch gets it in some
+  # sessions and not in others since CC 2.1.347 (#1358), so it is recorded, not required.
   run python3 - "$BATS_TEST_DIRNAME/helpers" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -195,8 +196,8 @@ fork = run(dispatch="skill-fork", resolved_tools=["Bash", "Read", "ToolSearch"])
 errs = []
 fork_errs = check(base(fork))
 if fork_errs: errs.append(f"skill-fork PASS rejected: {fork_errs}")
-if not check(base(run(resolved_tools=["Bash", "Read", "ToolSearch"]))):
-    errs.append("Agent-tool PASS without SubagentHandback accepted")
+agent_errs = check(base(run(resolved_tools=["Bash", "Read", "ToolSearch"])))
+if agent_errs: errs.append(f"Agent-tool PASS without SubagentHandback rejected: {agent_errs}")
 # Every label below is fabricated; none comes from a real run.
 for label in (r"C:\Users\x\.claude\projects\p\s.jsonl", "host 00000000-0000-4000-8000-000000000000",
               "/home/x/raw/run"):
@@ -210,6 +211,60 @@ if not check({"runs": [run()], "pass_rate": {"linux": ""}}):
     errs.append("pass_rate value that is not n/m accepted")
 if errs:
     sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "#1358 the record check takes the expected tools from each agent's own tools: line and validates agent_probe" {
+  run python3 - "$BATS_TEST_DIRNAME/helpers" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from smoke_rung_record import check
+BASE = ["Bash", "Read", "ToolSearch", "SubagentHandback"]
+def errs(agent, tools=(), verdict="PASS", **kw):
+    r = {"host": "linux", "mode": "interactive", "cc_version": "2.1.358", "agent_type": agent,
+         "request_shape": "background", "resolved_tools": BASE + list(tools), "tool_payload_chars": 1,
+         "first_call_tokens": 1, "verdict": verdict, "evidence": "#1358 synthetic"}
+    r.update(kw)
+    return check({"runs": [r], "pass_rate": {"linux": "1/1"}})
+good = {"matcher": "started", "general_purpose": "refused"}
+imp, dra, red = ("devagent:" + n for n in ("plan-improver", "plan-drafter", "redteam-reviewer"))
+bad = []
+for label, got in {
+    "a true planner record": errs(dra, ["Write", "Edit", "Agent"], agent_probe=good),
+    "a true improver record": errs(imp, ["Agent"], agent_probe=good),
+    "a failed run that says so": errs(imp, ["Agent"], "FAIL", agent_probe={**good, "general_purpose": "started"}),
+}.items():
+    if got: bad.append(f"{label} is refused: {got}")
+for label, got in {
+    "general_purpose started": errs(imp, ["Agent"], agent_probe={**good, "general_purpose": "started"}),
+    "matcher not started": errs(imp, ["Agent"], agent_probe={**good, "matcher": "not started"}),
+    "an unknown value": errs(imp, ["Agent"], "FAIL", agent_probe={**good, "matcher": "yes"}),
+    "a missing key": errs(imp, ["Agent"], agent_probe={"matcher": "started"}),
+    "a probe that is no object": errs(imp, ["Agent"], agent_probe="started"),
+    "a probe of an agent without the Agent tool": errs(red, agent_probe=good),
+    "the red-team reviewer with Write": errs(red, ["Write"]),
+    "the red-team reviewer with Agent": errs(red, ["Agent"]),
+    "the improver with Skill": errs(imp, ["Agent", "Skill"]),
+    "the improver with Write": errs(imp, ["Write"]),
+    "the planner with NotebookEdit": errs(dra, ["NotebookEdit"]),
+    "an agent that does not exist, with Agent": errs("devagent:no-such-agent", ["Agent"]),
+}.items():
+    if not got: bad.append(f"{label} is accepted")
+if bad: sys.stderr.write("\n".join(bad) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "#1358 the disallowed-tools-enforced rung probes the two agents that have the Agent tool" {
+  run python3 - "$SMOKE" <<'PY'
+import json, sys
+r = {r["id"]: r for r in json.load(open(sys.argv[1], encoding="utf-8"))["rungs"]}["disallowed-tools-enforced"]
+errs = [f"{k} lacks {w!r}" for k, words in {
+    "target": ["plan-drafter", "#1358"],
+    "procedure": ["devagent:pothole-matcher", "general-purpose", "agent_probe"],
+    "expected": ["matcher-only-guard.sh", "own tools: line"]}.items() for w in words if w not in r[k]]
+if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
 PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }

@@ -394,6 +394,7 @@ _recheck() { run --separate-stderr LINT "$D/r.md" subagent --class improve --kin
 
 WHOLE='Pothole register: read whole, 3 entries'
 PART='Pothole register: not read whole: the Read was refused'
+MATCH='Pothole register: matched, 41 of 477 entries, every page returned, sha256 0123456789ab'
 TWO='2 bugs, 2 side-effects, 1 ambiguity'
 
 _full() { run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full "$@"; }
@@ -415,7 +416,8 @@ _pass() {
         REG=none _imp "$ctx" "$TWO" 2 > "$D/r.md"
         run --separate-stderr LINT "$D/r.md" "$ctx" --class improve --kind full
         _regrej "$ctx"
-        # The reject text is the re-dispatch's nudge: it holds both forms.
+        # The reject text is the re-dispatch's nudge: it holds every form.
+        [[ "$stderr" == *"'Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>'"* ]]
         [[ "$stderr" == *"'Pothole register: read whole, <N> entries'"* ]]
         [[ "$stderr" == *"'Pothole register: not read whole: <reason>'"* ]]
         [[ "$stderr" == *"outside any code fence"* ]]
@@ -427,6 +429,10 @@ _pass() {
     _full; _regrej whole+whole
     REG="$WHOLE"$'\n'"$PART" _imp subagent "$TWO" 2 > "$D/r.md"
     _full; _regrej whole+partial
+    REG="$MATCH"$'\n'"$WHOLE" _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _regrej matched+whole
+    REG="$MATCH"$'\n'"$PART" _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _regrej matched+partial
 }
 
 @test "class improve: a register line outside ## Summary is rejected (#1355)" {
@@ -446,6 +452,7 @@ _pass() {
         'Pothole register: read whole, <N> entries'
         'Pothole register: not read whole: <reason>'
         'Pothole register: not read whole: <reason>  '
+        'Pothole register: not read whole: the matcher failed twice: <reason>'
         'Pothole register: not read whole: '
         'Pothole register: not read whole:'
         "- $WHOLE"
@@ -458,7 +465,7 @@ _pass() {
         _full; _regrej "$reg"
     done
     # The last leg is found as two claims, one of them valid.
-    [[ "$stderr" == *'(found 2 inside, 1 in one of the two forms, 0 outside)'* ]]
+    [[ "$stderr" == *'(found 2 inside, 1 in one of the three forms, 0 outside)'* ]]
 }
 
 @test "class improve: the read-whole form passes and prints bugs=B only (#1355)" {
@@ -475,11 +482,41 @@ _pass() {
     REG="$PART" _imp subagent "$TWO" 2 > "$D/r.md"
     _full; _pass 'bugs=2 register=partial'
     _full --adopted; _pass 'bugs=2 register=partial'
-    # A quoted tool error starts with "<"; only the bare placeholder is no reason.
+    # A quoted tool error starts with "<"; only the unfilled placeholder is no reason.
     local reason
-    for reason in '<tool_use_error>File content exceeds the limit</tool_use_error>' '<reason> was refused' 'x'; do
+    for reason in '<tool_use_error>File content exceeds the limit</tool_use_error>' 'the matcher failed twice: wrong-code' 'x'; do
         REG="Pothole register: not read whole: $reason" _imp subagent "$TWO" 2 > "$D/r.md"
         _full; _pass 'bugs=2 register=partial' || { echo "leg: $reason" >&2; false; }
+    done
+}
+
+@test "class improve: the matched form passes and prints bugs=B only (#1358)" {
+    local reg
+    for reg in "$MATCH" "$MATCH  " "${MATCH/41 of 477/0 of 477}" "${MATCH/41 of 477/477 of 477}" "${MATCH/41 of 477/9 of 10}"; do
+        REG="$reg" _imp subagent "$TWO" 2 > "$D/r.md"
+        _full; _pass 'bugs=2' || { echo "leg: $reg" >&2; false; }
+    done
+}
+
+@test "class improve: a near-miss of the matched form is rejected (#1358)" {
+    local reg
+    local -a legs=(
+        "${MATCH}c"                              # 13 digits
+        "${MATCH%b}"                             # 11
+        "${MATCH/0123456789ab/0123456789AB}"
+        "${MATCH%, sha256*}"
+        "${MATCH/41 of 477/478 of 477}"
+        "${MATCH/41 of 477/10 of 9}"
+        "${MATCH/41 of 477/041 of 477}"
+        "${MATCH/41 of 477/0 of 0}"
+        "${MATCH/every page/each page}"
+        "$MATCH."
+        "- $MATCH"
+        'Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>'
+    )
+    for reg in "${legs[@]}"; do
+        REG="$reg" _imp subagent "$TWO" 2 > "$D/r.md"
+        _full; _regrej "$reg"
     done
 }
 

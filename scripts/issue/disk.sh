@@ -618,7 +618,7 @@ cmd_issue_list() {
   printf '%s\n' "$DISK_JSON" | _disk_py issue-list "$DISK_IP"
 }
 
-# state-class <dir> <N>: `<class>` TAB `<reason>` for the merge step: the
+# state-class <dir> <N>: `<class>` TAB `<reason>` for a dependency check: the
 # shared rule with no in-progress status (as github's gh_class("")), so an
 # open issue is `open`; the reason is never empty.
 cmd_state_class() {

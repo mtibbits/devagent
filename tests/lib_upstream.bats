@@ -215,6 +215,7 @@ _argv660() {   # a git that records its argv ELEMENT-delimited (register Issue-5
     upstream_branch_tip "$REPO" main 5
     [ "$UPSTREAM_TIP" = "(unreachable)" ]
     [[ "$UPSTREAM_TIP_WHY" == "git ls-remote exited "* ]]
+    [[ "$UPSTREAM_TIP_WHY" == *"does not appear to be a git repository"* ]]      # #843: git's own text
 }
 
 @test "#660 upstream_branch_tip: a hung fetch is cut off at the bound and reported as timed out" {
@@ -350,4 +351,169 @@ _argv660() {   # a git that records its argv ELEMENT-delimited (register Issue-5
     upstream_branch_tip "$REPO" main 5
     [ "$UPSTREAM_FETCH_RC" = 0 ]
     [ "$(git -C "$REPO" rev-parse refs/remotes/origin/main)" = "$tip2" ]
+}
+
+# ---- #843: the shared fetch helpers ----
+@test "#843 fetch_timeout_resolve, git_err_line and net_capture exist (a 127 must not satisfy the legs below)" {
+    type fetch_timeout_resolve
+    type git_err_line
+    type net_capture
+}
+
+@test "#843 fetch_timeout_resolve: default 30, a set value, and an empty value" {
+    fetch_timeout_resolve
+    [ "$FETCH_TIMEOUT_SECS" = 30 ]
+    DEVAGENT_FETCH_TIMEOUT=7 fetch_timeout_resolve
+    [ "$FETCH_TIMEOUT_SECS" = 7 ]
+    DEVAGENT_FETCH_TIMEOUT="" fetch_timeout_resolve
+    [ "$FETCH_TIMEOUT_SECS" = 30 ]
+}
+
+@test "#843 fetch_timeout_resolve dies on a bad value naming the knob" {
+    type fetch_timeout_resolve
+    local v
+    for v in abc 0 -1 1.5 ' 5' '５'; do
+        DEVAGENT_FETCH_TIMEOUT="$v" run fetch_timeout_resolve
+        echo "row '$v': $status $output"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"DEVAGENT_FETCH_TIMEOUT"* ]]
+        [[ "$output" == *"got '$v'"* ]]
+    done
+}
+
+@test "#843 git_err_line: one line, capped, no blank lines" {
+    git_err_line $'ssh: connect to host h port 22: Connection refused\r\n\nfatal: Could not read from remote repository.\n'
+    [[ "$GIT_ERR_LINE" == *"Connection refused | fatal: Could not read from remote repository."* ]]
+    [[ "$GIT_ERR_LINE" != *$'\r'* ]]
+    local usage; usage="$(printf 'error: unknown option `x'"'"'\n'; for ((i = 0; i < 60; i++)); do printf '    -%d, --option-%d   some usage text\n' "$i" "$i"; done)"
+    git_err_line "$usage"
+    [[ "$GIT_ERR_LINE" == *"unknown option"* ]]
+    [[ "$GIT_ERR_LINE" != *$'\n'* ]]
+    [ "${#GIT_ERR_LINE}" -le 363 ]
+    git_err_line $' \n\t\n'
+    [ -z "$GIT_ERR_LINE" ]
+}
+
+@test "#843 git_err_line keeps the verdict after a long banner" {
+    local banner; banner="$(printf 'WELCOME %.0s' {1..40})"
+    git_err_line "$banner"$'\ngit@h: Permission denied (publickey).\n'
+    [[ "$GIT_ERR_LINE" == "WELCOME "* ]]
+    [[ "$GIT_ERR_LINE" == *"Permission denied (publickey)." ]]
+    banner="$(printf 'WELCOME %.0s' {1..400})"                      # past the 2000 characters read first
+    git_err_line "$banner"$'\ngit@h: Permission denied (publickey).\n'
+    [[ "$GIT_ERR_LINE" == *"Permission denied (publickey)." ]]
+}
+
+@test "#843 git_err_line: a cut inside the last line does not print it twice, and no line keeps its indent" {
+    local a b; a="error: $(printf 'a%.0s' {1..193})" b="Another git process $(printf 'b%.0s' {1..80}) may be stale"
+    git_err_line "$a"$'\n'"$b"
+    [ "$GIT_ERR_LINE" = "$a | $b" ]
+    b="error: $(printf 'c%.0s' {1..300}) END"                       # a long last line gets what the 240 leave, and shows its cut
+    git_err_line $'From /x/y\n'"$b"
+    [ "${#GIT_ERR_LINE}" -ge 240 ]
+    [ "${#GIT_ERR_LINE}" -le 363 ]
+    [[ "$GIT_ERR_LINE" == "From /x/y | error: ccc"*"c…" ]]
+    git_err_line "$b"                                               # so does a single long line
+    [ "$GIT_ERR_LINE" = "${b:0:239}…" ]
+    git_err_line $'error: try running\n  \'git remote prune origin\' to fix it'
+    [ "$GIT_ERR_LINE" = "error: try running | 'git remote prune origin' to fix it" ]
+}
+
+@test "#843 git_err_line removes the user part of a URL" {
+    git_err_line "fatal: unable to access 'https://TOKEN@host/x': 403"
+    [[ "$GIT_ERR_LINE" != *TOKEN* ]]
+    [[ "$GIT_ERR_LINE" == *"https://host/x"* ]]
+    git_err_line "a https://user:SECRET@host/x b https://TOKEN@host/y"
+    [[ "$GIT_ERR_LINE" != *SECRET* ]]
+    [[ "$GIT_ERR_LINE" != *TOKEN* ]]
+    [[ "$GIT_ERR_LINE" == *"https://host/x b https://host/y"* ]]
+    git_err_line "https://host/a@b"
+    [ "$GIT_ERR_LINE" = "https://host/a@b" ]
+}
+
+@test "#843 net_capture: a detached process that keeps the output open does not outlast the bound" {
+    # A pipe capture waits for every holder of the pipe, so a process git leaves behind would
+    # hold the step past the bound (measured at the improve step: 8 s against 2 s).
+    printf '%s\n' '#!/usr/bin/env bash' 'setsid sleep 20 &' 'echo $! > "$DEVAGENT_TMP/holder.pid"' 'echo cause >&2' \
+        > "$DEVAGENT_TMP/holder"
+    chmod +x "$DEVAGENT_TMP/holder"
+    export DEVAGENT_TMP
+    local t0=$SECONDS rc=0
+    net_capture bounded_call 2 "$DEVAGENT_TMP/holder" || rc=$?
+    local took=$((SECONDS - t0))
+    pkill -s "$(cat "$DEVAGENT_TMP/holder.pid")" 2>/dev/null || kill "$(cat "$DEVAGENT_TMP/holder.pid")" 2>/dev/null || true
+    [ "$rc" -eq 0 ]
+    [ "$NET_ERR" = cause ]
+    [ "$took" -lt 10 ]
+}
+
+@test "#843 net_capture: stdout, stderr and the exit code come back apart" {
+    local rc=0
+    net_capture bash -c 'echo out; echo err >&2; exit 7' || rc=$?
+    [ "$rc" -eq 7 ]
+    [ "$NET_OUT" = out ]
+    [ "$NET_ERR" = err ]
+}
+
+@test "#843 upstream_branch_tip, a held ref lock: the reason quotes cannot lock ref" {
+    _origin660
+    local tip; tip="$(_move660)"
+    git -C "$REPO" update-ref -d refs/remotes/origin/main
+    mkdir -p "$REPO/.git/refs/remotes/origin"
+    : > "$REPO/.git/refs/remotes/origin/main.lock"
+    upstream_branch_tip "$REPO" main 5
+    [ "$UPSTREAM_TIP" = "$tip" ]
+    [ "$UPSTREAM_FETCH_RC" = 1 ]
+    [[ "$UPSTREAM_TIP_WHY" == "the refresh fetch exited 1: "* ]]
+    [[ "$UPSTREAM_TIP_WHY" == *"cannot lock ref"* ]]
+}
+
+@test "#843 upstream_branch_tip, an old git: the reason quotes unknown option" {
+    _origin660
+    _move660 >/dev/null
+    printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" fetch "*)' \
+        '  printf "%s\n" "error: unknown option \`no-write-fetch-head'"'"'" "usage: git fetch [<options>]" "" "    -v, --verbose   be more verbose" >&2; exit 129 ;; esac' \
+        'exec git "$@"' > "$DEVAGENT_TMP/old-git"
+    chmod +x "$DEVAGENT_TMP/old-git"
+    DEVAGENT_GIT="$DEVAGENT_TMP/old-git" upstream_branch_tip "$REPO" main 5
+    [[ "$UPSTREAM_TIP_WHY" == "the refresh fetch exited 129: "* ]]
+    [[ "$UPSTREAM_TIP_WHY" == *"unknown option"* ]]
+    [[ "$UPSTREAM_TIP_WHY" != *$'\n'* ]]
+}
+
+@test "#843 upstream_fetch: a hung fetch is cut off, status failed, warn names the timeout" {
+    _origin660
+    _hang660
+    local t0=$SECONDS
+    DEVAGENT_GIT="$DEVAGENT_TMP/hang-git" DEVAGENT_FETCH_TIMEOUT=2 upstream_fetch "$REPO" origin 2>"$DEVAGENT_TMP/err"
+    [ $((SECONDS - t0)) -lt 15 ]
+    [ "$UPSTREAM_FETCH_STATUS" = failed ]
+    run cat "$DEVAGENT_TMP/err"
+    [[ "$output" == *"upstream_fetch: fetch of 'origin' failed (timed out after 2s; DEVAGENT_FETCH_TIMEOUT); behind-counts may be stale"* ]]
+}
+
+@test "#843 upstream_fetch without timeout(1): failed, names the tool, never fetches" {
+    _origin660
+    _argv660
+    load 'lib/doctor-harness'
+    curated_path_without timeout
+    if command -v timeout; then false; fi
+    DEVAGENT_GIT="$DEVAGENT_STUB_BIN/git-argv660" upstream_fetch "$REPO" origin 2>"$DEVAGENT_TMP/err"
+    [ "$UPSTREAM_FETCH_STATUS" = failed ]
+    devagent_assert_logged "[remote][get-url][origin]"     # the recording git WAS used
+    devagent_refute_logged "[fetch]"
+    run cat "$DEVAGENT_TMP/err"
+    [[ "$output" == *"fetch of 'origin' failed (timeout(1) not on PATH, so the fetch cannot be bounded)"* ]]
+}
+
+@test "#843 upstream_fetch dies on a bad knob before any fetch; with no remote it does not" {
+    _origin660
+    _argv660
+    DEVAGENT_GIT="$DEVAGENT_STUB_BIN/git-argv660" DEVAGENT_FETCH_TIMEOUT=abc run upstream_fetch "$REPO" origin
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"DEVAGENT_FETCH_TIMEOUT"* ]]
+    devagent_refute_logged "[fetch]"
+    DEVAGENT_FETCH_TIMEOUT=abc run upstream_fetch "$REPO" no-such-remote
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
 }

@@ -71,6 +71,10 @@
 #
 # checklist-readers.bats (#1290): the `done:` line of PR #1387's run 52423706434 (b37fb467).
 #
+# pothole-pages-gitbash.bats and matcher-only-guard.bats (#1358): PROVISIONAL, estimates on the same
+# rule (Linux 0.6 s and 2.3 s, scaled by 248/65 and rounded up), not a run's done: line. The PR's
+# own first green run replaces them.
+#
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \
 #     | sed -nE 's/.*done: tests\/([^ ]+\.bats) rc=[0-9]+ ([0-9]+)s$/\1 \2/p' | sort
@@ -113,10 +117,12 @@ lib_worktree_gitbash.bats 9
 long-run-gitbash.bats 62
 long-run.bats 77
 longrun-wsl.bats 16
+matcher-only-guard.bats 9
 next-hold.bats 133
 notify-only.bats 101
 post-gate-names.bats 236
 post.bats 34
+pothole-pages-gitbash.bats 3
 preship-deferred.bats 220
 preship-evidence.bats 563
 preship-preflight.bats 54

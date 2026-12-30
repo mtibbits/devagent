@@ -21,9 +21,10 @@
 #   file                          body   floor  ceiling
 #   agents/preship-verifier.md   15445   7720  19450   (re-pinned by #1241: delta mode with its rendered example, the mode line, the tests-only form and the full-run example's run block; 12,457 before; floor 50 %, ceiling 126 %)
 #   agents/redteam-reviewer.md    8291   4150  10450   (re-pinned by #930: the [UNCLASSIFIED] tag, ## Chain analysis and the ## Re-check brief with its example; 5,407 before; floor 50 %, ceiling 126 %)
-#   agents/plan-improver.md       8515   4200  10700   (re-pinned by #929: the re-check brief and its ledger form; 6,130 before; floor 50 %, ceiling 126 %)
+#   agents/plan-improver.md      12025   6000  15150   (re-pinned by #1358: the match rule, the third register line form and the no-agent path; 10,054 before; floor 50 %, ceiling 126 %)
 #   agents/branch-reviewer.md     2265   1130   2860   (re-pinned by #930: the ## Re-check brief and its ledger example; 1,013 at #1222; floor 50 %, ceiling 126 %)
 #   agents/plan-drafter.md         753    250    830   (#1221: a pointer body; the ceiling keeps it one; 541 until redmr; re-pinned by #1265: one standing rule)
+#   agents/pothole-matcher.md   2116   1050   2650   (added by #1358; floor 50 %, ceiling 126 %)
 #   commands/preship.md          19065   7600  19100   (#1241 added steps 2d and 5b, #1062 the record check, #884 the issue in its helper calls, and all kept the ceiling: 35 chars are left, so the next addition thins or re-pins; the pin is from 15,185, re-pinned by #1098: the shared bare-number LEAD on top of #1287's preship verdict record; 11,763 at #1122; floor 50 %, ceiling 126 %)
 #   commands/review.md           14410   7200  18200   (added by #930: the pointer to docs/fix-recheck-rounds.md, its deltas, the re-check dispatch and 5a's lint; 11,879 before; floor 50 %, ceiling 126 %)
 #   commands/redmr.md            12374   6200  15600   (re-pinned by #930: the pointer to docs/fix-recheck-rounds.md, its deltas and 7b's red-run round, on top of #1265's item 7b; 9,133 before; floor 50 %, ceiling 126 %)
@@ -42,9 +43,10 @@ REPO="${BATS_TEST_DIRNAME}/.."
 _ROWS=(
   "agents/preship-verifier.md:7720:19450"
   "agents/redteam-reviewer.md:4150:10450"
-  "agents/plan-improver.md:4200:10700"
+  "agents/plan-improver.md:6000:15150"
   "agents/branch-reviewer.md:1130:2860"
   "agents/plan-drafter.md:250:830"
+  "agents/pothole-matcher.md:1050:2650"
   "commands/preship.md:7600:19100"
   "commands/review.md:7200:18200"
   "commands/redmr.md:6200:15600"

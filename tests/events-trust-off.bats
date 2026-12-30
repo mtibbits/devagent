@@ -71,7 +71,7 @@ _stub_setup() {
   run _trust_off_hits "$PLUGIN_ROOT" state-class
   [ "$status" -eq 0 ]
   # line-free: the caller's file plus its call text (a line pin goes stale).
-  [[ "$output" == *"scripts/mergemr.sh:"*"state-class"* ]]
+  [[ "$output" == *"scripts/lib/depends.sh:"*"state-class"* ]]
 }
 
 @test "trust-off: a planted backend call reddens the census" {
