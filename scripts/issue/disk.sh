@@ -32,6 +32,11 @@
 #   state-class
 #       exit 0: ok; exit 1: folder fault, or wrong arguments; exit 4: no <N>.md;
 #       exit 5: the file fails the format check (never exit 2)
+#   link-blocked-by (#1390)
+#       exit 0: linked, or already linked; exit 1: folder fault, a held lock,
+#       wrong arguments or an issue that would block itself; exit 4: no <N>.md;
+#       exit 5: the file fails the format check, and it is not rewritten. Never
+#       exit 2 or 3: the caller records those as final (spec §9.1)
 #   state-exists
 #       exit 0: the status exists; exit 1: folder fault; exit 2: wrong arguments
 #   events, events --kinds, comment-records, whoami, issue-fields
@@ -65,6 +70,7 @@ Usage: disk.sh <verb> [args…]   (<dir> is the issues folder, an absolute path)
   state-class <dir> <N>
   issue-list <dir>
   state-exists <dir> <status>
+  link-blocked-by <dir> <N> <blocker>
   events, comment-records, whoami, issue-fields: not implemented (exit 78)
 EOF
   exit 2
@@ -314,9 +320,14 @@ elif mode == "issue-list":
                "created": created, "closed": closed, "milestone": None,
                "labels": k.get("labels", []), "type": None,
                "parent": ref(k["parent"]) if "parent" in k else None,
-               "blocked_by": [], "url": ref(r["n"])}
+               "blocked_by": [ref(n) for n in k.get("blocked_by", [])], "url": ref(r["n"])}
         buf.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
     out("".join(buf))
+elif mode == "blocked-by":
+    # argv: <blocker>. The key value with it added; nothing when it is there.
+    have, m = recs[0]["keys"].get("blocked_by", []), int(sys.argv[2])
+    if m not in have:
+        out(", ".join(str(n) for n in have + [m]))
 elif mode == "at-target":
     # argv: <target status or ""> <stage>. Exit 0 when the issue is already at
     # the stage target: the mapped status (if any), state closed for on_merge,
@@ -354,10 +365,11 @@ _disk_read_one() {
 }
 
 # --- the folder lock (.disk.lock) ------------------------------------------
-# One lock per issues folder, shared by create and transition: create's number
-# choice and its .last-number reservation, and transition's at-target check and
-# its write, each run under it, so two sessions never take one number or append
-# two entries for one stage. The lock is the file .disk.lock, created with the
+# One lock per issues folder, shared by create, transition and link-blocked-by:
+# create's number choice and its .last-number reservation, transition's at-target
+# check and its write, and link-blocked-by's read and its write, each run under
+# it, so two sessions never take one number, append two entries for one stage or
+# drop each other's link. The lock is the file .disk.lock, created with the
 # shell's noclobber (an O_EXCL open, done by bash itself, Git Bash included):
 # an external `mkdir` is not a safe lock, because uutils coreutils' mkdir
 # (0.10, the default on some current Linux releases) lets two concurrent calls
@@ -616,6 +628,26 @@ cmd_state_exists() {
   _disk_folder "$1"
 }
 
+# link-blocked-by <dir> <N> <blocker>: add <blocker> to <N>'s blocked_by key
+# (#1390). That the blocker exists is not checked: the draft's review is.
+cmd_link_blocked_by() {
+  local value rc=0
+  [ "$#" -eq 3 ] && _disk_is_num "$2" && _disk_is_num "$3" || _disk_die 1 "usage: link-blocked-by <dir> <N> <blocker>"
+  [ "$2" != "$3" ] || _disk_die 1 "link-blocked-by: an issue cannot block itself"
+  [ "${#3}" -le 18 ] || _disk_die 1 "link-blocked-by: an issue number has at most 18 digits"
+  _disk_folder "$1"
+  _disk_lock
+  _disk_parse "$2"
+  value="$(printf '%s\n' "$DISK_JSON" | _disk_py blocked-by "$3")" || exit 1
+  [ -n "$value" ] || return 0
+  _disk_mod set "$2.md" "blocked_by=$value" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    4) exit 5 ;;
+    *) exit 1 ;;
+  esac
+}
+
 main() {
   local verb="${1:-}"
   [ "$#" -eq 0 ] || shift
@@ -629,6 +661,7 @@ main() {
     issue-list)   cmd_issue_list "$@" ;;
     state-class)  cmd_state_class "$@" ;;
     state-exists) cmd_state_exists "$@" ;;
+    link-blocked-by) cmd_link_blocked_by "$@" ;;
     events|comment-records|whoami|issue-fields)
       bc_die_not_implemented disk "$verb" ;;
     *) usage ;;

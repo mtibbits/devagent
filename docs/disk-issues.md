@@ -23,10 +23,11 @@ uses it for every read and write.
   a number never comes round again after its file is deleted. If the folder is
   under version control, commit `.last-number` with the issues: without it a
   fresh clone can reuse a deleted number. `.last-number.tmp-<pid>` is its
-  temporary file. `.disk.lock` is held while `create` or `transition` runs.
-  Never commit it. If a killed command leaves one behind, every later
-  `create` and `transition` waits about ten seconds and then says so; remove
-  the file by hand once no devagent command is running.
+  temporary file. `.disk.lock` is held while `create`, `transition` or
+  `link-blocked-by` runs. Never commit it. If a killed command leaves one
+  behind, every later `create`, `transition` and `link-blocked-by` waits about
+  ten seconds and then says so; remove the file by hand once no devagent
+  command is running.
 - A file is UTF-8 text. Lines may end in LF or CRLF, and the file may start
   with a UTF-8 byte order mark (BOM).
 
@@ -71,20 +72,25 @@ spaces are not part of it. A file with no title line is faulty.
 ## Header
 
 The header is the `key: value` lines directly under the title, with no blank
-line between them and the title. Only these five lowercase keys count:
+line between them and the title. Only these six lowercase keys count:
 
 | Key | Value | Example |
 |---|---|---|
 | `state` | Exactly `open` or `closed`. No `state:` line means open. | `state: closed` |
 | `status` | Free text. | `status: In Progress` |
 | `parent` | An issue number, with or without a leading `#`. | `parent: 3` |
+| `blocked_by` | A comma-separated list of the issues that block this one, each an issue number with or without a leading `#`, none twice (#1390). | `blocked_by: 7, 12` |
 | `labels` | A comma-separated list. Each label is trimmed and none may be empty, so a label cannot contain a comma. | `labels: ui, settings` |
 | `github` | `owner/name#N`. | `github: octo/site#12` |
 
 - A value is trimmed at both ends and must not be empty.
 - A key that appears twice is a fault, and so is a value outside these rules.
-- The first line that is not one of the five keys ends the header. That line
+- The first line that is not one of the six keys ends the header. That line
   and everything after it are the body.
+- A devagent older than #1390 does not know `blocked_by`: it refuses a file
+  that holds the key, and its `issue-list` then fails for the whole folder.
+  Update devagent on every machine that reads the folder before one of them
+  files an issue with a dependency.
 
 **Only known keys count, and prose needs a blank line above it.** The minimal
 form already has that blank line. Without it, a first line of prose that
@@ -162,7 +168,7 @@ a faulty file is left untouched and the write fails with exit code 4.
 - **`set`** sets or removes header keys, and optionally adds one comment, in a
   single write, so a transition that sets a status, closes the issue and logs
   an entry is never left half done. New keys go in the order `state`,
-  `status`, `parent`, `labels`, `github`. Setting `state` to `open` removes
+  `status`, `parent`, `blocked_by`, `labels`, `github`. Setting `state` to `open` removes
   the line. Values are written as given, after trimming (`parent=#3` writes
   `parent: #3`). A call that changes nothing writes nothing.
 - **Line endings, BOM and mode.** A write keeps the file's own line ending (LF
@@ -199,7 +205,9 @@ a faulty file is left untouched and the write fails with exit code 4.
   reports as having no title line.
 - **When.** The disk issue backend (`scripts/issue/disk.sh`, #1009) writes
   a new file on `create` and logs the stage transitions (`on_draft_start`,
-  `on_ship`, `on_merge`) as comments, as in the full form above.
+  `on_ship`, `on_merge`) as comments, as in the full form above. After a
+  `create` it adds the issue's blockers to `blocked_by`, one at a time, with
+  `link-blocked-by` (#1390).
 
 ## Checking and listing
 
@@ -220,7 +228,7 @@ Each line is one JSON object, UTF-8, with these fields in this order:
 |---|---|---|
 | `n` | integer: the issue number | always |
 | `title` | string | valid file |
-| `keys` | object: always has `state` (`"open"` when there is no line); `parent` as a bare integer; `labels` as an array of strings; `status` and `github` as strings | valid file |
+| `keys` | object: always has `state` (`"open"` when there is no line); `parent` as a bare integer; `blocked_by` as an array of integers; `labels` as an array of strings; `status` and `github` as strings | valid file |
 | `prompt` | string, LF line endings | valid file |
 | `comments` | array of objects, each with `date` (string), `text` (string, LF line endings) and `line` (integer, the entry's first line) | valid file |
 | `faults` | array of objects, each with `line` (integer) and `message` (string) | faulty file, instead of the four fields above |
