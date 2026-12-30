@@ -1214,8 +1214,8 @@ PB='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issu
   _pins "$seed" "$first" '- New ours (Issue-99991).' "$D/so"
   _pins "$seed" "$last" '- New theirs (Issue-99992).' "$D/st"
   _pins "$D/so" "$last" '- New theirs (Issue-99992).' "$D/want"
-  ! cmp -s "$D/so" "$seed"
-  ! cmp -s "$D/st" "$seed"
+  run cmp -s "$D/so" "$seed"; [ "$status" -ne 0 ]
+  run cmp -s "$D/st" "$seed"; [ "$status" -ne 0 ]
   printf 'potholes\ttemplates/potholes.md\tseed\tso\tst\tout\n' > "$D/manifest"
   run python3 -I -X utf8 "$MERGE" "$D/manifest" origin/main "$CITE"
   _is "$status:$output" "0:"
