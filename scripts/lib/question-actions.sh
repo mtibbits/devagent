@@ -85,6 +85,10 @@ QUESTION_GRANT_VALUE_RE="^($QUESTION_GRANT_SCOPES) \\+([1-9])\$"
 QUESTION_GRANT_LOG_RE="^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  grant: ($QUESTION_GRANT_SCOPES) \\+([1-9])( \\(question ([0-9]+)\\))?\$"
 QUESTION_GRANT_FILE_RE='^grant: (crrf) \+([1-9])( \(question ([0-9]+)\))?$'
 
+# #1331: a post's question names its post's text, and nothing else, as its
+# `## Evidence`. Read through question_post.
+QUESTION_POST_RE='^posts/[0-9]{2,4}-[a-z][a-z-]*\.md$'
+
 # ---- parsing --------------------------------------------------------------
 
 # _question_load: read a question body from stdin into globals.
@@ -449,6 +453,45 @@ question_answer_value() {
 # read counts as answered: "cannot tell" is never "open".
 question_answered() { ! _question_scan "$1" || [[ "$_QS_STATE" != open ]]; }
 
+# question_post <file>: 0 iff the question is one post.sh asked about a post
+# (#1331): the only non-blank line of its first `## Evidence` section is a
+# post's text (QUESTION_POST_RE). _QP_PATH is that line, and empty on every 1, a
+# file it cannot read included. The question itself decides, never the post's
+# sidecar, which holds only the newest number. Call it bare, never inside
+# `$( ... )`.
+question_post() {
+  local LC_ALL=C cr=$'\r' line seen="" on=0
+  _QP_PATH=""
+  [[ -f "$1" && -r "$1" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line//"$cr"/}"
+    if (( ! on )); then
+      [[ "$line" != "## Evidence" ]] || on=1
+      continue
+    fi
+    [[ "$line" != "## "* ]] || break
+    [[ "$line" =~ [^[:space:]] ]] || continue
+    [[ -z "$seen" ]] || return 1
+    seen="$line"
+  done < "$1"
+  [[ "$seen" =~ $QUESTION_POST_RE ]] || return 1
+  _QP_PATH="$seen"
+}
+
+# question_acted_logged <issue-dir> <NN>: does the checklist log hold the
+# acted-on entry of question <NN>? 0 it does; 1 it does not, or there is no
+# checklist.md; 2 it cannot tell: a checklist.md that is there and cannot be
+# read is never "not acted on". <NN> is the number as the file name pads it:
+# the entry is matched up to the `(` after it, so `2` is not `02`, and
+# neither is `020`.
+question_acted_logged() {
+  local rc=0
+  grep -Eq "$QUESTION_ACTED_ENTRY_RE $2 \\(" "$1/checklist.md" 2>/dev/null || rc=$?
+  (( rc != 0 )) || return 0
+  if (( rc > 1 )) && [[ -e "$1/checklist.md" ]]; then return 2; fi
+  return 1
+}
+
 # question_finish_line <project> <issue> <NN>: the ONE spelling of the line
 # that finishes an answer, `/devagent:answer <project> <issue> <NN> --finish`.
 # Given `--capture <slug>` in the issue's place it is a capture's finish line.
@@ -614,9 +657,11 @@ _question_unfinished_in() {
 # for an answer that names no option. Of question_list's records (never the
 # STUCK) whose step is <step> and whose state is `done` — with --blocking only
 # the blocking ones, with --notify-only only the notify-only ones — it takes
-# the highest number. If <issue-dir>/checklist.md holds that number's acted-on
-# entry it prints nothing: the newest answer hides every older one, acted on
-# or not. Returns 0; 2, printing nothing, unless it is given two arguments or
+# the highest number. A post's question (question_post, #1331) is passed over:
+# post.sh --resume acts on its answer, which is neither returned nor hides an
+# older one of the step's own. If <issue-dir>/checklist.md holds that number's
+# acted-on entry (question_acted_logged) it prints nothing: the newest answer
+# hides every older one, acted on or not. Returns 0; 2, printing nothing, unless it is given two arguments or
 # two and one of the flags; 1, printing nothing, when the list fails, when
 # checklist.md is there and cannot be read (a missing one holds no entry), or
 # when the answer's `Option:` value is not an option id.
@@ -650,6 +695,7 @@ answer_for_step() {
   while IFS=$'\t' read -r state nn st kind path; do
     [[ "$state" == "done" && "$st" == "$step" && "${path##*/}" != STUCK ]] || continue
     [[ -z "$want" || "$kind" == "$want" ]] || continue
+    (( capture )) || ! question_post "$path" || continue
     best="$path" bestn="$nn"
   done <<< "$list"
   [[ -n "$best" ]] || return 0
@@ -659,16 +705,10 @@ answer_for_step() {
     _question_scan "$best" Acted || return 1
     [[ -z "$_QS_VALUE" ]] || return 0
   else
-    # The entry is keyed on the number as the file name pads it and on the `(`
-    # after it: `2` is not `02`, and neither is `020`.
-    grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null || rc=$?
-    # grep's 0: acted on. Its 1: not acted on. Its 2 or more: it could not read
-    # the log, which is "not acted on" only when there is no checklist.md; one
-    # that is there and unreadable is "cannot tell", never an answer to act on.
+    question_acted_logged "$d" "$bestn" || rc=$?
     (( rc != 0 )) || return 0
-    if (( rc > 1 )) && [[ -e "$d/checklist.md" ]]; then
-      return 1
-    fi
+    # "Cannot tell" is never an answer to act on.
+    (( rc == 1 )) || return 1
   fi
   opt="$(question_answer_value "$best" Option)"
   # An option id has the options grammar's shape (QUESTION_OPTION_RE), and

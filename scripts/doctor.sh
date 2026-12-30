@@ -335,6 +335,32 @@ check_watchdog_wsl_exclude() {
   fi
 }
 
+# _table_keys <table> — SETTER: TABLE_KEYS, every direct key of the config's
+# <table>, one per line, table-typed ones included (list-keys leaves those out,
+# list-tables names them). Empty, and no python3 start, for a table the config does
+# not hold; each table is read once per run.
+declare -A _TABLE_KEYS_READ=()
+_table_keys() {
+  local t held=0 sub=""
+  TABLE_KEYS="${_TABLE_KEYS_READ[$1]-}"
+  [[ -z "${_TABLE_KEYS_READ[$1]+x}" ]] || return 0
+  if [[ -z "${_CONFIG_TABLES+x}" ]]; then
+    _CONFIG_TABLES="$(_config_toml list-tables "$(config_path)" 2>/dev/null)" || _CONFIG_TABLES=""
+  fi
+  while IFS= read -r t; do
+    t="${t%$'\r'}"
+    [[ "$t" != "$1" ]] || held=1
+    [[ "$t" == "$1".* ]] || continue
+    t="${t#"$1".}"
+    [[ "$t" == *.* ]] || sub+=$'\n'"$t"
+  done <<< "$_CONFIG_TABLES"
+  if [[ "$held" -eq 1 ]]; then
+    TABLE_KEYS="$(_config_toml list-keys "$(config_path)" "$1" 2>/dev/null)" || TABLE_KEYS=""
+    TABLE_KEYS+="$sub"
+  fi
+  _TABLE_KEYS_READ[$1]="$TABLE_KEYS"
+}
+
 # check_watchdog [<project>] (#932): the watchdog's limits in one table, [defaults]
 # with no argument (global mode) or [project.<project>]. A key that is absent
 # prints nothing. Each present key must be integer seconds in 1..604800 (a quoted
@@ -343,20 +369,9 @@ check_watchdog_wsl_exclude() {
 # analyze_silent_secs must not exceed the maximum; and any other key starting
 # `watchdog_` fails as unknown, so a misspelt limit cannot silently mean the default.
 check_watchdog() {
-  local project="${1:-}" table keys k t rc max="" max_rc=""
+  local project="${1:-}" table k t rc max="" max_rc=""
   if [[ -n "$project" ]]; then table="project.$project"; else table="defaults"; fi
-  keys="$(_config_toml list-keys "$(config_path)" "$table" 2>/dev/null)" || keys=""
-  # list-keys leaves out table-typed keys; list-tables names them. Read once.
-  if [[ -z "${_WATCHDOG_TABLES+x}" ]]; then
-    _WATCHDOG_TABLES="$(_config_toml list-tables "$(config_path)" 2>/dev/null)" || _WATCHDOG_TABLES=""
-  fi
-  while IFS= read -r t; do
-    t="${t%$'\r'}"
-    [[ "$t" == "$table".* ]] || continue
-    t="${t#"$table".}"
-    [[ "$t" != *.* ]] || continue
-    keys+=$'\n'"$t"
-  done <<< "$_WATCHDOG_TABLES"
+  _table_keys "$table"
   while IFS= read -r k; do
     k="${k%$'\r'}"
     case "$k" in
@@ -402,7 +417,7 @@ check_watchdog() {
       fi
     fi
     check "$table.$k" ok
-  done <<< "$keys"
+  done <<< "$TABLE_KEYS"
 }
 
 # check_suite_slot [<project>] (#1278): the suite slot's keys, [defaults] with no
@@ -489,6 +504,87 @@ check_size_bins() {
   else
     check "size-bins.toml" fail "the size-bins check could not run (exit $rc)"
   fi
+}
+
+# check_pothole_ceilings [<project>] (#1359): the pothole layers' size ceilings in
+# one table, [paths] with no argument (global mode) or [project.<project>.paths],
+# and any written in the table beside it, [defaults] or [project.<project>], where
+# most other limits are set and nothing reads these. A key that is valid or not set
+# prints nothing. Fails: an invalid value, a key in one of the four tables that does
+# not hold it, and a key that looks like a misspelled ceiling.
+# A config that is missing or does not parse has its own FAIL row and gets none
+# here.
+check_pothole_ceilings() {
+  local project="${1:-}" table=paths beside=defaults k low rc why
+  [[ -z "$project" ]] || table="project.$project.paths" beside="project.$project"
+  _table_keys "$beside"
+  while IFS= read -r k; do
+    k="${k%$'\r'}"
+    case "${k,,}" in
+      *pothol*max*) check "$beside.$k" fail "never read here: a pothole layer's ceiling is set in [paths] or [project.<name>.paths]" ;;
+    esac
+  done <<< "$TABLE_KEYS"
+  _table_keys "$table"
+  while IFS= read -r k; do
+    k="${k%$'\r'}" why=""
+    case "$k" in
+      potholes|potholes_workflow|potholes_domain_nouns) continue ;;
+      potholes_max_triggers|potholes_max_bytes)
+        [[ -n "$project" ]] || why="never read here: the project layer's ceiling is set in [project.<name>.paths]" ;;
+      potholes_workflow_max_triggers|potholes_workflow_max_bytes)
+        if [[ -n "$project" ]]; then
+          potholes_ceiling_table "$project" workflow
+          [[ "$POTHOLES_CEILING_TABLE" == "$table" ]] \
+            || why="never read here: this project uses the shared file named in [paths]; set the ceiling there, or name potholes_workflow in this table too"
+        elif [[ -z "$(config_get paths.potholes_workflow 2>/dev/null || true)" ]]; then
+          why="never read here: [paths] names no potholes_workflow file"
+        fi ;;
+      *)
+        low="${k,,}"
+        case "$low" in
+          *pothol*|*trigger*|*_max_*|*max_byt*)
+            check "$table.$k" fail "unknown key; the ceilings are ${POTHOLES_CEILING_KEYS[0]}, ${POTHOLES_CEILING_KEYS[1]}, ${POTHOLES_CEILING_KEYS[2]} and ${POTHOLES_CEILING_KEYS[3]}" ;;
+        esac
+        continue ;;
+    esac
+    if [[ -z "$why" ]]; then
+      rc=0; potholes_ceiling_read "$table.$k" || rc=$?
+      [[ "$rc" -eq 2 ]] || continue
+      why="$POTHOLES_CEILING_RULE $POTHOLES_CEILING_GOT"
+    fi
+    check "$table.$k" fail "$why"
+  done <<< "$TABLE_KEYS"
+}
+
+# check_pothole_sizes <project> (#1359): one row per present private pothole layer,
+# its triggers and bytes, against the ceiling where one is set. Over is a WARN: the
+# ceiling refuses nothing. A path lookup that fails has its own FAIL row already.
+check_pothole_sizes() {
+  local project="$1" files sizes ly t b f mt label
+  files="$(potholes_layer_files "$project" 2>/dev/null)" || return 0
+  if ! sizes="$(potholes_layer_sizes "$project")"; then
+    while read -r ly f; do
+      [[ -z "$ly" || "$ly" == seed ]] || check "potholes register size ($ly layer)" fail "could not be measured"
+    done <<< "$files"
+    return 0
+  fi
+  while IFS=$'\t' read -r ly t b f; do
+    [[ -n "$ly" ]] || continue
+    label="potholes register size ($ly layer)"
+    if [[ "$t" == unreadable ]]; then check "$label" fail "$f could not be read"; continue; fi
+    potholes_ceiling_max "$project" "$ly" triggers || true
+    mt="$POTHOLES_CEILING_MAX"
+    potholes_ceiling_max "$project" "$ly" bytes || true
+    potholes_ceiling_judge "$t" "$mt" "$b" "$POTHOLES_CEILING_MAX"
+    label+=": $POTHOLES_SIZE_TEXT"
+    if [[ -n "$POTHOLES_SIZE_OVER" ]]; then
+      check "$label" warn "over its ceiling in $POTHOLES_SIZE_OVER: a curation is due (merge, shorten or drop entries of $f)"
+    elif [[ -n "$POTHOLES_SIZE_NEAR" ]]; then
+      check "$label" warn "$POTHOLES_SIZE_NEAR at 90% or more of the ceiling: plan a curation of $f"
+    else
+      check "$label" ok
+    fi
+  done <<< "$sizes"
 }
 
 # check_split_thresholds [<project>] — #1318: scope's split_* keys in one table,
@@ -632,6 +728,7 @@ check_one_project() {
       check "potholes register contract ($ly layer)" fail "$f unreadable — the predicate could not run"
     fi
   done
+  check_pothole_sizes "$project"   # #1359
 
   check_tracker_mapping "$project"
   check_merge_step "$project"
@@ -641,6 +738,7 @@ check_one_project() {
   check_split_thresholds "$project"   # #1318
   check_size_bins "$devdoc"     # #937
   check_suite_slot "$project"   # #1278
+  check_pothole_ceilings "$project"   # #1359
 
   # Phase 8 auth hook.
   local hook="$PLUGIN_ROOT/scripts/lib/doctor_auth.sh"
@@ -911,6 +1009,7 @@ check_transition_env
 check_watchdog   # #932: the [defaults] limits
 check_split_thresholds   # #1318: the [defaults] thresholds
 check_suite_slot   # #1278: the suite slot's [defaults] keys
+check_pothole_ceilings   # #1359: the shared pothole layer's [paths] ceilings
 check_wrapped_runs   # #973: runs whose wrapper is gone
 
 # #731 (global, warn-only): transcript retention (cleanupPeriodDays) and the

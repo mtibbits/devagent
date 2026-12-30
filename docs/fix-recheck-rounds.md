@@ -30,6 +30,9 @@ changed nothing, or at once for a finding the session may not decide.
   the issue's recorded worktree, else the project's `source_dir`. It is the
   `--repo` of every `record`, so a fix committed in a worktree moves the subject.
 - A **tripping finding** is one `<TRIPS>` counts.
+- An **acted-on entry** is one of the step's own questions. An entry whose
+  record's `## Evidence` is a single `posts/<NN>-<kind>.md` path is a held
+  post's (`post.sh` writes it), and R4, R5, R7 and R8 pass it over.
 - The **subject file** `analysis/<step>.run<n>.subject` holds the round subject
   (spec §5.2) of `<tree>` when run n's checker was dispatched (#1315).
 - The **held check** asks whether the tree has moved since:
@@ -66,6 +69,10 @@ marked `[x]` or `[-]`. If it is not, halt before any dispatch and say which row
 is.
 
 **R2 Answer first.**
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/post.sh" <project> <issue> --resume`, for
+a comment this step has held; first write again each post it reports
+`closed superseded`. Then exit 0 goes on, any other as
+`skills/next/references/tracker-posts.md` says. Then
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> <step> --blocking`.
 Exit 1 or 2: print stderr and stop. Given a line, run R3's `status` first, then
 act on the answer (## Answers). Which question it answers is read from its

@@ -127,7 +127,7 @@ devAgent/
 │   │                        #   hosts.py + hosts.sh — #1152 the [hosts]/[launch] reader and the hardened ssh call,
 │   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
 │   │                        #   launch_start.py — #1154 the /devagent:launch start rules and messages,
-│   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
+│   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1365 merge by entry + #1055 best-effort folder commit,
 │   │                        #   worktree.sh — #944 an issue's recorded worktree: recorded, live, same path, default path, dead-path remedy,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   deps-block.py — #1105 the reader of a capture draft's Dependencies block (§6.5),
@@ -136,6 +136,7 @@ devAgent/
 │   │                        #   prereqs.sh — #986 doctor's dependency-free prerequisite rows (bash 3.2-safe),
 │   │                        #   merge-forward.sh — #1125 merge_forward config, git's merge, driver scan, list/gate/insertion predicates,
 │   │                        #   merge-forward-hunks.py — #1125 append-only keep-both hunk checker,
+│   │                        #   devdoc-merge.py — #1365 the devDoc sync's three-way merge by entry of WBS.md, ownership records and pothole registers,
 │   │                        #   notify.sh + _notify.py — #961 launcher notifications appender,
 │   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
 │   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
@@ -218,6 +219,7 @@ devAgent/
 │   ├── commit_template.md   (relocated from ~/src/devAgent/commitMessageTemplate.md)
 │   ├── mr_template.md       (relocated from ~/src/devAgent/PULL_REQUEST_TEMPLATE.md)
 │   ├── redteam_mr.md        (relocated from ~/src/devAgent/pr-redteam-prompt.md)
+│   ├── redteam_post.md      # #1331: the review of a tracker comment before post.sh sends it
 │   ├── redteam_issue_{shared,light,standard,full}.md   # #443: tier-split issue red-team (shared core + light/standard/full dimension parts, loaded per triage); a monolithic redteam_issue.md override still shadows all tiers
 │   ├── issue_template-bug.md, -feature.md, -docs.md, -perf.md, -chore.md
 │   ├── epic_template.md
@@ -252,12 +254,21 @@ ship_as_draft      = false               # default; overridable per-project and 
                                          #   dirty tree. Default off. A [project.<name>] git_guard
                                          #   value overrides this for the active project (#433).
 
-[paths]                                  # #611: GLOBAL top-level table (every project) — two keys
+[paths]                                  # #611: GLOBAL top-level table (every project) — four keys
 potholes_workflow = "~/src/devDoc/templates/potholes.md"   # shared WORKFLOW pothole register; absolute after ~ expansion; default none
+potholes_workflow_max_triggers = 1000    # #1359: the shared layer's size ceiling, in triggers (one per citation) and
+potholes_workflow_max_bytes = 250000     #   in bytes; optional, each alone or both; whole numbers above 0, at most 18
+                                         #   digits; default none. Refuses nothing: doctor warns from 90%, cleanup
+                                         #   says a curation is due above it
 denylist_path = "~/.config/denylist.txt"   # #966: the leak gate's private-names list (§9.1); absolute after ~ expansion;
                                            #   this value is the default. Read ONLY from this table, never from a
                                            #   [project.<name>.paths] table.
-# [project.<name>.paths] may override potholes_workflow, and may add
+# [project.<name>.paths] may override potholes_workflow; then the shared layer's
+# ceilings are read from that table too, never from [paths]. It may add the project
+# layer's own ceilings (#1359),
+# potholes_max_triggers = 200
+# potholes_max_bytes    = 50000
+# and
 # potholes_domain_nouns = ["matter", "docket"]   # words that mark a line as domain content (the workflow layer refuses them)
 
 [archive]                                # #731: GLOBAL top-level table — the durable transcript archive; absent = off
@@ -752,7 +763,82 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   run leaves one `devagent` merge commit, `devdoc: merge origin/<branch> into
   <branch> (<issue> wbs update)`, for the next cleanup to push. A refusal or
   skip prints one `info` line ending "This step uses this machine's copy; the
-  next cleanup syncs again." and the exit is unchanged.
+  next cleanup syncs again." and the exit is unchanged. Step 21 refuses every
+  conflict as before; only a clean merge's `WBS.md` is merged by entry there
+  (#1365, below).
+- **Merge by entry (#1365).** When git's merge conflicts, cleanup's sync
+  (push mode only) first tries to merge the conflicted files by entry. The
+  eligible paths are `_DSE_ENTRY_PATH_RE`: a project's `WBS.md` and
+  `WBS-ownership.jsonl`, and a pothole register (`templates/potholes.md`,
+  at the top or under a project folder). A register is eligible only when
+  `potholes.sh` is loaded and the resolved config names it as a layer.
+  `_devdoc_sync_entry`, inside the sync's hold, reads the base, ours and
+  theirs blobs of every eligible path changed on both sides, so a file git
+  merged cleanly is merged again by entry; a path absent on either side, or
+  from git's merged tree, is left to git. It runs
+  `scripts/lib/devdoc-merge.py` (bounded at 10 s a call), and again after
+  each refusal on a path git merged cleanly, which then keeps git's blob. It
+  builds the merged tree in a temporary index under the sync's temporary
+  directory; nothing else is written before the move. The rules are fixed:
+  - each WBS row is one entry, keyed by its issue (a row without one by its
+    parent, text and place among same-text siblings); each value group
+    merges three-way against the base, and a value only one side changed is
+    taken. On a row both sides added, a group only one side holds is taken,
+    and so is a field only one side holds when the group's other fields are
+    equal (an `mr` beside equal `glyph` and `status_src`); any other
+    group both hold with different values follows the rules below or
+    refuses;
+  - the status group is `glyph`, `status_src` and `mr`, and it moves as a
+    whole. The further-along glyph wins by rank: `[x]` and `[-]` 3, `[~]`
+    2, `[ ]` 1. With equal glyphs, `status_src` decides: `tracker` >
+    `checklist` > `mr` > absent;
+  - a real title beats the placeholder (the issue id), and its side's parent
+    comes with it, so the row stays under its epic;
+  - `depends_on` keeps the entries both sides kept, then the entries either
+    side added;
+  - a row moved, added or deleted on one side is placed by the sides' order;
+    when both sides reordered one parent's rows, both sides' moves are kept
+    if they moved different rows (a moved row is one off that side's longest
+    common subsequence with the base, and goes right after the row it follows
+    on that side, wherever that row ends up, so either side merging gives the
+    same order); when both moved one row to different places, ours' order is
+    kept. Lines both sides moved after the rows they each added there are
+    written once, after the last of those rows, and refuse when those rows
+    are not next to each other, when a side changed those lines, or when one
+    side has them after two of its rows;
+  - an ownership record changed on both sides takes the side that agrees
+    with the merged row;
+  - pothole entries added on either side are all kept, once each, and an
+    entry extended on both sides keeps both additions, with its citations
+    last.
+
+  It refuses on any other conflicted file, a conflict that is not text, two
+  or more merge bases, a value no rule covers (`[x]` against `[-]`, an
+  unranked glyph, two real titles, two different values of any other key,
+  equal status with a different `mr`), an entry changed on one side and
+  deleted on the other, and a merged file that would add a parser warning or
+  a register violation (`potholes_file_check`). The refusal keeps the
+  `conflict` reason and today's hand-merge remedy, changes nothing, and names
+  the file, the entry and the key: `merging origin/main conflicts in
+  proj/WBS.md: Issue-1 priority: 'P1' here, 'P2' on origin/main (merge base:
+  'P3')`. A merger that fails refuses the same way, ending `the entry merge
+  failed (exit <N>)`, with the first line of its stderr, or `(timed out after
+  10 s)`; a timeout's remedy is the next close, which tries the merge by entry
+  again (a hand merge only if it times out again). A file git merged cleanly whose entry merge refuses keeps git's
+  result, and one `info` line names the file and the refusal; only a
+  conflicted file can be the refusal. On a clean git merge, in cleanup and at
+  step 21, a `WBS.md` changed on both sides is merged by entry too (git's
+  text merge can leave a moved row twice). A file git merged cleanly, in
+  either case, keeps git's blob unless git's text is defective:
+  `devdoc-merge.py --same` reads it with the merger's own readers, and an
+  issue on two rows, or rows, values or parents (entries, for an ownership
+  file or a register) other than the entry merge computed, is a defect. So a
+  clean merge that kept both sides' moves is kept. When the entry merge would
+  refuse there, the sync keeps git's result and prints the `info` line. When
+  the merger fails there, it keeps git's result and warns once with the reason
+  `entry-merge`, naming the file and the exit code (`devdoc_sync` returns 1;
+  the outcome stays `merged`). A merge commit whose tree the entry merge
+  changed carries a second paragraph, `Merged by entry: <path>, <path>`.
 - **Per-step commits (#1055).** Each devDoc path is committed by the step
   after which it stops changing often:
   - filing (`capture/file.sh`): `Captures/<slug>/`, after `filed.toml` is
@@ -1531,7 +1617,8 @@ the step's name,
 not acted on; `<NN>-<step>.run<n>.<date>.retired<N>.question`, so that its number
 is not used again, §5.3), the report and the subject file, in that order, so a
 stopped retire is finished by the next call; the step then dispatches a fresh
-run. A retired run is not a round, so nothing bounds retires in a row. An empty
+run. A retired run is not a round, so nothing bounds retires in a row. A retire
+never sets aside a held post's question (#1331). An empty
 commit, or one that changes only the devdoc, keeps the subject. `--retire` moves
 the subject file with its report. `record` does not repeat the check, so a round
 recorded by hand is not covered, and improve's loop has no such check.
@@ -2196,7 +2283,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
-| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); for an issue with a recorded worktree it leaves `source_dir` as it is and prints the worktree and how to remove it (#944); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
+| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586), then says, non-fatal, which private register layer is over its size ceiling and that a curation is due (#1359); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); for an issue with a recorded worktree it leaves `source_dir` as it is and prints the worktree and how to remove it (#944); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
 
 **Numbering & naming.** Step numbers are POSITIONS, not permanent IDs — assigned once, in the standard template's execution order, so the checklist's FILE order and its numbers agree by construction (#558). Numbered 0–24 top-to-bottom: 25 numbered step commands, 22 of them mandatory, with research (1), spike (3), and mergetoall (19) optional and off by default. Reduced tiers show a monotonic SUBSET with gaps — numbering is global, never per-tier, so step identity survives across templates. Inserting a future step renumbers the templates, the number-keyed logic sites, and the doc surface (~200 files); that cost is accepted deliberately (#558 D2) in exchange for a checklist a new reader can follow top-to-bottom. The research STEP (the `research: required` flag, this row) is DISTINCT from the research checklist TEMPLATE (`checklist_template = research`, a research-shaped issue type) — the flag flips a row; the template selects a whole checklist.
 
@@ -2331,7 +2418,7 @@ omits.
 | `/devagent:questions` | Walks the operator through every held operator question, then every open notify-only one, of every configured project's issues and captures, oldest first, one at a time, and records each reply with `answer.sh --in-session` (#1334, §7.6). A dismissed or skipped question stays as it is. Refused in an unattended session; run only when the operator asks |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
-| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
+| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; shows each private pothole layer's triggers and bytes against its ceiling (#1359); its only state change is clearing the hook stamps (§8.1) |
 | `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `ship` warns about each dependency not satisfied (#828). A bare number with no local dir names the default source's issue (#1098) |
 | `/devagent:depends check <issue> [--origin\|--fork]` | Read-only (#1092): one `<dep><TAB><status><TAB><reason>` row per recorded dependency, `satisfied`, `waiting` or `unknown`, decided by the function mergemr's rule 7 uses (`depends_decide`). Exits 0 when every row is `satisfied` or there are none, else 3. The one form that runs the trust check, since it calls the tracker. Rows, reasons and the other exits: `commands/depends.md` |
 | `/devagent:depends list [project]` | Prints dependency graph |
@@ -5316,6 +5403,21 @@ so a message that quotes the phrase later in its text does not count, and
 neither does the number without its padding. The command a step runs is in
 `skills/next/references/operator-questions.md`.
 
+A held post's question is not the step's (#1331): a record whose `## Evidence`
+is a single `posts/<NN>-<kind>.md` path is never returned, and never hides an
+older answer. When a held comment's answer waits, `answer-for-step.sh` names it
+on stderr with the command that acts on it; stdout and the exit do not change.
+
+**Tracker posts (#1331, operator ruling of 2026-11-08).** A comment that a step
+needs on a tracker goes through `scripts/post.sh` (§9.1), never bare `gh`, and is
+never asked about first: the gate, the review and the question of a refused post
+are the control. The step writes the text to a file under `analysis/`, a fresh
+subagent reviews it with `redteam_post` (§12), and the step sends it. A step runs
+`post.sh … --resume` before it reads its own answers; improve, review and redmr
+name the call. An edit of an issue's body is still asked about first, until
+#1374. The model never runs `record-denylist`. The rules a session follows are in
+`skills/next/references/tracker-posts.md`.
+
 **A capture's answer (#965).** A capture has no checklist, so its answer is
 read, and marked acted on, in the record alone.
 `answer_for_step --capture <capture-dir> <step>` is the reader above over a
@@ -6965,12 +7067,12 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
   config the model can write. A `[project.<name>]` table added for a
   denylisted name removes that name from the roster. A record deleted and a
   config repointed shows through the audit line. In an interactive session
-  nothing technically stops a model running `record-denylist`; the standing
-  answer (#1331) forbids it and the audit line shows it. Preventing these is
+  nothing technically stops a model running `record-denylist`; the rule of
+  §7.6 (#1331) forbids it and the audit line shows it. Preventing these is
   the trust policy's job.
 - With trust off, a bare `gh` post typed by the model, or a direct call to a
-  backend verb that has no gate, bypasses the gate. #1331 writes the rule that
-  forbids it.
+  backend verb that has no gate, bypasses the gate. The rule of §7.6 (#1331)
+  forbids it, and nothing enforces the rule.
 - The gate checks private names only. Secrets in an outward write are #936's,
   under trust.
 - The scan is line-based and whole-word. It does not see an entry split
@@ -6996,14 +7098,16 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
 `scripts/post.sh` stages a tracker comment or an edit of an issue's body, sends
 it through `post-comment` or `edit-body` without asking, turns every hold into
 one operator question (§5.3), and
-does not send a text twice on its own, save the first residual below. No step
-uses it until #1331, which acts on its answers (`--resume`) and writes the
-rule that steps post through it; #1374 does both for a body edit.
+does not send a text twice on its own, save the first residual below. With
+`--resume` it acts on the operator's answers to held comments. The steps post
+their comments through it (§7.6, #1331); #1374 does both for a body edit.
 
     post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
+    post.sh <project> <issue> --resume
 
 **The door.** `--flag value` only, each flag once, no empty value; an unknown
-`--*` (`--resume` included, until #1331) or an extra positional is usage.
+`--*` or an extra positional is usage. `--resume` stands alone: with any other
+flag it is usage too.
 `--kind` takes `comment` or `edit-body`. `--base`, the body the edit was made
 from (`issue-body`'s output), is required with `edit-body` and is usage with
 `comment`. The target is
@@ -7032,16 +7136,22 @@ never take one number for one kind. The sidecar is header lines (`question_kv`, 
 `Kind`, `Target`, `Sha256` (`post-gate.sh hash` of the text, the value the
 gate compares), `Base-sha256` (the same of the base, for an edit alone),
 `Cause` (the token, then the gate's detail, such as
-`names-hit hits=2 lines=3,7`), `Question` and `Url`. A key with no value is
+`names-hit hits=2 lines=3,7`), `Question`, `Acted` (the last question whose
+answer was used) and `Url`. A key with no value is
 left out; a sidecar with no `State:` is skipped, and one that cannot be read
 ends the run (exit 1, nothing sent). The text and the base are copied once before
 they are hashed, so the bytes hashed are the bytes staged.
 
 **The same post.** Before staging, a post with the same kind, target (as
-written), hash and base hash that is not `superseded` decides, so an edit rebuilt
+written), hash and base hash decides, so an edit rebuilt
 on a newer body is another edit even when its text is the same; of several, the first of
 `posted`, `posted-by-hand`, `dropped`, `held`, `staged`, then the lowest `NN`.
-A state this version does not know comes last and is refused (`state`).
+A state this version does not know comes after these and is refused (`state`).
+A `superseded` post decides last, and only when `--review` is byte for byte the
+record it was held with: the operator asked for another text, so nothing is sent,
+stderr names the answer's record, and `<NN> closed superseded` is printed again,
+exit 0. The same text under a new record is a new post, and stderr names that
+answer once the new post is staged.
 `posted`, `posted-by-hand` or `dropped` prints `<NN> <state> unchanged`, exits
 0 and writes nothing. `staged` is sent under its number, its `Step` now the
 current one. `held` is reported again (below). While the step has a live
@@ -7107,24 +7217,79 @@ exit 1.
 **A held post sent again** sends, asks and logs nothing. It prints
 `<NN> held <cause>`, then exits 3 with the ASK lines while its question's
 record is open; `leak-held` when that question is an unanswered STUCK, its
-answer is unfinished, unreadable or done (#1331 acts on it, #1374 for an edit),
-or it is gone; 1
-when the post has no question.
+answer is unfinished, unreadable or done (then stderr names `--resume`, or
+#1374 for an edit), or it is gone. A comment of the current step with no question
+is `leak-held` too, and stderr names `--resume`, which asks one; any other post
+with no question is 1. For a comment that another step holds, stderr never names
+`--resume`, which would leave it alone.
 
-**Output and exits.** Stdout has one line for the post acted on:
-`<NN> posted <url>`, `<NN> held <cause>` or `<NN> <state> unchanged`. With
-exit 3 two lines of the block `next.sh` prints follow (#1331 adds the third,
-which names `--resume`):
+**Resume (#1331).** `post.sh <project> <issue> --resume` acts once on the answer
+to each comment the current step holds. It reads every post that is `held`, in
+the order of their names. A comment another step holds, and an edit of any step
+(until #1374), is named on stderr and left alone, with no effect on the exit. A
+sidecar with a missing or malformed `Kind`, `Step`, `Target` or `Sha256`, or a
+malformed `Question`, counts as a failure, and the other posts still run. With
+nothing held it prints nothing and exits 0. A `staged` post with the marker of a
+sender that has ended is named on stderr alone: the same file sent again asks
+about it.
+
+The question that decides is the one the sidecar's `Question` names, when its
+`## Evidence` names this post; a newer question of the step that names this post
+(a crash came between `hold.sh` and the sidecar) takes its place.
+
+| the question | what `--resume` does | status |
+|---|---|---|
+| an open record | nothing | 3 |
+| an unanswered STUCK | nothing | `leak-held` |
+| its answer unfinished or unreadable, or an option it does not list | nothing; the reason on stderr | `leak-held` |
+| answered, and the answer not used | acts on it, below | the act's |
+| its answer used, or no question left | asks again, on a new question | 3, or `leak-held` |
+
+An answer is used at most once. Under the question lock `--resume` reads the
+state, the question and the log again, writes `acted on question <NN> (<option>)`
+(§7.6) and the sidecar's `Acted`, and only then acts; when the entry cannot be
+written nothing is done and the status is 1. An answer is used when either of
+the two says so. A marker with no `Url` makes the cause `post-unconfirmed`,
+whatever held the post first.
+
+| answer | act |
+|---|---|
+| `release` | the send, on the staged copies |
+| `resend` | the old marker is replaced, then the send |
+| `posted-by-hand`, `drop` | the post is `posted-by-hand` or `dropped`; nothing is sent |
+| `recompose`, or a text with no option | the post is `superseded`; the step writes the text again |
+
+Over a marker with no `Url` the comment may be on the tracker, so `release`,
+`recompose` and a text with no option do none of this: the marker stays, and the
+post is held again as `post-unconfirmed`.
+
+A staged text that no longer has the hash `Sha256` is not sent: the post is held
+again as `review-stale`. The marker is taken before the lock is released, and the
+sidecar says `held` until the verb's exit is mapped, so a crash in a send leaves
+a marker and a used answer, and the next run asks. A `host` or quarantine code
+from the verb leaves the post `held` with its answer used. An answer's text is
+named on stderr by its record. A post that has to ask while the step has another
+live question waits behind it and changes nothing.
+
+**Output and exits.** Stdout has one line for each post acted on:
+`<NN> posted <url>`, `<NN> held <cause>`, `<NN> <state> unchanged` or
+`<NN> closed <state>` (from `--resume`; the send form prints it for `superseded` only). With
+exit 3 the block `next.sh` prints follows, with `--resume` in the place of
+`/devagent:next`:
 
     ASK: <record path>
+      After the reply is recorded, continue: post.sh <project> <issue> --resume
       No answer in the session: hold.sh <project> <issue> --step <step> --no-ask
 
 Stderr has the verb's stderr as it came, then a line naming the question
 the issue is held on, or saying the post is held with no question. Exits: 0
-posted or unchanged (callers read the state word); 3 ask now; `leak-held` a
+posted, unchanged or closed (callers read the state word); 3 ask now; `leak-held` a
 held post (stop); 2 a refusal that wrote nothing; a trust or quarantine code;
 1 a post held with no question, which prints its `<NN> held <cause>` line (an
-abort prints none). post.sh's `leak-held` also covers `post-unconfirmed`, where
+abort prints none). `--resume` prints the block once, last, for the step's one
+live question, and exits with the worst status of its posts, in this order: a
+trust or quarantine code (the first seen); 1 for any other failure;
+`leak-held`; 3; 0. post.sh's `leak-held` also covers `post-unconfirmed`, where
 the tracker may hold the write: "nothing was posted" in the exit table is the
 gate's case.
 
@@ -7136,12 +7301,16 @@ another session is refused `busy` with its sidecar written. The checklist log
 is rewritten with no lock, as by every devagent script, so two sessions on one issue can lose a log line: the sidecar is the
 record of a post. A marker whose pid was reused on the same host reads as
 `busy` until that process ends. Two spellings of one target are two posts.
+A comment written in other words is another post, also when a crash left the first
+one unconfirmed or the operator declined it: the hash is all that ties the two.
+So is a declined text that is reviewed afresh, when the new record differs.
 An empty comment and an oversized text fail at the tracker and hold
 `post-unconfirmed`; an edit with no text would clear the issue, so it is refused
 (`file`) and stages nothing. A text of invisible characters alone, such as a byte
 order mark, counts as text.
-A held comment stays held until #1331, a held edit until #1374; a checklist with no
-open row cannot post. Two sessions that stage posts of different kinds in the
+A held comment waits for its step's next `--resume`, a held edit until #1374; a
+checklist with no open row cannot post. No script checks that a step used
+`post.sh`: §7.6's rule is text that the steps load. Two sessions that stage posts of different kinds in the
 same instant can share one `NN`: the log tells them apart by `post` and `edit`.
 An edit made again after someone put the issue back to the same base reads as
 `posted unchanged` and is not made. post.sh does not refresh the local
@@ -7898,8 +8067,9 @@ Artifact resolution order is fixed and explicit:
 3. `~/src/devAgent/templates/<name>.md`
 
 For the single key `potholes_workflow` a global `[paths].potholes_workflow`
-(§3.2) sits between rung 1 and rung 2 (#611); no other key reads the global
-table.
+(§3.2) sits between rung 1 and rung 2 (#611); no other template key reads the
+global table. (Its two size ceilings, #1359, are read from the table that names the
+file and are not template keys.)
 
 v1 artifact list:
 
@@ -7912,6 +8082,7 @@ v1 artifact list:
 | `epic_template` | capture (epic mode), scaffold |
 | `redteam_issue_shared` / `_light` / `_standard` / `_full` | redissue (#443: tier-split; a monolithic `redteam_issue` override, resolved by the same §12 walk, shadows all tiers) |
 | `redteam_mr` | redmr |
+| `redteam_post` | every step that posts a tracker comment (§7.6, #1331) |
 | `imPlan_template` | draft |
 | `actualWork_template` | document |
 | `lessonsLearned_template` | lessonslearned |
@@ -7926,7 +8097,7 @@ v1 artifact list:
 | `revision_block` | revise (the per-revision checklist block, #76) |
 | `intent_template` | draft (dispatched-planning `intent.md`, #284) |
 | `potholes` | draft/improve match the UNION of seed + workflow + project layers through `devagent:pothole-matcher` (#1358, §5.2) and read it whole only where no agent can be started (#611: `template.sh show potholes`; `## Potholes considered`, #286), lessonslearned stages per layer via `promote-potholes.sh --add --layer`, cleanup drains each devdoc-resident layer with its own path-scoped commit (#586/#611); step 23 also stages `--retire` (line → `## Retired (mechanised)`, excluded from the READ union, included in the CHECK union) and `--amend` ops under one multi-token citation grammar `(<tok>[; <tok>]*).`, drained validate-all-then-write, `--drop <op>` for a stale op (#612); #613: the plugin seed is a curated public EXCERPT (≤ 100 bullets, ≤ 25 per section, line 1 `<!-- curated: ledger <devDoc sha> -->`, bare `(Issue-N)` devagent citations only; it keeps EVERY section heading, empty or not, because `--add` validates a section against the union of headings and the seed is the one file every project has), the private layers hold the full register, and `<devDoc>/templates/potholes-migration-ledger.tsv` records where every pre-#613 seed line went (`kept | merged-into F<n> | retired <mechanism>`; a retired line also carries `(devagent Issue-613)` as the retiring actor, the `_retire_result` shape); the seed changes only by PR — `--retire`/`--amend` refuse a seed line, naming its devdoc body-twin when one exists (a register distributed from this seed carries each seed line's twin in a private layer, differing only by citation form, and the union read shows the seed's spelling and hides it — the twin is the op target; an install with no private layers has no twins and gets the file-a-lesson remedy); the citation grammar `POTHOLES_ISSUE_RE` admits `Issue-N` and `Issue-Fork-N` only, so a tracker's `dir_prefix` must be `Issue-` or `Issue-Fork-`; `--apply` runs `potholes_file_check` over the whole temp copy, so a pre-existing contract violation in a layer file DEFERs the drain naming `<file>:<line>` |
-| `potholes_workflow` | the shared workflow layer — `[project.<p>.paths]` then global `[paths]`; no devdoc or plugin rung, so not a registry key (its own `template list` row; #611) |
+| `potholes_workflow` | the shared workflow layer — `[project.<p>.paths]` then global `[paths]`; no devdoc or plugin rung, so not a registry key (its own `template list` row; #611); its size ceilings `potholes_workflow_max_triggers` and `potholes_workflow_max_bytes` sit in the table that names it (#1359) |
 
 Migration on first install: existing files at
 `~/src/devAgent/{commitMessageTemplate,pr-redteam-prompt,PULL_REQUEST_TEMPLATE}.md`
@@ -9238,7 +9409,10 @@ list, and anything under the analyzer's own build dirs (`build_dir`, its
   novelty gate as the C path (only findings new vs the baseline count);
   untracked *.sh / *.bats / *.bash join that scope whole-file (#591). It measures the
   issue's recorded worktree, else `source_dir`, and stamps the commit, tree and branch
-  into the artifact's header (#689; §7.5 Wrong-scope refusal).
+  into the artifact's header (#689; §7.5 Wrong-scope refusal). It reads shellcheck's
+  JSON output, so neither the locale nor a file's name can hide a finding, and a scan
+  whose output is unreadable or names a missing file is a failed one; its range diff
+  ignores the user's git diff settings, `GIT_*` diff variables and `diff` attributes (#695).
 - **`none`** — the step self-marks `[-]` with a logged reason (projects with
   no analyzable source, e.g. docs-only repos).
 

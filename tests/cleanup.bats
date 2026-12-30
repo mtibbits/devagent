@@ -1795,3 +1795,117 @@ _left_alone() {
     [ "$(_src_branch)" = main ]
     [[ "$output" != *"recorded worktree"* ]]
 }
+
+# --- #1359: a pothole layer over its size ceiling ----------------------------------
+# The fixture's seed is a copy of the project layer, so its two entries count
+# nothing; the layer's own size is what the tests add. The staged entry
+# "- a neutral line (Issue-1)." is 1 trigger and 28 bytes, "- ours (Issue-9)." 18.
+
+_ceiling_cfg() { printf '%s\n' "$@" >> "$HOME/.claude/devagent/config.toml"; }
+_own_entry() {
+    printf '%s\n' '- ours (Issue-9).' >> "$DEVDOC_DIR/templates/potholes.md"
+    ( cd "$DEVDOC_DIR" && git add -A && git commit -q -m ours )
+}
+_ceiling_lines() { printf '%s\n' "$output" | grep -E 'ceiling|curation' || true; }
+_over() {   # <layer> <size text> <file>
+    printf "cleanup.sh: WARNING: cleanup: the pothole register's %s layer is over its ceiling (%s): a curation is due. For the operator: repeat this line in your report, and do not edit %s in this session" "$1" "$2" "$3"
+}
+
+@test "#1359: over the ceiling after the drain, cleanup says a curation is due" {
+    local reg="$DEVDOC_DIR/templates/potholes.md"
+    _own_entry
+    _ceiling_cfg "[project.$TEST_PROJECT.paths]" 'potholes_max_triggers = 1'
+    stage_in_project_layer       # 1 of 1 now; the drain takes it over
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ceiling_lines)" = "$(_over project 'triggers 2 of 1, bytes 46' "$reg")" ]
+    grep -qxF -- '- a neutral line (Issue-1).' "$reg"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
+}
+
+@test "#1359: at the ceiling cleanup reports nothing" {
+    _own_entry
+    _ceiling_cfg "[project.$TEST_PROJECT.paths]" 'potholes_max_triggers = 2' 'potholes_max_bytes = 46'
+    stage_in_project_layer
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    grep -qxF -- '- a neutral line (Issue-1).' "$DEVDOC_DIR/templates/potholes.md"
+    [ -z "$(_ceiling_lines)" ]
+}
+
+@test "#1359: reported when nothing is staged, and again on a re-run" {
+    local want; want="$(_over project 'triggers 1, bytes 18 of 17' "$DEVDOC_DIR/templates/potholes.md")"
+    _own_entry
+    _ceiling_cfg "[project.$TEST_PROJECT.paths]" 'potholes_max_bytes = 17'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ceiling_lines)" = "$want" ]
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ceiling_lines)" = "$want" ]
+}
+
+@test "#1359: reported when the drain is deferred, for the layer as it stands" {
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.permissions.commit_devdoc" false
+    _own_entry
+    _ceiling_cfg "[project.$TEST_PROJECT.paths]" 'potholes_max_bytes = 17'
+    stage_in_project_layer
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"pothole promotion DEFERRED"* ]]
+    [ "$(_ceiling_lines)" = "$(_over project 'triggers 1, bytes 18 of 17' "$DEVDOC_DIR/templates/potholes.md")" ]
+}
+
+@test "#1359: both layers are reported, each against its own ceiling" {
+    local wf="$DEVAGENT_TMP/shared.md"
+    _own_entry
+    printf '%s\n' '# WF' '' '## H' '- shared (volk Issue-2; volk Issue-3).' > "$wf"
+    _ceiling_cfg '[paths]' "potholes_workflow = \"$wf\"" 'potholes_workflow_max_triggers = 1' 'potholes_workflow_max_bytes = 1000' \
+        "[project.$TEST_PROJECT.paths]" 'potholes_max_bytes = 17'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ceiling_lines)" = "$(_over workflow 'triggers 2 of 1, bytes 39 of 1000' "$wf"; echo; _over project 'triggers 1, bytes 18 of 17' "$DEVDOC_DIR/templates/potholes.md")" ]
+}
+
+@test "#1359: each invalid ceiling is warned about by key name and the close completes" {
+    local cfg="$HOME/.claude/devagent/config.toml" t="project.$TEST_PROJECT.paths"
+    local wf="potholes_workflow = \"$DEVAGENT_TMP/shared.md\""
+    # _bad <key> <shown value>
+    _bad() { printf "cleanup.sh: WARNING: cleanup: %s must be a whole number above 0, of at most 18 digits, got '%s'; this ceiling is not checked\n" "$t.$1" "$2"; }
+    _own_entry
+    cp "$cfg" "$DEVAGENT_TMP/clean.toml"
+    _ceiling_cfg "[$t]" "$wf" 'potholes_workflow_max_triggers = 0' 'potholes_workflow_max_bytes = -5' \
+        'potholes_max_triggers = 1.5' 'potholes_max_bytes = 17'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    # named, and the one valid ceiling is still checked
+    [ "$(_ceiling_lines)" = "$(_bad potholes_workflow_max_triggers 0; _bad potholes_workflow_max_bytes -5; _bad potholes_max_triggers 1.5
+_over project 'triggers 1 of an invalid ceiling, bytes 18 of 17' "$DEVDOC_DIR/templates/potholes.md")" ] || { _ceiling_lines; return 1; }
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
+    cp "$DEVAGENT_TMP/clean.toml" "$cfg"
+    _ceiling_cfg "[$t]" 'potholes_max_triggers = "lots"' 'potholes_max_bytes = ""'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ceiling_lines)" = "$(_bad potholes_max_triggers lots; _bad potholes_max_bytes '')" ] || { _ceiling_lines; return 1; }
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
+}
+
+@test "#1359: with no ceiling cleanup prints nothing new, also where the shared file's path is broken" {
+    _own_entry
+    _ceiling_cfg '[paths]' 'potholes_workflow = "relative/potholes.md"'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ -z "$(_ceiling_lines)" ]
+    # today's two lookup messages (the devdoc exclude asks for each layer), and
+    # no third from the report
+    [ "$(printf '%s\n' "$output" | grep -c 'must be an ABSOLUTE path')" -eq 2 ] || { printf '%s\n' "$output"; return 1; }
+}
+
+@test "#1359: a size that cannot be measured is a warning, and the close completes" {
+    _own_entry
+    _ceiling_cfg '[paths]' 'potholes_workflow = "relative/potholes.md"' "[project.$TEST_PROJECT.paths]" 'potholes_max_bytes = 17'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ceiling_lines)" = "cleanup.sh: WARNING: cleanup: the pothole register's size could not be checked against its ceiling" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
+}

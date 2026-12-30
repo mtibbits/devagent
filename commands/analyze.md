@@ -81,9 +81,9 @@ Under the `shellcheck` family the step **fails loud** (#675) when shellcheck its
 fails. Every scan records its status in the artifact as
 `shellcheck: exit=<rc>`. Any status other than 0 (clean) or 1 (findings), or a
 failed `cd` into the measured tree (recorded as
-`shellcheck: not run (cd into the measured tree failed)`), writes shellcheck's output and
-stderr verbatim with no finding counts; step 13 then exits nonzero, naming the
-status and the artifact. Any other failure once the artifact is begun, a signal
+`shellcheck: not run (cd into the measured tree failed)`), writes shellcheck's findings,
+or its raw output when that cannot be read, and its stderr, with no finding counts;
+step 13 then exits nonzero, naming the status and the artifact. Any other failure once the artifact is begun, a signal
 that can be caught included, is recorded in it as `shellcheck: aborted (<stage>)`, and
 the error names the artifact (#692). That line makes the scan unfinished, even when the
 failure came while the finding counts were being written and some stand above it; a
@@ -92,6 +92,21 @@ shared checkout a vanished or unreadable file is routinely another session's
 uncommitted script: re-run once it settles. `analyze = "none"` skips the analyzer for a
 project. It also turns preship's refusal of a failed shellcheck artifact left from
 before into a warning (#692).
+
+Findings are attributed to their files whatever the host's locale or code page, and
+whatever the file's name (#695); a name that holds a control character other than a tab
+is shown in `$'...'` form. When that cannot be done, the scan has failed, with a status line that says why:
+
+- `shellcheck: exit=<rc>, output unreadable`: the output was cut off, or an `-f` in
+  `SHELLCHECK_OPTS` changed its format. Drop the `-f`; if shellcheck stopped on a file
+  name it could not print, run under a UTF-8 locale (on Windows, try `chcp.com 65001`).
+- `shellcheck: exit=<rc>, output names a missing file`: a file vanished during the scan,
+  or its name was not reported as it is on disk. Re-run once the tree settles.
+
+The scope and the changed-line ranges ignore the user's git config for colour, external
+diff, textconv and hunks (context, merging, algorithm, indent), the environment
+(`GIT_DIFF_OPTS`, `GIT_EXTERNAL_DIFF`, `GIT_*_PATHSPECS`) and any `diff` attribute;
+line-ending conversion still applies, as in any git diff.
 
 Under both families a failed run reopens the step (#692): its row goes back to `[ ]`,
 an `[x]` from an earlier run included, and one `failed:` line is logged. A `[!]` row

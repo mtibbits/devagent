@@ -469,3 +469,15 @@ _stop_order() {
   _in 'the halts' "$(_section "$IMP" '## Halt and ask if' | _flat)" \
     'in a resumed report with no register line, a register that could not be resolved'
 }
+
+@test "#1331 improve runs --resume before Answer first's read" {
+  local res ans item
+  item="$(awk '/^2\. \*\*Answer first/ {on = 1} on && /^3\. / {exit} on {print}' "$IMP")"
+  [ -n "$item" ]
+  _in 'item 2' "$(_flat <<<"$item")" 'scripts/post.sh" <project> <issue> --resume' 'skills/next/references/tracker-posts.md' 'exit 0 goes on' \
+    'first write again each post it reports `closed superseded`'
+  res="$(grep -nF 'post.sh" <project> <issue> --resume' <<<"$item" | head -1 | cut -d: -f1)"
+  ans="$(grep -nF 'answer-for-step.sh" <project> <issue> improve --blocking' <<<"$item" | head -1 | cut -d: -f1)"
+  [ -n "$res" ] && [ -n "$ans" ]
+  [ "$res" -lt "$ans" ]
+}

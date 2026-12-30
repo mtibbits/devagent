@@ -868,9 +868,10 @@ _tier_calls() {
   local s91 s35 opts t miss=""
   s91="$(_spec_sec 9.1)"
   s35="$(_spec_sec 3.5)"
-  # the form, as an indented line, and the script's own usage says the same
+  # the forms, as indented lines, and the script's own usage says the same
+  grep -qxF '    post.sh <project> <issue> --resume' <<< "$s91"
   grep -qxF '    post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>' <<< "$s91"
-  grep -qF "POST_USAGE='post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>'" \
+  grep -qF "POST_USAGE='post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record> | post.sh <project> <issue> --resume'" \
     "$REPO/scripts/post.sh"
   for t in '`<NN> posted <url>`' '`<NN> held <cause>`' '`<NN> <state> unchanged`'; do
     grep -qF "$t" <<< "$s91" || miss+=" $t"
@@ -884,6 +885,58 @@ _tier_calls() {
     grep -qF "\`$t\`" <<< "$opts" || miss+=" cause:$t"
   done
   [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+}
+
+# --- #1331: where a step's comments go, and what each exit asks for -----------------
+@test "#1331 the reference states the rule, both forms, the exits and the rebuild" {
+  local ref="$REPO/skills/next/references/tracker-posts.md" flat usage t miss=""
+  flat="$(_flat < "$ref")"
+  usage="$(sed -n "s/^POST_USAGE='\\(.*\\)'$/\\1/p" "$REPO/scripts/post.sh")"
+  # both documented forms, less the plugin path, are forms of the script's usage
+  [ "$(grep -cE '^ +bash .*/scripts/post\.sh"' "$ref")" -eq 2 ]
+  while IFS= read -r t; do
+    case "$t" in
+      *--resume) [[ "$usage" == *" | $t" ]] || miss+=" [$t]" ;;
+      *) [ "$t" = "$(sed -e 's/ | post\.sh .*//' -e 's/(--kind comment | [^)]*)/--kind comment/' <<<"$usage")" ] || miss+=" [$t]" ;;
+    esac
+  done < <(sed -n 's|^ *bash "${CLAUDE_PLUGIN_ROOT}/scripts/\(post\.sh\)"|\1|p' "$ref")
+  for t in 'never bare `gh`' 'never asked about first' '#1374' 'redteam_post' 'Reviewed-sha256: %s' 'general-purpose' \
+           'closed superseded' 'also when the same run ends in another exit' '--in-session' '--no-ask' 'checklist-stuck.sh" --unattended-only --name <step>' 'leak-held' \
+           'record-denylist' 'analysis/post-<step>-<n>.md' 'analysis/post-<step>-<n>-review.md'; do
+    grep -qF -- "$t" <<<"$flat" || miss+=" [$t]"
+  done
+  [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+  # the operator's own command is not one the model runs
+  run grep -nF '/devagent:answer' "$ref"
+  [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+  # every invocation of next loads the pointer
+  awk '/^---$/{c++; next} c>=2{print}' "$REPO/skills/next/SKILL.md" \
+    | grep -qxF 'Tracker comments go through `scripts/post.sh`, never bare `gh`, and are never asked about first. Rules: references/tracker-posts.md.'
+}
+
+@test "#1331 the spec states --resume's lines, order and rules, and no home still promises them" {
+  . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
+  local s91 s76 t miss=""
+  s91="$(_spec_sec 9.1 | _flat)"
+  s76="$(_spec_sec 7.6 | _flat)"
+  for t in 'post.sh <project> <issue> --resume' '`<NN> closed <state>`' 'Acted' \
+           'a trust or quarantine code (the first seen); 1 for any other failure; `leak-held`; 3; 0' \
+           'No script checks that a step used `post.sh`' 'a held edit until #1374'; do
+    grep -qF -- "$t" <<<"$s91" || miss+=" §9.1:[$t]"
+  done
+  for t in '**Tracker posts (#1331, operator ruling of 2026-11-08).**' 'never asked about first' \
+           "A held post's question is not the step's"; do
+    grep -qF -- "$t" <<<"$s76" || miss+=" §7.6:[$t]"
+  done
+  _spec_sec 5.2 | _flat | grep -qF "never sets aside a held post's question" || miss+=" §5.2"
+  grep -qE '^\| `redteam_post` \| ' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" || miss+=" §12"
+  _flat < "$REPO/README.md" | grep -qF -- '--resume' || miss+=" README"
+  _req FR-128 | grep -qF '#1331' || miss+=" FR-128"
+  [ "$(changelog_text "$REPO" | grep -cE '^- \*\*Added: .*\(#1331\)\.\*\*')" -eq 1 ] || miss+=" changelog"
+  [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+  # -z, so that a promise wrapped over two lines is seen
+  run grep -rlzE 'until[[:space:]#]+1331' "$REPO/scripts" "$REPO/docs/specs" "$REPO/docs/requirements.md"
+  [ "$status" -eq 1 ] || { echo "still promised (rc $status): $output" >&2; false; }
 }
 
 # --- #1334: /devagent:questions, its script's kinds and exits, and its homes ---------
