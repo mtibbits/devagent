@@ -298,9 +298,14 @@ _art660() {
         [ -z "$up" ] || printf 'upstream: %s\n' "$up"
     } > "$DEVDOC_DIR/Issue-1/analysis/2026-07-09-suite-count.txt"
 }
-_mr660() {   # an mr.md whose Evidence matches a 1/1 bats artifact at $1 (default HEAD)
+# An mr.md whose Evidence matches a 1/1 bats artifact at $1 (default HEAD). It copies the
+# newest artifact's platform: line when there is one: on a host whose chmod is a no-op, a
+# real run-suite artifact makes that line mandatory (#697).
+_mr660() {
+    local art; art="$(_art 2>/dev/null | sort | tail -1)"
     { echo '## Summary'; echo x; echo '## Evidence'
-      echo "suite: 1/1 bats @ ${1:-$(git -C "$SOURCE_DIR" rev-parse HEAD)}"; echo "files: 1 changed"; } \
+      echo "suite: 1/1 bats @ ${1:-$(git -C "$SOURCE_DIR" rev-parse HEAD)}"; echo "files: 1 changed"
+      [ -z "$art" ] || sed -n '/^platform:/{p;q;}' "$art"; } \
       > "$DEVDOC_DIR/Issue-1/mr.md"
 }
 # The cross-environment shape (#655): the artifact names a tree that does not exist
@@ -347,6 +352,7 @@ _ls660() { git -C "$SOURCE_DIR" ls-remote origin "refs/heads/$1" | cut -f1; }
     [[ "$output" == *"no 'upstream:' line"* ]]
     DEVAGENT_DATE_OVERRIDE=2026-07-10 _rs                                 # the remedy; sorts after 07-09
     [ "$status" -eq 0 ]
+    _mr660                                                                # the new artifact's platform: line (#697)
     _pe
     [ "$status" -eq 0 ]
 }

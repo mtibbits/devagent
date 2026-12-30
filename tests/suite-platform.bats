@@ -862,6 +862,91 @@ _declare() {
     [[ "$output" == *"has 2 platform: lines"* ]]
 }
 
+# ---- #697: an artifact whose file modes were not exercised needs its platform: line ----
+# The trigger is the artifact's own `file_modes:` line, never `modes=` in platform:. The
+# #654 pins above (the back-compat, WARN and AC3 ones) still hold as they stand, because
+# _art654 writes no file_modes: line, so the trigger never fires there.
+
+# The no-op body run-suite.sh writes after "file_modes: ".
+NOOP697='no-op; no test file references a file mode (scanned: tests/ + root conftest.py)'
+WARN149="preship-evidence: WARN $D mr.md has no '## Evidence' block; skipping evidence checks (#149 absent"$'\xe2\x87\x92'"no-gate)"
+# _art697 <text after "file_modes:"> <platform body>: _art654 plus one file_modes: line. The
+# caller supplies the padding after the colon.
+_art697() { _art654 "$2"; printf 'file_modes:%s\n' "$1" >> "$(_art)"; }
+_mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC_DIR/Issue-1/mr.md"; }
+
+@test "#697 declared path: failure entries are unchanged (pin)" {
+    # Whole outputs, written out here and never read from the script, over a no-op artifact:
+    # evidence_platforms already forces the line, so #697 must change no byte under it.
+    local where="[project.testproj] evidence_platforms in $CFG"
+    _art697 " $NOOP697" "$GIT_BASH"
+    _declare '["os=MINGW64_NT-10.0-26200"]'                          # it matches: the line alone is missing
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - Evidence platform line missing: $where is declared, so mr.md's Evidence block must say where its evidence was produced, acknowledged or not (#654). Add this line to the block: platform: $GIT_BASH" ]
+    _declare '["os=Linux fs=ext4"]'                                  # it does not match: the rung, then the line
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - PLATFORM UNATTESTED $D the artifact was produced on '$GIT_BASH', which matches no entry of [project.testproj] evidence_platforms ('os=Linux fs=ext4') in $CFG, so this check does not accept it as evidence (#654). (1) re-run run-suite on a declared platform, then re-run this check; (2) if this platform is in fact supported for testproj, add an entry naming it to evidence_platforms in that file; (3) to accept THIS artifact anyway (an operator's decision, not a fix, and never one an agent makes on its own), re-run this check adding --attest-platform 'head=$(_head) platform=$GIT_BASH'. The PASS line then records the acknowledgment, which binds to this artifact's head: and platform:, so every new artifact needs a new one.
+  - Evidence platform line missing: $where is declared, so mr.md's Evidence block must say where its evidence was produced, acknowledged or not (#654). Add this line to the block: platform: $GIT_BASH" ]
+    local unstamped="artifact has no 'platform:' line, and $where declares which platforms count, so an unstamped artifact is refused (#654). It predates #654, or came from a run-suite that does not stamp one (a clone running old plugin scripts). Re-run run-suite with this plugin's scripts, on a declared platform."
+    _art697 " $NOOP697" ""                                           # unstamped, on the #149 exit
+    _mr697_none
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - mr.md has no '## Evidence' block, and $where is declared, so the MR body must say where its evidence was produced (#654). Give mr.md its ## Evidence block (/devagent:draftmr writes it from templates/mr_template.md), carrying suite:, files: and the platform: line of an artifact re-run by run-suite
+  - $unstamped" ]
+    _mr654 "$GIT_BASH"                                               # unstamped, with an Evidence line it does not back
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - $unstamped
+  - Evidence platform line without an artifact line: mr.md has 'platform: $GIT_BASH', but the artifact has no platform: line to back it (#654). Re-run run-suite with this plugin's scripts and copy the platform: line it writes; with no evidence_platforms declared, deleting the Evidence line also clears this" ]
+}
+
+@test "#697 controls: (none) and posix runs need no platform: line (pin)" {
+    # Each over a modes=no-op platform body: the trigger is file_modes:, not modes=.
+    local v n=0
+    for v in ' (none)' ' posix'; do
+        _art697 "$v" "$GIT_BASH"
+        [ "$(grep -c "^file_modes:$v\$" "$(_art)")" -eq 1 ]
+        _mr654
+        _pe
+        [ "$status" -eq 0 ] || { echo "refused with a block: [$v] $output"; return 1; }
+        [ "$output" = "preship-evidence: PASS $D mr.md Evidence matches $(_art) (1/1 bats @ $(_head); files=1) [tree=checked] [upstream=no-origin] [platform=undeclared: $GIT_BASH]" ] \
+            || { echo "output changed: [$v] $output"; return 1; }
+        _mr697_none
+        _pe
+        [ "$status" -eq 0 ] || { echo "refused with no block: [$v] $output"; return 1; }
+        [ "$output" = "$WARN149" ] || { echo "WARN changed: [$v] $output"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -eq 2 ]
+}
+
+@test "#697 end to end: a suite-less run needs no platform: line (pin)" {
+    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
+    _shim chmod 'exit 0'
+    _shim stat 'echo 644; exit 0'
+    git -C "$SOURCE_DIR" rm -q -r tests
+    git -C "$SOURCE_DIR" commit -q -m "no tests"
+    _rs
+    [ "$status" -eq 0 ]
+    [ "$(_line file_modes)" = "(none)" ]
+    [[ " $(_line platform) " == *" modes=no-op "* ]]
+    local files
+    files="$(git -C "$SOURCE_DIR" diff --name-only HEAD~2..HEAD | grep -c . || true)"   # setup's baseline, one commit on
+    { echo '## Summary'; echo x; echo '## Evidence'
+      echo "suite: none @ $(_head)"; echo "files: $files changed"; } > "$DEVDOC_DIR/Issue-1/mr.md"
+    _pe
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"preship-evidence: PASS"* ]]
+}
+
 # ---- documentation ----------------------------------------------------------------
 
 @test "#654 sweep: every docs home names evidence_platforms, and every home naming TREE UNATTESTED names PLATFORM UNATTESTED" {
