@@ -113,6 +113,7 @@ _argv_for() {
     answer)                      ARGS=(wid Issue-7 01 a) ;;
     redraft)                     ARGS=(wid Issue-7) ;;
     review-wave)                 ARGS=(wid Issue-7 mode) ;;
+    depends)                     ARGS=(--project wid check Issue-7) ;;
     post)                        ARGS=(wid Issue-7 --kind comment --target acme/widget#5 --file x --review y) ;;
     answer-for-step)             ARGS=(wid --capture idea --acted 01) ;;
     stuck)                       ARGS=(wid "a reason") ;;

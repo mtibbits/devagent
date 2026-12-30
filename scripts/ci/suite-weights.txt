@@ -39,6 +39,8 @@
 # Hand-derived (#911): merge-gates.bats and mergemr-gates.bats, the same way (1 and 34 s).
 # Hand-derived (#1290): checklist-readers and checklist-readers-window, summed test seconds of
 # one local serial run (49.8 and 63.5 s); a refresh replaces them.
+# Hand-derived (#1092): depends-check.bats, summed test seconds on that box (14 s), times
+# 0.76; mergemr-rules gained four tests (5 s there), so 160 became 164.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -110,6 +112,7 @@ config-reads-equiv.bats 18
 config.bats 8
 conn-diag.bats 1
 crrf.bats 1
+depends-check.bats 11
 depends.bats 1
 devdoc-commit-dir.bats 2
 devdoc-lock.bats 5
@@ -207,6 +210,7 @@ long-run.bats 20
 longrun-sweep.bats 10
 longrun-wsl.bats 10
 marker-files.bats 2
+matcher-only-guard.bats 3
 mawk-portability.bats 2
 merge-forward-config.bats 26
 merge-forward.bats 87
@@ -214,7 +218,7 @@ merge-gates.bats 1
 mergemr-checks.bats 97
 mergemr-gates.bats 26
 mergemr-merge.bats 158
-mergemr-rules.bats 160
+mergemr-rules.bats 164
 mergemr-selfcert.bats 127
 mergetoall-upstream-preflight.bats 2
 mergetoall.bats 36
@@ -233,6 +237,9 @@ portfolio.bats 15
 post-gate-modes.bats 2
 post-gate-names.bats 24
 post-gate.bats 29
+pothole-matcher.bats 1
+pothole-pages-gitbash.bats 1
+pothole-pages.bats 9
 potholes-postcondition.bats 1
 potholes-seed-canary.bats 1
 preship-deferred-parse.bats 101

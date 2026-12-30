@@ -40,12 +40,20 @@ CHILDREN:
 - subtype: <bug|feature|docs|perf|chore>
   title:   <imperative title>
   summary: <one paragraph>
+  blocked_by: <none, or references to filed issues>
 - subtype: ...
   title:   ...
   summary: ...
+  blocked_by: ...
 ```
 
 (YAML-ish; the slash command parses by indent.)
+
+`blocked_by` is `none` or bare references separated by commas (`#12,
+owner/repo#34`), with no reason and no other words. Use only issue numbers the
+epic text already holds; otherwise write `none`. Name an unfiled sibling in
+prose, never as `capture:<slug>`, which filing refuses until #1391: rule 1's
+sentence in the `summary` is where it goes.
 
 ## Required CI checks (#1097)
 
@@ -62,7 +70,7 @@ printed list:
 ## Anti-patterns
 
 - Do not author the full issue body. The slash command fills the
-  template; you only choose subtype + title + summary.
+  template; you only choose subtype + title + summary + blocked_by.
 - Do not silently produce 20+ children. Cap at 9; if more, return:
   `OVERFLOW: this epic is N epics, suggest re-capturing as: ...`
 

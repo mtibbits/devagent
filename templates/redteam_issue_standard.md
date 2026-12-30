@@ -38,6 +38,14 @@ those sections are individually. For trivially obvious fixes ("this should be
 the issue anyway — a meaningful bug report is more valuable than a clean
 scorecard.
 
+**Dependencies on the tracker**: check the draft's `## Dependencies` lines
+against the trackers they name. Each `Blocked by` entry exists and is open on
+its own tracker; `#N` is an issue of the repo of the project's default filing
+target (`commands/file.md`). An entry found closed, or found not to exist, is
+**Blocking**: correct it, or drop it or move it to `Not blocking:` with a
+reason. An entry you cannot look up (another host, no access, a failed lookup)
+is **Recommended**: "not checked"; never assume it is open.
+
 ### 6. Impact
 Is the priority, urgency, and value evident?
 

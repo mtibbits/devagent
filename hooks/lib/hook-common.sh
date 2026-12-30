@@ -17,6 +17,8 @@
 #     ⇒ disabled. Enabling a hook never changes behavior for a session that has not
 #     opted in. The four guards decide through hook_gate's stamp (THE STAMP RULE
 #     below, #1234).
+#     ONE EXCEPTION: matcher-only-guard.sh (#1358) is always on, with no key, no stamp
+#     and no override. It limits two of this plugin's own agents and no one else.
 #   - PER-CALL OVERRIDE. A single tool call bypasses a hook by setting its override
 #     env (see hook_overridden), e.g. DEVAGENT_GIT_GUARD_OVERRIDE=1.
 #   - STRING-MATCH ONLY. Hooks match the raw command string; `git -C <dir> …`,

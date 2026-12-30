@@ -15,5 +15,8 @@ for jittered exponential backoff.
 - [ ] Jitter bounds verified (±20 %).
 - [ ] Gauge visible in the metrics endpoint.
 
+## Dependencies
+Blocked by: none
+
 ## Source
 Operator conversation, 2026-07-30.

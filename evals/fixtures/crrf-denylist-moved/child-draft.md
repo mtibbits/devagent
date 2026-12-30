@@ -10,3 +10,6 @@ The inventory table already holds the variety and the sowing date.
 
 ## Acceptance criteria
 - [ ] A table of 25 rows prints two pages.
+
+## Dependencies
+Blocked by: none

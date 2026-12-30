@@ -56,6 +56,29 @@ yellow-score findings, **Nits**.)
 
 ---
 
+## Dependencies block (every tier)
+
+Check the draft's `## Dependencies` block. Report a fault as a finding of the
+severity named here:
+
+1. In an issue draft, a promoted child included, the block is present and well
+   formed, else **Blocking**. Ask
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug <slug>`:
+   exit 0 is well formed, 4 is no block, and 3 is malformed, which until #1391
+   includes a `capture:` entry. Exit 1 or 2 means the check did not run
+   (`DEVAGENT_DEVDOC_DIR` unset, for example): run it again once that is fixed,
+   else report **Recommended**: "block not checked". An epic needs none, but one
+   that has the heading must not exit 3 either, because filing refuses it.
+2. A dependency named in the prose but missing from the block is
+   **Recommended**, except, until #1391, an unfiled sibling capture, which is
+   named in the prose only.
+3. A cycle among the captures of the run is **Blocking**. For each sibling the
+   draft says it waits for, find the draft in the same `Captures/` folder whose
+   H1 is the name used, and follow what that one waits for. One you cannot match
+   is **Recommended**: "sibling not found, cycle not checked".
+
+---
+
 ## Adversarial Questions
 
 After scoring the dimensions, answer these five questions:

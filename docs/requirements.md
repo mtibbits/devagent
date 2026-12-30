@@ -207,7 +207,8 @@ tracker.
   the author's conversation.
 - SR-16: devagent learns from finished issues: it records tagged lessons and
   a layered pothole register that later plans and checks read.
-- SR-17: devagent backs some workflow rules with opt-in Claude Code hooks.
+- SR-17: devagent backs some workflow rules with Claude Code hooks: opt-in ones,
+  and one that is always on and limits only two of its own agents.
 - SR-18: devagent's evidence can be taken at face value: a suite artifact
   records the tree, head, branch and environment it measured in the issue's
   own directory, and (planned) every other evidence artifact does too.
@@ -276,7 +277,9 @@ tracker.
 - FR-12: devagent records that one issue depends on another, refuses a
   self-dependency or a cycle, and lists a project's dependency graph. Ship
   warns about unmerged dependencies, and refuses on request. Either issue
-  may be named by a bare number, including one not yet pulled.
+  may be named by a bare number, including one not yet pulled. A read-only
+  check says, by the merge step's own rule, whether each dependency of an
+  issue is satisfied, waiting or could not be read.
   {refines: SR-1}
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a
@@ -302,8 +305,10 @@ tracker.
   preconditions that dispose of every stale input, declared load-bearing
   unknowns, the matching potholes and any pending reviewer feedback, and
   records the issue's type and short title for the branch and commit. The
-  planner reads the whole pothole register and the plan says whether it did;
-  after a partial read the matches are marked incomplete (#1355).
+  matching potholes come from a separate agent that reads the whole register,
+  or from the planner's own read where no agent can be started, and the plan
+  says which; after a partial read the matches are marked incomplete, and after
+  two failed matches the plan lists none (#1355, #1358).
   {refines: SR-1}
 - FR-18: When a thinking-class model tier is configured, devagent hands the
   operator's intent to a dispatched planner through `intent.md`, answers its
@@ -331,9 +336,11 @@ tracker.
   rounds: the plan is fixed and checked again, for three rounds plus the
   operator's grants; the step asks the operator at the cap, when a fix
   changes nothing, and at once for a finding that needs an AC or scope
-  change (#929). A first run that did not read the whole pothole register is
-  stopped before it is recorded, and the run that replaces it is a first run
-  again (#1355). {refines: SR-15}
+  change (#929). The potholes that fit come from a separate agent that reads
+  the whole register (#1358). A first run whose match failed twice, whose
+  matched entries could not be read, or whose own read was partial, is stopped
+  before it is recorded, and the run that replaces it is a first run again
+  (#1355). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and asks before it prunes the
   plan to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
@@ -423,8 +430,9 @@ tracker.
   and the model), rejects a garbled report, re-dispatches once, and then
   marks the step stuck. An improve report is linted for its count line and,
   on a re-check, its ledger of the previous bugs, in either context (#929);
-  a first run's report also for the line that says whether the pothole
-  register was read whole (#1355).
+  a first run's report also for the line that says how the pothole register
+  was checked: matched, read whole or not read whole (#1355, #1358). Of these
+  agents only the improver can start another agent, the pothole matcher.
   A review report is linted for its `<B> blocking` count line and a redmr
   report for its Summary count line and tagged findings, each with its
   re-check ledger, in either context (#930).
@@ -700,19 +708,23 @@ tracker.
   (bug, feature, docs, perf or chore) or as an epic, and writes the capture's
   draft from the matching template without filing it; when the idea looks
   like several epics, it shows its recommendation and authors only the ones
-  the operator picks. {refines: SR-7}
+  the operator picks. An issue draft states what blocks it in a Dependencies
+  block, which capture fills. {refines: SR-7}
 - FR-78: devagent's scaffold bins an epic capture into ordered child drafts,
-  each of one subtype and shippable alone, and refuses to overwrite existing
-  children unless forced. {refines: SR-7}
+  each of one subtype, shippable alone and with its Dependencies block
+  filled, and refuses to overwrite existing children unless forced.
+  {refines: SR-7}
 - FR-79: devagent's redissue red-teams a capture draft at a triaged depth and
   writes a report with blocking, recommended and nit findings and a ship,
   revise or split verdict, stamped with a hash of the text it read, leaving
-  the draft unchanged. {refines: SR-7}
+  the draft unchanged. It checks the draft's Dependencies block and, from the
+  standard depth, that each blocking issue exists and is open. {refines: SR-7}
 - FR-80: devagent's file creates the tracker issue on the origin or the fork,
   records its number and URL in the capture, stops before any tracker write
   while the leak gate holds the draft (the tracker's owner, a private name, a
   review of this very text; skipped for the plugin's own disk folder),
-  while the filing gate is closed, or while the capture has an operator
+  while the filing gate is closed, while its Dependencies block is unfilled
+  or malformed, or while the capture has an operator
   question that is not done,
   never files one capture twice, and, when permitted, commits the capture's
   folder alone. {refines: SR-7}
@@ -842,6 +854,10 @@ tracker.
   source tree, deny a write to the active-project pointer from a pinned
   session except through use, and report untracked files left after ship.
   {refines: SR-17}
+- FR-154: An always-on hook refuses the plan improver and the planner every
+  agent but the pothole matcher, and leaves every other caller alone. It fails
+  open: when it cannot run, only the two agents' instructions hold the limit
+  (#1358). {refines: SR-17}
 
 ### Screening tickets from a shared queue
 
@@ -1179,7 +1195,8 @@ Partly delivered. A requirement here that is not built yet starts with
   and commits to the project's devdoc repository.
 - EI-4: Claude Code plugin host: devagent exposes slash commands and skills,
   dispatches its bound checker agents and a planner as subagents and reads
-  their reports back as text, registers opt-in hooks, declares enable-time
+  their reports back as text, registers opt-in hooks and one that is always
+  on (FR-154), declares enable-time
   config options, and grants itself no Bash call but its own scripts.
 - EI-5: The global config `config.toml`: devagent reads defaults, global
   paths, the transcript archive and one table per project (source and devdoc

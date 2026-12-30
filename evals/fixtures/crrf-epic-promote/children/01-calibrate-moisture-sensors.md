@@ -10,5 +10,8 @@ dryer runs long and scorches the batch edge.
 ## Acceptance criteria
 - [ ] Post-calibration readings within ±0.5 of the lab meter.
 
+## Dependencies
+Blocked by: none
+
 ## Source
 Binned from epic 2026-07-30-harvest-pipeline-reliability (north field).

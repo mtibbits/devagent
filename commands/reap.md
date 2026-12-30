@@ -38,7 +38,9 @@ Args: `[project]` (optional; defaults to active project)
    - **No triage pass** — run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/reap.sh"` (no flags); every
      candidate is kept and drafted (back-compat).
 4. Print the list of newly created `Captures/<slug>/` paths and
-   suggest `/devagent:redissue <slug>` for each.
+   suggest `/devagent:redissue <slug>` for each, once its `## Dependencies`
+   placeholder is filled as `/devagent:capture` says (#1105): the review and the
+   filing refuse it as it is.
 5. For each source issue that yielded new drafts, `reap.sh` appends one
    timestamped `reap:` entry to that issue's `checklist.md` `## Log`
    naming the new `Captures/<slug>`(s), so the harvest is traceable from
