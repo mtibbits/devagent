@@ -7,8 +7,8 @@
 # [platform=...]. With [project.<name>] evidence_platforms in the CHECKING config, an
 # artifact from any other platform fails PLATFORM UNATTESTED unless the operator passes a
 # per-run --attest-platform, and an artifact with no platform: line fails. mr.md's Evidence
-# block carries the same line, compared byte for byte; under a declaration it must (b',
-# intent.md ## Answers). Platforms are
+# block carries the same line, compared byte for byte; it must under a declaration (b',
+# intent.md ## Answers), or when the run did not exercise file modes (#697). Platforms are
 # SIMULATED with PATH shims for uname and df (the #565 binstub idiom of
 # tests/suite-fs-preflight.bats), with the values measured at draft (imPlan U1/U2); the
 # suite is never run on an undeclared platform on purpose (#550 was an accident).
@@ -1150,4 +1150,48 @@ _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC
     _pe
     [ "$status" -eq 1 ]
     [[ "$output" == *"PLATFORM UNATTESTED"* ]]
+}
+
+# Prose as one line: comment marks and backticks dropped, blanks squeezed, so a sentence
+# that wraps, or that sits in a `#` comment, reads the same in every home.
+_norm697() { tr -d '#`' | tr -s '[:space:]' ' '; }
+
+@test "#697 sweep: every home that describes the undeclared omission names the file_modes: exception" {
+    # register Issue-458/461/583: one contract, eight homes, one sentence.
+    local want='a run whose file_modes: line starts no-op or (unknown) makes the platform: line mandatory, and an mr.md with no Evidence block then fails'
+    local -a homes=(skills/core-draft-mr/SKILL.md README.md docs/specs/2026-05-19-devagent-plugin-design.md
+                    templates/mr_template.md agents/preship-verifier.md docs/configuration.md
+                    templates/config.toml.skel scripts/preship-evidence.sh)
+    # What the homes said before #697, each untrue now.
+    local -a stale=('platform: line is not checked' 'unchecked while nothing is declared'
+                    'platform: line, or drop it:' 'platform: line, or delete it.'
+                    'refuses on only when the checking config declares')
+    local f t w n=0 planted
+    planted="$(printf '%s\n' '# x: a run whose `file_modes:` line starts `no-op`' '#   or `(unknown)` makes the `platform:` line mandatory,' \
+        '# and an `mr.md` with no Evidence' '# block then fails. y' | _norm697)"
+    [[ "$planted" == *"$want"* ]]                                    # control: the wrap and the marks do not hide it
+    for w in "${stale[@]}"; do                                       # control: each stale wording is seen when wrapped
+        planted="$(printf '# a `%s\n#   %s b\n' "${w% * *}" "${w#"${w% * *}" }" | _norm697)"
+        [[ "$planted" == *"$w"* ]] || { echo "control missed: [$w] in [$planted]"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -eq 5 ]
+    n=0
+    for f in "${homes[@]}"; do
+        t="$(_norm697 < "$DEVAGENT_ROOT/$f")"
+        [[ "$t" == *"$want"* ]] || { echo "no #697 sentence in $f"; return 1; }
+        for w in "${stale[@]}"; do
+            [[ "$t" != *"$w"* ]] || { echo "$f still says: $w"; return 1; }
+        done
+        n=$((n + 1))
+    done
+    [ "$n" -eq 8 ]
+}
+
+@test "#697 changelog: a Fixed entry with its migration" {
+    . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
+    local cl entry
+    cl="$(changelog_text "$DEVAGENT_ROOT")"
+    entry="$(_cl_entry '**Fixed: ' '(#697)' 'Migration: ' 'platform:' <<<"$cl")"
+    [ "$(grep -c '^- \*\*Fixed: ' <<<"$entry")" -eq 1 ]
 }

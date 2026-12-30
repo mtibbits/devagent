@@ -22,6 +22,7 @@
 # not once evidence_platforms is declared and an artifact exists, see #654 PLATFORM;
 # #689: nor when a step-13 artifact is stamped with another branch; #692: nor when the
 # newest shellcheck artifact is not a completed scan and that family is configured;
+# #697: nor when the newest suite run did not exercise file modes, see #654 b';
 # note the tree resolution and guard above run first, so a dead recorded
 # worktree_path or a same-project-checkout invocation still refuses even for a
 # no-Evidence legacy issue — fail-closed by design, #571); an
@@ -121,7 +122,10 @@
 # artifact's platform: line (templates/mr_template.md; core-draft-mr copies it whole).
 # Present, it must equal the artifact's line byte for byte, and it fails when the artifact
 # has no line to back it; exactly one may stand, so two or more fail as duplicated. Absent,
-# it is unchecked while nothing is declared (AC3); under evidence_platforms it FAILS,
+# it may be left out while nothing is declared (AC3), with one exception (#697): a run
+# whose file_modes: line starts no-op or (unknown) makes the platform: line mandatory, and
+# an mr.md with no Evidence block then fails. That is read from file_modes:, never modes=
+# (lib/evidence.sh, evidence_modes_unexercised). Under evidence_platforms it always FAILS,
 # attested or not, and so does an mr.md with no Evidence block (the #149 exit). The two
 # exits never report the same case: see the arm, below.
 # #677 ANALYZER LINES (not a rung: no PASS-line verdict. Completion is judged, by #692
@@ -265,7 +269,8 @@ _ep_where="[project.$project] evidence_platforms in $(config_path)"
 #                         FAIL once evidence_platforms is declared: a missing stamp is
 #                         refused, never a bypass (the pytest: (error) precedent)
 #   not the one shape  -> FAIL, declared or not: only run-suite writes this line
-#   nothing declared   -> undeclared: <line>   (the facts, echoed)
+#   nothing declared   -> undeclared: <line>   (the facts, echoed; whether mr.md must carry
+#                         the line is the Evidence arm's question, below: #697)
 #   an entry matches   -> checked: <line> — matches evidence_platforms '<entry>' (decided HERE)
 #   no entry matches   -> FAIL PLATFORM UNATTESTED; with a matching --attest-platform
 #                         -> attested: <acknowledgment> — …

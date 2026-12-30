@@ -718,8 +718,9 @@ behind — the first only for a suite that references file modes, as this repo's
 (#600, below). The third it RECORDS, and `preship-evidence.sh` refuses on the recorded value.
 A minimal container running these tests must provide all three. A fourth fact is
 recorded but not required: the platform the suite ran on (`platform:`, #654), which
-`preship-evidence.sh` refuses on only when the checking config declares
-`evidence_platforms` (below).
+`preship-evidence.sh` refuses on when the checking config declares
+`evidence_platforms`, or, declared or not, when the run did not exercise file modes
+and the MR leaves the line out (#697; both below).
 
 **A POSIX filesystem where `chmod` actually changes the mode.**
 `tests/auth_security.bats` and its siblings pin 0700/0600 modes on the secrets
@@ -872,9 +873,11 @@ A malformed declaration stops the check before anything is decided. The
 
 The third is the operator's decision, never the preship verifier's, and the PASS
 line records it. Without a declaration no platform is refused: it is only echoed,
-and an Evidence block without a `platform:` line is not checked. The line is a
-claim the artifact makes: a hand-written artifact can carry any well-formed
-`platform:` line.
+and an Evidence block without a `platform:` line passes, with one exception
+(#697): a run whose `file_modes:` line starts `no-op` or `(unknown)` makes the
+`platform:` line mandatory, and an `mr.md` with no Evidence block then fails. The
+line is a claim the artifact makes: a hand-written artifact can carry any
+well-formed `platform:` line.
 
 **A UTF-8 locale.** Many `@test` names in this repo carry non-ASCII characters
 (em dash, `§`, `⇒`). bats encodes each name into a shell function name in a
