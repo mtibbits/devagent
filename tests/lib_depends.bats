@@ -73,37 +73,224 @@ teardown() { teardown_phase9_env; }
   echo "$output" | grep -q "no dependencies"
 }
 
+# --- ship's preflight (#828): it reads depends_decide, so each test needs backends ---
+
+# _preflight_fixture [<code backend>]: give testproj a code backend (default github) and a
+# github tracker, both stubbed, and load the libraries ship.sh has loaded. The stubs answer
+# from files in $PF: mr.<n> (mr-state of pull/<n>, exit code in mr.<n>.rc), im.<n> (the
+# linked PRs of issue <n>, default none), sc.<n> (its state-class; no file: exit 1). Every
+# call is a line of $PF/calls.
+_preflight_fixture() {
+  local code="${1:-github}" l
+  export PF="${TEST_TMP}/stubs"
+  mkdir -p "${PF}/code" "${PF}/issue"
+  : > "${PF}/calls"
+  cat >> "${TEST_TMP}/config.toml" <<EOF
+
+[project.testproj.code_source]
+backend = "${code}"
+
+[project.testproj.issue_source]
+backend = "github"
+repo = "acme/testproj"
+EOF
+  cat > "${PF}/code/github.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "code $*" >> "$PF/calls"
+v="$1"; shift
+case "$v" in
+  mr-state)
+    n="${1##*/}"
+    rc="$(cat "$PF/mr.$n.rc" 2>/dev/null || echo 0)"
+    if [ "$rc" != 0 ]; then echo "stub: mr-state failed" >&2; exit "$rc"; fi
+    cat "$PF/mr.$n" ;;
+  issue-mrs)
+    shift
+    for n in "$@"; do printf 'issue\t%s\t%s\n' "$n" "$(cat "$PF/im.$n" 2>/dev/null || echo none)"; done ;;
+  *) exit 2 ;;
+esac
+EOF
+  cp "${PF}/code/github.sh" "${PF}/code/gitlab.sh"
+  cat > "${PF}/issue/github.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "issue $*" >> "$PF/calls"
+[ "$1" = state-class ] || exit 2
+cat "$PF/sc.$3" 2>/dev/null || { echo "stub: no tracker state for #$3" >&2; exit 1; }
+EOF
+  chmod +x "${PF}/code/github.sh" "${PF}/code/gitlab.sh" "${PF}/issue/github.sh"
+  export DEVAGENT_CODE_BACKEND_DIR="${PF}/code" DEVAGENT_ISSUE_BACKEND_DIR="${PF}/issue"
+  for l in depends state transition ci; do source "${DEVAGENT_LIB}/${l}.sh"; done
+}
+
+# _pf_deps <dep>...: Issue-100 depends on each, in this order.
+_pf_deps() {
+  local d out="" sep=""
+  for d in "$@"; do out+="${sep}\"${d}\""; sep=", "; done
+  printf '[Issue-100]\ndepends_on = [%s]\n' "${out}" > "$(depends_state_file "${DEVAGENT_TEST_PROJECT}")"
+}
+
+# _pf_pr <n> <state>: Issue-<n> has a recorded PR, pull/<n>, whose mr-state is <state>.
+_pf_pr() {
+  state_issue_set_many "${DEVAGENT_TEST_PROJECT}" "Issue-$1" str mr_url "https://github.com/acme/testproj/pull/$1"
+  printf '%s\n' "$2" > "${PF}/mr.$1"
+}
+
+_preflight() {   # <strict>
+  run depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" "Issue-100" "$1"
+  echo "status=${status} output=${output}"
+  cat "${PF}/calls"
+}
+
 @test "depends_ship_preflight: no deps -> exit 0, silent" {
-  source "${DEVAGENT_LIB}/depends.sh"
-  run depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" "Issue-100" "0"
+  _preflight_fixture
+  _preflight 0
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+  [ ! -s "${PF}/calls" ]
+}
+
+@test "depends_ship_preflight: #828 another issue's entry leaves this issue silent" {
+  _preflight_fixture
+  depends_add "${DEVAGENT_TEST_PROJECT}" "Issue-200" "Issue-101"
+  _preflight 1
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -s "${PF}/calls" ]
 }
 
 @test "depends_ship_preflight: open dep, non-strict -> warn, exit 0" {
-  source "${DEVAGENT_LIB}/depends.sh"
+  _preflight_fixture
   depends_add "${DEVAGENT_TEST_PROJECT}" "Issue-100" "Issue-101"
-  run depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" "Issue-100" "0"
+  printf 'open\t-\n' > "${PF}/sc.101"
+  _preflight 0
   [ "$status" -eq 0 ]
-  echo "$output" | grep -q "WARNING"
-  echo "$output" | grep -q "Issue-101"
+  [ "$output" = "WARNING: Issue-100: unsatisfied dependencies: Issue-101 (open, no PR) (use --strict-deps to block)" ]
 }
 
 @test "depends_ship_preflight: open dep, strict -> block, exit 1" {
-  source "${DEVAGENT_LIB}/depends.sh"
+  _preflight_fixture
   depends_add "${DEVAGENT_TEST_PROJECT}" "Issue-100" "Issue-101"
-  run depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" "Issue-100" "1"
+  printf 'open\t-\n' > "${PF}/sc.101"
+  _preflight 1
   [ "$status" -eq 1 ]
-  echo "$output" | grep -q "blocking"
+  [ "$output" = "depends: blocking ship of Issue-100 — unsatisfied dependencies: Issue-101 (open, no PR)" ]
 }
 
 @test "depends_ship_preflight: merged dep -> silent, exit 0" {
-  source "${DEVAGENT_LIB}/depends.sh"
+  _preflight_fixture
   depends_add "${DEVAGENT_TEST_PROJECT}" "Issue-100" "Issue-101"
-  mkdir -p "${DEVAGENT_TEST_DEVDOC}/Issue-101"
-  touch "${DEVAGENT_TEST_DEVDOC}/Issue-101/.merged"
-  run depends_ship_preflight "${DEVAGENT_TEST_PROJECT}" "Issue-100" "1"
+  _pf_pr 101 MERGED
+  _preflight 1
   [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(cat "${PF}/calls")" = "code mr-state https://github.com/acme/testproj/pull/101" ]
+}
+
+@test "depends_ship_preflight: #828 a recorded PR that is open warns" {
+  _preflight_fixture
+  _pf_deps Issue-101
+  _pf_pr 101 OPEN
+  _preflight 0
+  [ "$status" -eq 0 ]
+  [ "$output" = "WARNING: Issue-100: unsatisfied dependencies: Issue-101 (PR open) (use --strict-deps to block)" ]
+}
+
+@test "depends_ship_preflight: #828 a merged linked PR satisfies with no recorded PR" {
+  _preflight_fixture
+  _pf_deps Issue-101
+  echo merged > "${PF}/im.101"
+  _preflight 1
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(cat "${PF}/calls")" = "code issue-mrs acme/testproj 101" ]
+}
+
+@test "depends_ship_preflight: #828 a dependency closed with no PR" {
+  _preflight_fixture
+  _pf_deps Issue-101
+  printf 'done\tcompleted\n' > "${PF}/sc.101"
+  _preflight 1
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  grep -qxF "issue state-class acme/testproj 101" "${PF}/calls"
+
+  printf 'not_planned\tnot planned\n' > "${PF}/sc.101"
+  _preflight 0
+  [ "$status" -eq 0 ]
+  [ "$output" = "WARNING: Issue-100: unsatisfied dependencies: Issue-101 (closed: not planned) (use --strict-deps to block)" ]
+  _preflight 1
+  [ "$status" -eq 1 ]
+}
+
+@test "depends_ship_preflight: #828 a failed read is reported as a failed read" {
+  _preflight_fixture
+  _pf_deps Issue-101
+  _pf_pr 101 MERGED
+  echo 1 > "${PF}/mr.101.rc"
+  _preflight 0
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue-101 (could not read Issue-101 PR state: stub: mr-state failed)"* ]]
+  [[ "$output" != *unmerged* ]]
+  _preflight 1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Issue-101 (could not read Issue-101 PR state: stub: mr-state failed)"* ]]
+}
+
+@test "depends_ship_preflight: #828 every unsatisfied dependency is named" {
+  _preflight_fixture
+  _pf_deps Issue-103 Issue-101 Issue-102
+  _pf_pr 103 MERGED
+  echo 1 > "${PF}/mr.103.rc"
+  _pf_pr 101 MERGED
+  _pf_pr 102 OPEN
+  _preflight 0
+  [ "$status" -eq 0 ]
+  [ "$output" = "WARNING: Issue-100: unsatisfied dependencies: Issue-103 (could not read Issue-103 PR state: stub: mr-state failed); Issue-102 (PR open) (use --strict-deps to block)" ]
+}
+
+@test "depends_ship_preflight: #828 a code backend other than github warns with that reason" {
+  _preflight_fixture gitlab
+  _pf_deps Issue-101
+  _pf_pr 101 MERGED
+  _preflight 0
+  [ "$status" -eq 0 ]
+  [[ "$output" == "WARNING: "*"Issue-101 (dependencies are not decided on the gitlab code backend)"* ]]
+  _preflight 1
+  [ "$status" -eq 1 ]
+  [ ! -s "${PF}/calls" ]
+}
+
+# depends_list reads either file as "no dependencies", which must not pass for an answer.
+@test "depends_ship_preflight: #828 a dependency file it cannot read never passes" {
+  _preflight_fixture
+  local file row
+  file="$(depends_state_file "${DEVAGENT_TEST_PROJECT}")"
+  for row in multi-line directory; do
+    echo "row: ${row}"
+    rm -rf "${file}"
+    if [ "${row}" = directory ]; then mkdir "${file}"
+    else printf '[Issue-100]\ndepends_on = [\n  "Issue-101",\n]\n' > "${file}"; fi
+    _preflight 0
+    [ "$status" -eq 0 ]
+    [[ "$output" == "WARNING: Issue-100: cannot read "*" (use --strict-deps to block)" ]]
+    _preflight 1
+    [ "$status" -eq 1 ]
+    [[ "$output" == "depends: blocking ship of Issue-100 — cannot read "* ]]
+  done
+  [ ! -s "${PF}/calls" ]
+}
+
+# Unreachable while depends_decide keeps its contract, so the decision is replaced.
+@test "depends_ship_preflight: #828 a dependency with no status is not satisfied (forced state)" {
+  _preflight_fixture
+  _pf_deps Issue-101
+  # shellcheck disable=SC2034  # read by depends_ship_preflight
+  depends_decide() { declare -gA DEPS_STATUS=() DEPS_REASON=(); DEPS_ORDER=(Issue-101) DEPS_STOP="" DEPS_NO_CLASS=""; }
+  _preflight 0
+  [ "$status" -eq 0 ]
+  [ "$output" = "WARNING: Issue-100: unsatisfied dependencies: Issue-101 (undecided) (use --strict-deps to block)" ]
+  _preflight 1
+  [ "$status" -eq 1 ]
 }
 
 # --- #78: fail-loud devdoc resolution (no silent $HOME/devdoc fallback) ---

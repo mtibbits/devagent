@@ -180,7 +180,7 @@ lib_bats_helpers.bats 1
 lib_checklist_next_hint.bats 1
 lib_ci.bats 18
 lib_coauthor.bats 1
-lib_depends.bats 2
+lib_depends.bats 6
 lib_draft.bats 1
 lib_flags.bats 2
 lib_hash.bats 1
@@ -294,7 +294,7 @@ secrets.bats 1
 session-isolation.bats 15
 session-rehydrate.bats 1
 ship-upstream-preflight.bats 11
-ship.bats 70
+ship.bats 92
 skill-next-size-canary.bats 1
 skill_core_capture.bats 1
 skill_core_document.bats 1

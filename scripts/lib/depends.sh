@@ -94,8 +94,9 @@ _depends_set() {
 }
 
 # depends_decide <project> <issue> [first-unknown] (#1092): is each dependency <issue>
-# records satisfied? The one decision behind the merge step's rule 7 (mergemr.sh) and
-# `depends.sh check`. For each dependency the first source that answers decides: (1) its
+# records satisfied? The one decision behind the merge step's rule 7 (mergemr.sh),
+# `depends.sh check` and ship's preflight (depends_ship_preflight, #828). For each
+# dependency the first source that answers decides: (1) its
 # recorded PR (mr-state), (2) its linked PRs (one issue-mrs call per tracker repo; a
 # GitHub tracker only, as issue-mrs reads GitHub issue numbers), (3) its tracker issue
 # (state-class). Sets:
@@ -111,9 +112,11 @@ _depends_set() {
 # Only the github code backend is decided (as rule 7): on any other every dependency is
 # unknown. An issue with no dependencies reads no config and no backend.
 #
-# A setter: call it bare, never in $(...), an `if` or left of `||`. It returns 0 (another
-# mode word dies), prints nothing and writes nothing. Needs lib/ci.sh, lib/state.sh and lib/transition.sh at
-# call time; this file does not source them, since ship.sh needs only the graph.
+# A setter: call it bare, never in $(...), an `if` or left of `||` (ship.sh's `if` around
+# depends_ship_preflight is the one exception; that function's header says why). It
+# returns 0 (another mode word dies), prints nothing and writes nothing. Needs lib/ci.sh,
+# lib/state.sh and lib/transition.sh at call time; this file does not source them: every
+# caller has them loaded, and listing or recording dependencies does not need them.
 # shellcheck disable=SC2034  # the DEPS_* globals are the return channel
 depends_decide() {
   local project="$1" issue="$2" first="${3:-}"
@@ -402,45 +405,40 @@ _depends_graph_render() {
   done
 }
 
-# depends_issue_is_merged <project> <issue> → exit 0 iff merged.
-#
-# v1 stub: presence of <issue-dir>/.merged marker file means merged.
-# A later phase (sync) will replace this with a state/<project>.toml lookup
-# of mr_url + code/<backend>.sh mr-state. Keeping it stubbed here means
-# Phase 9 doesn't take a hard dep on backend wiring being live.
-depends_issue_is_merged() {
-  local project="$1" issue="$2"
-  local devdoc
-  devdoc="$(project_devdoc_dir "${project}")"
-  [ -f "${devdoc}/${issue}/.merged" ]
-}
-
 # #246: the devdoc-dir resolver moved to the public config.sh:project_devdoc_dir
 # (config.sh is sourced above). The former private _depends_devdoc_dir is gone —
 # entry points (grep.sh, history.sh) and this library now share one public path.
 
-# depends_ship_preflight <project> <issue> <strict>
-#   strict=0 → warn-only, exit 0
-#   strict=1 → block on any unmerged dep, exit 1
+# depends_ship_preflight <project> <issue> <strict> (#828): ship's report on the
+# dependencies <issue> records. Silent, returning 0, when depends_decide finds each one
+# satisfied or none is recorded. Otherwise it names each other dependency with its reason:
+#   strict=0 → a WARNING on stdout, returns 0
+#   strict=1 → a refusal on stderr, returns 1
+# A read that failed is reported as that, never taken for satisfied; so is a dependency
+# file depends_list cannot be trusted on (depends_graph_problem), where nothing is asked.
+# Needs what depends_decide needs: lib/ci.sh, lib/state.sh and lib/transition.sh.
+#
+# ship.sh calls this in an `if`, which turns errexit off in depends_decide too. That is
+# wanted: an unexpected failure must not end a ship that was only to be warned. It cannot
+# pass for satisfied either: only that word satisfies, so a status that was never set is
+# reported, and a dependency list that came out empty differs from what
+# depends_graph_problem read.
 depends_ship_preflight() {
-  local project="$1" issue="$2" strict="${3:-0}"
-  local deps dep open_deps=""
-  deps="$(depends_list "${project}" "${issue}")"
-  for dep in ${deps}; do
-    [ -z "${dep}" ] && continue
-    if ! depends_issue_is_merged "${project}" "${dep}"; then
-      open_deps="${open_deps} ${dep}"
-    fi
-  done
-  if [ -z "${open_deps}" ]; then
-    return 0
+  local project="$1" issue="$2" strict="${3:-0}" what dep
+  what="$(depends_graph_problem "$project" "$issue")"
+  if [ -z "$what" ]; then
+    depends_decide "$project" "$issue"
+    for dep in "${DEPS_ORDER[@]}"; do
+      [ "${DEPS_STATUS[$dep]:-}" != satisfied ] || continue
+      what+="${what:+; }$dep (${DEPS_REASON[$dep]:-undecided})"
+    done
+    [ -n "$what" ] || return 0
+    what="unsatisfied dependencies: $what"
   fi
-  if [ "${strict}" = "1" ]; then
-    printf 'depends: blocking ship of %s — open dependencies:%s\n' \
-      "${issue}" "${open_deps}" >&2
+  if [ "$strict" = 1 ]; then
+    printf 'depends: blocking ship of %s — %s\n' "$issue" "$what" >&2
     return 1
   fi
-  printf 'WARNING: %s has unmerged dependencies:%s (use --strict-deps to block)\n' \
-    "${issue}" "${open_deps}"
+  printf 'WARNING: %s: %s (use --strict-deps to block)\n' "$issue" "$what"
   return 0
 }
