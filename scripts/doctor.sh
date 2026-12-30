@@ -337,11 +337,13 @@ check_watchdog_wsl_exclude() {
 
 # _table_keys <table> — SETTER: TABLE_KEYS, every direct key of the config's
 # <table>, one per line, table-typed ones included (list-keys leaves those out,
-# list-tables names them; read once). Empty, and no python3 start, for a table the
-# config does not hold.
+# list-tables names them). Empty, and no python3 start, for a table the config does
+# not hold; each table is read once per run.
+declare -A _TABLE_KEYS_READ=()
 _table_keys() {
   local t held=0 sub=""
-  TABLE_KEYS=""
+  TABLE_KEYS="${_TABLE_KEYS_READ[$1]-}"
+  [[ -z "${_TABLE_KEYS_READ[$1]+x}" ]] || return 0
   if [[ -z "${_CONFIG_TABLES+x}" ]]; then
     _CONFIG_TABLES="$(_config_toml list-tables "$(config_path)" 2>/dev/null)" || _CONFIG_TABLES=""
   fi
@@ -352,9 +354,11 @@ _table_keys() {
     t="${t#"$1".}"
     [[ "$t" == *.* ]] || sub+=$'\n'"$t"
   done <<< "$_CONFIG_TABLES"
-  [[ "$held" -eq 1 ]] || return 0
-  TABLE_KEYS="$(_config_toml list-keys "$(config_path)" "$1" 2>/dev/null)" || TABLE_KEYS=""
-  TABLE_KEYS+="$sub"
+  if [[ "$held" -eq 1 ]]; then
+    TABLE_KEYS="$(_config_toml list-keys "$(config_path)" "$1" 2>/dev/null)" || TABLE_KEYS=""
+    TABLE_KEYS+="$sub"
+  fi
+  _TABLE_KEYS_READ[$1]="$TABLE_KEYS"
 }
 
 # check_watchdog [<project>] (#932): the watchdog's limits in one table, [defaults]
@@ -365,7 +369,7 @@ _table_keys() {
 # analyze_silent_secs must not exceed the maximum; and any other key starting
 # `watchdog_` fails as unknown, so a misspelt limit cannot silently mean the default.
 check_watchdog() {
-  local project="${1:-}" table k rc max="" max_rc=""
+  local project="${1:-}" table k t rc max="" max_rc=""
   if [[ -n "$project" ]]; then table="project.$project"; else table="defaults"; fi
   _table_keys "$table"
   while IFS= read -r k; do
@@ -503,14 +507,23 @@ check_size_bins() {
 }
 
 # check_pothole_ceilings [<project>] (#1359): the pothole layers' size ceilings in
-# one table, [paths] with no argument (global mode) or [project.<project>.paths].
-# A key that is valid or not set prints nothing. Fails: an invalid value, a key in
-# a table where nothing reads it, and a key that looks like a misspelled ceiling.
+# one table, [paths] with no argument (global mode) or [project.<project>.paths],
+# and any written in the table beside it, [defaults] or [project.<project>], where
+# most other limits are set and nothing reads these. A key that is valid or not set
+# prints nothing. Fails: an invalid value, a key in one of the four tables that does
+# not hold it, and a key that looks like a misspelled ceiling.
 # A config that is missing or does not parse has its own FAIL row and gets none
 # here.
 check_pothole_ceilings() {
-  local project="${1:-}" table=paths k low rc why
-  [[ -z "$project" ]] || table="project.$project.paths"
+  local project="${1:-}" table=paths beside=defaults k low rc why
+  [[ -z "$project" ]] || table="project.$project.paths" beside="project.$project"
+  _table_keys "$beside"
+  while IFS= read -r k; do
+    k="${k%$'\r'}"
+    case "${k,,}" in
+      *pothol*max*) check "$beside.$k" fail "never read here: a pothole layer's ceiling is set in [paths] or [project.<name>.paths]" ;;
+    esac
+  done <<< "$TABLE_KEYS"
   _table_keys "$table"
   while IFS= read -r k; do
     k="${k%$'\r'}" why=""
@@ -529,7 +542,7 @@ check_pothole_ceilings() {
       *)
         low="${k,,}"
         case "$low" in
-          pothole*|*_max_*|*max_trig*|*max_byt*)
+          *pothol*|*trigger*|*_max_*|*max_byt*)
             check "$table.$k" fail "unknown key; the ceilings are ${POTHOLES_CEILING_KEYS[0]}, ${POTHOLES_CEILING_KEYS[1]}, ${POTHOLES_CEILING_KEYS[2]} and ${POTHOLES_CEILING_KEYS[3]}" ;;
         esac
         continue ;;

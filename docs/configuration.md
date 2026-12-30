@@ -1212,8 +1212,10 @@ readers do not load them.
   `potholes_workflow` in `[project.<name>.paths]` has no shared ceiling until it sets
   one there; the `[paths]` numbers describe the other file.
 - A ceiling must be a whole number above 0, of at most 18 digits. Any other value
-  is a doctor FAIL, and cleanup warns about it and goes on. A misspelled ceiling key,
-  or one in a table where nothing reads it, is a doctor FAIL too.
+  is a doctor FAIL, and cleanup warns about it and goes on. A misspelled ceiling key
+  is a doctor FAIL too, and so is one in the wrong one of the two tables above, in
+  `[defaults]` or in `[project.<name>]`. As with every global failure, one in
+  `[paths]` or `[defaults]` stops doctor before its per-project checks.
 
 A global `[archive]` table (#731) turns on the durable transcript archive:
 `transcripts_dir` (absolute, required), `host_id` (the machine's partition,

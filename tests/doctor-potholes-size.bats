@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # tests/doctor-potholes-size.bats — #1359: doctor shows each private pothole
 # layer's triggers and bytes, against the ceiling where one is set, and fails a
-# ceiling key that is invalid, misspelled or in a table where nothing reads it.
+# ceiling key that is invalid, misspelled or in a table that does not hold it.
 # Shared files are set with real config keys: the TEMPLATE_PATHS_OVERRIDE seam
 # would hide which table names the file. Untagged like every doctor test file.
 bats_require_minimum_version 1.5.0
@@ -176,7 +176,8 @@ _edge() {
 }
 
 @test "doctor fails a misspelled ceiling key" {
-  local k t bad=(potholes_max_trigers pothole_max_bytes potholes_workflow_maxbytes pothoels_max_bytes Potholes_Max_Bytes)
+  local k t bad=(potholes_max_trigers pothole_max_bytes potholes_workflow_maxbytes pothoels_max_bytes Potholes_Max_Bytes
+    potholse_triggers_max poholes_maxtriggers max_potholes)
   for t in paths project.volk.paths; do
     _reset
     _keys "$t" "${bad[@]/%/ = 100}"
@@ -199,10 +200,24 @@ _edge() {
   _has "  FAIL project.volk.paths.potholes_workflow_max_triggers — never read here: this project uses the shared file named in [paths]; set the ceiling there, or name potholes_workflow in this table too"
 }
 
+@test "doctor fails a ceiling written outside the two paths tables" {
+  local k t keys=(potholes_max_triggers potholes_max_bytes potholes_workflow_max_triggers potholes_workflow_max_bytes potholes_max_trigers)
+  for t in defaults project.volk; do
+    _reset
+    _keys "$t" "${keys[@]/%/ = 100}"
+    run "$SCRIPTS/doctor.sh"
+    [ "$status" -eq 1 ] || { echo "$t: exit $status"; return 1; }
+    for k in "${keys[@]}"; do
+      _has "  FAIL $t.$k — never read here: a pothole layer's ceiling is set in [paths] or [project.<name>.paths]" || return 1
+    done
+  done
+}
+
 @test "doctor leaves legal keys alone" {
   _keys paths "potholes_workflow = \"$WF\"" "denylist_path = \"$DA_HOME/deny.txt\"" 'potholes_workflow_max_bytes = 1000'
   _keys project.volk.paths 'potholes = "templates/potholes.md"' "potholes_workflow = \"$WF\"" 'potholes_domain_nouns = ["x"]' \
     'imPlan_template = "templates/none.md"' '"checklist-standard" = "templates/none.md"' 'potholes_workflow_max_bytes = 1000' 'potholes_max_triggers = 5'
+  _keys defaults 'watchdog_silent_max_secs = 3600'
   _entries "$PR" 1 b
   run "$SCRIPTS/doctor.sh"
   _has "  OK   potholes register size (project layer): triggers 1 of 5, bytes 22"   # the project checks ran
