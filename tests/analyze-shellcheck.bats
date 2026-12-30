@@ -1001,6 +1001,7 @@ _same_as_control() {
     want="$(_new_lines)"
     [ -n "$want" ]
     "$setup"
+    # shellcheck disable=SC2163  # the words are NAME=value pairs
     [ "$#" -eq 0 ] || export "$@"
     run_shellcheck_analyzer
     [ "$status" -eq 0 ]
