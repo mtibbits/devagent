@@ -491,6 +491,86 @@ check_size_bins() {
   fi
 }
 
+# check_pothole_ceilings [<project>] (#1359): the pothole layers' size ceilings in
+# one table, [paths] with no argument (global mode) or [project.<project>.paths].
+# A key that is valid or not set prints nothing. Fails: an invalid value, a key in
+# a table where nothing reads it, and a key that looks like a misspelled ceiling.
+# A config that is missing or does not parse has its own FAIL row and gets none
+# here. Only keys the table holds are read, so a config with no ceiling costs one
+# python3 start.
+check_pothole_ceilings() {
+  local project="${1:-}" table=paths keys k t low rc why
+  [[ -z "$project" ]] || table="project.$project.paths"
+  keys="$(_config_toml list-keys "$(config_path)" "$table" 2>/dev/null)" || keys=""
+  while IFS= read -r t; do   # a key whose value is a table: check_watchdog has read them
+    t="${t%$'\r'}"
+    [[ "$t" == "$table".* ]] || continue
+    t="${t#"$table".}"
+    [[ "$t" == *.* ]] || keys+=$'\n'"$t"
+  done <<< "${_WATCHDOG_TABLES:-}"
+  while IFS= read -r k; do
+    k="${k%$'\r'}" why=""
+    case "$k" in
+      potholes|potholes_workflow|potholes_domain_nouns) continue ;;
+      potholes_max_triggers|potholes_max_bytes)
+        [[ -n "$project" ]] || why="never read here: the project layer's ceiling is set in [project.<name>.paths]" ;;
+      potholes_workflow_max_triggers|potholes_workflow_max_bytes)
+        if [[ -z "$(config_get "$table.potholes_workflow" 2>/dev/null || true)" ]]; then
+          if [[ -n "$project" ]]; then
+            why="never read here: this project uses the shared file named in [paths]; set the ceiling there, or name potholes_workflow in this table too"
+          else
+            why="never read here: [paths] names no potholes_workflow file"
+          fi
+        fi ;;
+      *)
+        low="${k,,}"
+        case "$low" in
+          pothole*|*_max_*|*max_trig*|*max_byt*)
+            check "$table.$k" fail "unknown key; the ceilings are ${POTHOLES_CEILING_KEYS[0]}, ${POTHOLES_CEILING_KEYS[1]}, ${POTHOLES_CEILING_KEYS[2]} and ${POTHOLES_CEILING_KEYS[3]}" ;;
+        esac
+        continue ;;
+    esac
+    if [[ -z "$why" ]]; then
+      rc=0; potholes_ceiling_read "$table.$k" || rc=$?
+      [[ "$rc" -eq 2 ]] || continue
+      why="$POTHOLES_CEILING_RULE $POTHOLES_CEILING_GOT"
+    fi
+    check "$table.$k" fail "$why"
+  done <<< "$keys"
+}
+
+# check_pothole_sizes <project> (#1359): one row per present private pothole layer,
+# its triggers and bytes, against the ceiling where one is set. Over is a WARN: the
+# ceiling refuses nothing. A path lookup that fails has its own FAIL row already.
+check_pothole_sizes() {
+  local project="$1" files sizes ly t b f mt label
+  files="$(potholes_layer_files "$project" 2>/dev/null)" || return 0
+  if ! sizes="$(potholes_layer_sizes "$project")"; then
+    while read -r ly f; do
+      [[ -z "$ly" || "$ly" == seed ]] || check "potholes register size ($ly layer)" fail "could not be measured"
+    done <<< "$files"
+    return 0
+  fi
+  while IFS=$'\t' read -r ly t b f; do
+    [[ -n "$ly" ]] || continue
+    label="potholes register size ($ly layer)"
+    if [[ "$t" == unreadable ]]; then check "$label" fail "$f could not be read"; continue; fi
+    potholes_ceiling_table "$project" "$ly"
+    potholes_ceiling_max "$ly" triggers || true
+    mt="$POTHOLES_CEILING_MAX"
+    potholes_ceiling_max "$ly" bytes || true
+    potholes_ceiling_judge "$t" "$mt" "$b" "$POTHOLES_CEILING_MAX"
+    label+=": $POTHOLES_SIZE_TEXT"
+    if [[ -n "$POTHOLES_SIZE_OVER" ]]; then
+      check "$label" warn "over its ceiling in $POTHOLES_SIZE_OVER: a curation is due (merge, shorten or drop entries of $f)"
+    elif [[ -n "$POTHOLES_SIZE_NEAR" ]]; then
+      check "$label" warn "$POTHOLES_SIZE_NEAR at 90% or more of the ceiling: plan a curation of $f"
+    else
+      check "$label" ok
+    fi
+  done <<< "$sizes"
+}
+
 # check_split_thresholds [<project>] — #1318: scope's split_* keys in one table,
 # [defaults] with no argument or [project.<project>], through scope-rules.py, so
 # scope and doctor share one parser and its messages. A config with no split_ key
@@ -632,6 +712,7 @@ check_one_project() {
       check "potholes register contract ($ly layer)" fail "$f unreadable — the predicate could not run"
     fi
   done
+  check_pothole_sizes "$project"   # #1359
 
   check_tracker_mapping "$project"
   check_merge_step "$project"
@@ -641,6 +722,7 @@ check_one_project() {
   check_split_thresholds "$project"   # #1318
   check_size_bins "$devdoc"     # #937
   check_suite_slot "$project"   # #1278
+  check_pothole_ceilings "$project"   # #1359
 
   # Phase 8 auth hook.
   local hook="$PLUGIN_ROOT/scripts/lib/doctor_auth.sh"
@@ -911,6 +993,7 @@ check_transition_env
 check_watchdog   # #932: the [defaults] limits
 check_split_thresholds   # #1318: the [defaults] thresholds
 check_suite_slot   # #1278: the suite slot's [defaults] keys
+check_pothole_ceilings   # #1359: the shared pothole layer's [paths] ceilings
 check_wrapped_runs   # #973: runs whose wrapper is gone
 
 # #731 (global, warn-only): transcript retention (cleanupPeriodDays) and the

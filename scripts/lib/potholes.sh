@@ -425,7 +425,7 @@ POTHOLES_CEILING_RE='^[1-9][0-9]{0,17}$'    # 18 digits always fit bash's 64-bit
 POTHOLES_CEILING_RULE='must be a whole number above 0, of at most 18 digits, got'
 _potholes_ceiling_ok() { local LC_ALL=C; [[ "$1" =~ $POTHOLES_CEILING_RE ]]; }   # C: [0-9] is ASCII only
 
-# The three below are SETTERS: call them bare (with `|| rc=$?`), never inside $( ).
+# The functions below are SETTERS: call them bare (with `|| rc=$?`), never inside $( ).
 
 # potholes_ceiling_read <dotted key> — POTHOLES_CEILING (the number, or "") and
 # POTHOLES_CEILING_GOT (what an invalid value is, ready to follow the RULE).
@@ -454,6 +454,23 @@ potholes_ceiling_table() {
   POTHOLES_CEILING_TABLE="project.$1.paths"
   [ "$2" = workflow ] || return 0
   [ -n "$(config_get "project.$1.paths.potholes_workflow" 2>/dev/null || true)" ] || POTHOLES_CEILING_TABLE=paths
+}
+
+# potholes_ceiling_max <workflow|project> <triggers|bytes> — that ceiling in the
+# table potholes_ceiling_table set: POTHOLES_CEILING_KEY is its dotted key and
+# POTHOLES_CEILING_MAX a number, `-` (not set) or `invalid`. rc 3 when the config
+# cannot be read.
+potholes_ceiling_max() {
+  local rc=0
+  POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_max_$2"
+  [ "$1" = project ] || POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_workflow_max_$2"
+  potholes_ceiling_read "$POTHOLES_CEILING_KEY" || rc=$?
+  case "$rc" in
+    0) POTHOLES_CEILING_MAX="$POTHOLES_CEILING" ;;
+    2) POTHOLES_CEILING_MAX=invalid ;;
+    *) POTHOLES_CEILING_MAX=- ;;
+  esac
+  [ "$rc" -ne 3 ] || return 3
 }
 
 # potholes_ceiling_judge <triggers> <max> <bytes> <max> — a max is a number, `-`
