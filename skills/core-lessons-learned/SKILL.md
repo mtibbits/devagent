@@ -196,7 +196,9 @@ step claim something untrue.
    existing heading. `--add` WARNS (never refuses) when the target section of
    the target layer file already holds the cap's worth of bullets
    (`POTHOLES_SECTION_CAP` in `scripts/lib/potholes.sh`; the warning prints the
-   count and the cap) — consolidate (7b) first. The script refuses a
+   count and the cap) — consolidate (7b) first. Merging (7b) does not make room
+   in a layer that is over its size ceiling: only a curation, done outside this
+   issue, does. Record the lesson now all the same. The script refuses a
    missing/unknown layer, a wrong token form, an unknown or Retired section, a
    multi-line value, a heading or Retired-region target, a multi-hit target, a
    second op on a line another staged op already names (one op per line — the

@@ -253,12 +253,21 @@ ship_as_draft      = false               # default; overridable per-project and 
                                          #   dirty tree. Default off. A [project.<name>] git_guard
                                          #   value overrides this for the active project (#433).
 
-[paths]                                  # #611: GLOBAL top-level table (every project) — two keys
+[paths]                                  # #611: GLOBAL top-level table (every project) — four keys
 potholes_workflow = "~/src/devDoc/templates/potholes.md"   # shared WORKFLOW pothole register; absolute after ~ expansion; default none
+potholes_workflow_max_triggers = 1000    # #1359: the shared layer's size ceiling, in triggers (one per citation) and
+potholes_workflow_max_bytes = 250000     #   in bytes; optional, each alone or both; whole numbers above 0, at most 18
+                                         #   digits; default none. Refuses nothing: doctor warns from 90%, cleanup
+                                         #   says a curation is due above it
 denylist_path = "~/.config/denylist.txt"   # #966: the leak gate's private-names list (§9.1); absolute after ~ expansion;
                                            #   this value is the default. Read ONLY from this table, never from a
                                            #   [project.<name>.paths] table.
-# [project.<name>.paths] may override potholes_workflow, and may add
+# [project.<name>.paths] may override potholes_workflow; then the shared layer's
+# ceilings are read from that table too, never from [paths]. It may add the project
+# layer's own ceilings (#1359),
+# potholes_max_triggers = 200
+# potholes_max_bytes    = 50000
+# and
 # potholes_domain_nouns = ["matter", "docket"]   # words that mark a line as domain content (the workflow layer refuses them)
 
 [archive]                                # #731: GLOBAL top-level table — the durable transcript archive; absent = off
@@ -2198,7 +2207,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
-| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); for an issue with a recorded worktree it leaves `source_dir` as it is and prints the worktree and how to remove it (#944); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
+| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586), then says, non-fatal, which private register layer is over its size ceiling and that a curation is due (#1359); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); for an issue with a recorded worktree it leaves `source_dir` as it is and prints the worktree and how to remove it (#944); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
 
 **Numbering & naming.** Step numbers are POSITIONS, not permanent IDs — assigned once, in the standard template's execution order, so the checklist's FILE order and its numbers agree by construction (#558). Numbered 0–24 top-to-bottom: 25 numbered step commands, 22 of them mandatory, with research (1), spike (3), and mergetoall (19) optional and off by default. Reduced tiers show a monotonic SUBSET with gaps — numbering is global, never per-tier, so step identity survives across templates. Inserting a future step renumbers the templates, the number-keyed logic sites, and the doc surface (~200 files); that cost is accepted deliberately (#558 D2) in exchange for a checklist a new reader can follow top-to-bottom. The research STEP (the `research: required` flag, this row) is DISTINCT from the research checklist TEMPLATE (`checklist_template = research`, a research-shaped issue type) — the flag flips a row; the template selects a whole checklist.
 
@@ -2333,7 +2342,7 @@ omits.
 | `/devagent:questions` | Walks the operator through every held operator question, then every open notify-only one, of every configured project's issues and captures, oldest first, one at a time, and records each reply with `answer.sh --in-session` (#1334, §7.6). A dismissed or skipped question stays as it is. Refused in an unattended session; run only when the operator asks |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
-| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
+| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; shows each private pothole layer's triggers and bytes against its ceiling (#1359); its only state change is clearing the hook stamps (§8.1) |
 | `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps. A bare number with no local dir names the default source's issue (#1098) |
 | `/devagent:depends check <issue> [--origin\|--fork]` | Read-only (#1092): one `<dep><TAB><status><TAB><reason>` row per recorded dependency, `satisfied`, `waiting` or `unknown`, decided by the function mergemr's rule 7 uses (`depends_decide`). Exits 0 when every row is `satisfied` or there are none, else 3. The one form that runs the trust check, since it calls the tracker. Rows, reasons and the other exits: `commands/depends.md` |
 | `/devagent:depends list [project]` | Prints dependency graph |
@@ -7981,8 +7990,9 @@ Artifact resolution order is fixed and explicit:
 3. `~/src/devAgent/templates/<name>.md`
 
 For the single key `potholes_workflow` a global `[paths].potholes_workflow`
-(§3.2) sits between rung 1 and rung 2 (#611); no other key reads the global
-table.
+(§3.2) sits between rung 1 and rung 2 (#611); no other template key reads the
+global table. (Its two size ceilings, #1359, are read from the table that names the
+file and are not template keys.)
 
 v1 artifact list:
 
@@ -8010,7 +8020,7 @@ v1 artifact list:
 | `revision_block` | revise (the per-revision checklist block, #76) |
 | `intent_template` | draft (dispatched-planning `intent.md`, #284) |
 | `potholes` | draft/improve match the UNION of seed + workflow + project layers through `devagent:pothole-matcher` (#1358, §5.2) and read it whole only where no agent can be started (#611: `template.sh show potholes`; `## Potholes considered`, #286), lessonslearned stages per layer via `promote-potholes.sh --add --layer`, cleanup drains each devdoc-resident layer with its own path-scoped commit (#586/#611); step 23 also stages `--retire` (line → `## Retired (mechanised)`, excluded from the READ union, included in the CHECK union) and `--amend` ops under one multi-token citation grammar `(<tok>[; <tok>]*).`, drained validate-all-then-write, `--drop <op>` for a stale op (#612); #613: the plugin seed is a curated public EXCERPT (≤ 100 bullets, ≤ 25 per section, line 1 `<!-- curated: ledger <devDoc sha> -->`, bare `(Issue-N)` devagent citations only; it keeps EVERY section heading, empty or not, because `--add` validates a section against the union of headings and the seed is the one file every project has), the private layers hold the full register, and `<devDoc>/templates/potholes-migration-ledger.tsv` records where every pre-#613 seed line went (`kept | merged-into F<n> | retired <mechanism>`; a retired line also carries `(devagent Issue-613)` as the retiring actor, the `_retire_result` shape); the seed changes only by PR — `--retire`/`--amend` refuse a seed line, naming its devdoc body-twin when one exists (a register distributed from this seed carries each seed line's twin in a private layer, differing only by citation form, and the union read shows the seed's spelling and hides it — the twin is the op target; an install with no private layers has no twins and gets the file-a-lesson remedy); the citation grammar `POTHOLES_ISSUE_RE` admits `Issue-N` and `Issue-Fork-N` only, so a tracker's `dir_prefix` must be `Issue-` or `Issue-Fork-`; `--apply` runs `potholes_file_check` over the whole temp copy, so a pre-existing contract violation in a layer file DEFERs the drain naming `<file>:<line>` |
-| `potholes_workflow` | the shared workflow layer — `[project.<p>.paths]` then global `[paths]`; no devdoc or plugin rung, so not a registry key (its own `template list` row; #611) |
+| `potholes_workflow` | the shared workflow layer — `[project.<p>.paths]` then global `[paths]`; no devdoc or plugin rung, so not a registry key (its own `template list` row; #611); its size ceilings `potholes_workflow_max_triggers` and `potholes_workflow_max_bytes` sit in the table that names it (#1359) |
 
 Migration on first install: existing files at
 `~/src/devAgent/{commitMessageTemplate,pr-redteam-prompt,PULL_REQUEST_TEMPLATE}.md`
