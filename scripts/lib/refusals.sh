@@ -67,6 +67,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [scope-unresolved]='%s could not resolve a project, so its trust scope is unknown'
   [scope-unkeyable]='the %s source %s of project %s cannot be keyed against the policy (%s)'
   [yes-refused]='--yes is refused under a trust policy; the policy'"'"'s file gate decides'
+  [links-under-policy]='links are not written under a trust policy'
   [user-ignored]='a user-level policy at %s is ignored: a system policy exists'
   [quarantine-unmapped]='the trust policy sets no quarantine label; a scope cannot run without one'
   [quarantine-label-missing]='the quarantine label %s is not on %s; a deleted or renamed label stops the queue'

@@ -205,6 +205,27 @@ names a source with no `backend`, STOP and report the key —
    `file.sh: WARNING: devdoc commit of <dir> skipped - <reason>; <remedy>`
    line on stderr and the exit stays `0`, because the issue is filed.
 
+   **Retrying links (#1390).** To write the links that `filed.toml` still holds
+   as `pending` or `failed`:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/file.sh" --links-only --slug <slug>
+   ```
+
+   It takes no `--target` and no `--refile`, never opens `draft.md`, and prints
+   nothing on stdout. The issue, its tracker and the numbers come from
+   `filed.toml`; the gate is `push_mr` or `--yes`, asked only when a link is left
+   to write, and not at all for the plugin's own `disk.sh`. Its exits: `0` every
+   link is written, or none was left · `2` usage · `3` no `filed.toml`, one that
+   cannot be read, no disk folder in the config, or a link that failed again ·
+   `4` the gate is closed (the plan names the issue and its links) · `9` any trust
+   policy on the host. A `refused` link is never retried: relay its line, which
+   names the text to add to the issue by hand.
+
+   Known limit: `filed.toml` never names a disk folder, so a disk filing that took
+   its folder from an exported `DEVAGENT_REPO_ORIGIN` or `DEVAGENT_REPO_FORK` is
+   retried in the folder the config names for that target.
+
 4. On success, print the returned URL, relay every `file.sh: tier …` stderr
    line and any `devdoc commit … skipped` warning with it (the warning's
    remedy is the hand commit), and remind the operator that

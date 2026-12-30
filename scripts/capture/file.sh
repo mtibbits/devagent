@@ -37,6 +37,7 @@ source "${SCRIPT_DIR}/../lib/question-actions.sh"
 usage() {
   cat <<'USAGE' >&2
 Usage: file.sh --slug <slug> --target {origin|fork} [--yes] [--refile]
+       file.sh --links-only --slug <slug> [--yes]
 
 Reads <devdoc>/Captures/<slug>/draft.md, calls
 $DEVAGENT_ISSUE_BACKEND_DIR/<backend>.sh create <repo> <title> <body-file>,
@@ -59,6 +60,12 @@ the repo filed to becomes a native link after the issue exists, when the account
 may write it (TRIAGE or above on GitHub). Every other entry is filed as text,
 "Blocked by (not linked): ...". draft.md is never changed. filed.toml keeps each
 link's state under [blocked_by]; a link that fails leaves the issue filed, exit 0.
+
+--links-only writes the links of a filed capture that filed.toml still holds as
+pending or failed, and nothing else: draft.md is not read. The issue, the tracker
+and the numbers come from filed.toml. Exit 0: all written, or none was left; 2:
+usage; 3: no filed.toml, one that cannot be read, or a link that failed again; 4:
+the permission gate is closed; 9: a trust policy is on this host.
 
 Permission gate: DEVAGENT_PERMISSION_PUSH_MR=true|false
   false (default) → must pass --yes to proceed
@@ -231,20 +238,118 @@ leak_refuse() {
   exit "$(trust_exit_code leak-held)"
 }
 
-SLUG=""; TARGET=""; YES=0; REFILE=0
+# ---- what a filing and --links-only share --------------------------------------
+
+# backend_kind: SETTER-GLOBALS from ${backend}: is_disk, gate_exempt, and _shape,
+# the backend kind by name (#199's table; #1101 reads it for the label lookup).
+# A disk backend (any case) files into a folder on this machine, and no record
+# ever names the folder (#1009). Nothing leaves the machine, so no push_mr gate
+# is asked (under a policy, trust already refused it), but only when the script
+# that will run is this plugin's own disk.sh: one of that name in another
+# backends dir may send the issue anywhere, and is gated like any other.
+backend_kind() {
+  is_disk=0 gate_exempt=0 _shape="${backend}"
+  issue_backend_is_disk "${backend}" || return 0
+  is_disk=1 _shape=disk
+  [[ ! "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" -ef "$(plugin_root)/scripts/issue/disk.sh" ]] || gate_exempt=1
+}
+
+# links_only (#1390): write the links filed.toml still holds as pending or failed,
+# then exit. It sends recorded issue numbers alone, so draft.md is never opened and
+# none of a filing's checks of it run. DEVAGENT_ISSUE_BACKEND and DEVAGENT_REPO_*
+# are not read: the record says where the issue is.
+links_only() {
+  local rows kind a b c d issue="" side="" label section folder rc=0
+  local -a todo=()
+  if [[ ! -e "${filed}" ]]; then
+    if [[ -e "${pending}" ]]; then
+      echo "file.sh: capture ${SLUG} has a .pending marker and no filed.toml: the last filing did not finish; check the tracker, then file it with --refile" >&2
+    else
+      echo "file.sh: capture ${SLUG} has no filed.toml, so it has no links to retry; file it first" >&2
+    fi
+    exit 3
+  fi
+  rows="$(python3 "${SCRIPT_DIR}/../lib/deps-block.py" links list "${filed}" 2>&1)" || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    [[ "${rc}" -eq 3 ]] || rows="deps-block.py exit ${rc}"
+    echo "file.sh: capture ${SLUG}: filed.toml cannot be read (${rows#deps-block: filed.toml: }): repair or restore it, or add the links to the issue by hand" >&2
+    exit 3
+  fi
+  while IFS=$'\t' read -r kind a b c d; do
+    case "${kind}" in
+      filing) issue="${a}" backend="${b}" repo="${c}" side="${d}" ;;
+      link) [[ "${b}" != pending && "${b}" != failed* ]] || todo+=("${a}") ;;
+    esac
+  done <<<"${rows}"
+  if [[ "${#todo[@]}" -eq 0 ]]; then
+    echo "file.sh: no link of capture ${SLUG} is left to retry" >&2
+    exit 0
+  fi
+  label="${repo}"
+  [[ ! -e "${pending}" ]] || echo "file.sh: capture ${SLUG} also has a .pending marker: the last filing may not have finished; retrying the links of ${backend}:${label}#${issue}, the one filed.toml records" >&2
+
+  : "${DEVAGENT_ISSUE_BACKEND_DIR:=$(plugin_root)/scripts/issue}"
+  _proj="$(trust_project_for_devdoc "${DEVAGENT_DEVDOC_DIR:-}")"
+  backend_kind
+  if [[ "${is_disk}" -eq 1 ]]; then
+    # The record never names the folder, so the owner's config does.
+    section=issue_source folder=""
+    [[ "${side}" != fork ]] || section=issue_source_fork
+    if [[ -n "${_proj}" ]] && issue_backend_is_disk "$(config_get_project_field "${_proj}" "${section}.backend" 2>/dev/null || true)"; then
+      folder="$(config_get_project_field "${_proj}" "${section}.repo" 2>/dev/null || true)"
+    fi
+    [[ -n "${folder}" ]] || {
+      echo "file.sh: capture ${SLUG} was filed on disk, and [project.${_proj:-<name>}.${section}] names no disk folder; no link was written" >&2
+      exit 3
+    }
+    repo="${folder}"
+  fi
+  backend_script="${DEVAGENT_ISSUE_BACKEND_DIR}/${backend}.sh"
+  [[ -x "${backend_script}" ]] || { echo "backend not executable: ${backend_script}" >&2; exit 3; }
+
+  if [[ "${gate_exempt}" -ne 1 && "${DEVAGENT_PERMISSION_PUSH_MR:-false}" != true && "${YES}" -ne 1 ]]; then
+    printf -v a ', #%s' "${todo[@]}"
+    cat >&2 <<EOF
+Permission gate: push_mr=${DEVAGENT_PERMISSION_PUSH_MR:-false}
+
+Plan:
+  backend: ${backend}
+  repo:    ${label}
+  issue:   #${issue}
+  links:   ${a#, } (blocked-by)
+
+Re-run with --yes to proceed, or set
+[project.<name>.permissions].push_mr = true in config.toml.
+EOF
+    exit 4
+  fi
+
+  deps_link_all "${backend_script}" "${repo}" "${issue}" "${SLUG}" "${filed}" "${todo[@]}"
+  rm -f -- "${cap_dir}/.filed.toml.tmp"
+  commit_capture "devdoc: links of ${SLUG} (${label}#${issue})"
+  [[ "${DEPS_LINKS_OPEN}" -eq 0 ]] || exit 3
+  exit 0
+}
+
+SLUG=""; TARGET=""; YES=0; REFILE=0; LINKS_ONLY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --slug) SLUG="${2:?}"; shift 2 ;;
     --target) TARGET="${2:?}"; shift 2 ;;
     --yes) YES=1; shift ;;
     --refile) REFILE=1; shift ;;
+    --links-only) LINKS_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown arg: $1" >&2; usage; exit 2 ;;
   esac
 done
 
 [[ -n "${SLUG}" ]] || { echo "--slug required" >&2; exit 2; }
-case "${TARGET}" in origin|fork) ;; *) echo "--target must be origin|fork" >&2; exit 2 ;; esac
+if [[ "${LINKS_ONLY}" -eq 1 ]]; then
+  [[ -z "${TARGET}" && "${REFILE}" -eq 0 ]] || { echo "--links-only takes no --target and no --refile" >&2; exit 2; }
+else
+  case "${TARGET}" in origin|fork) ;; *) echo "--target must be origin|fork" >&2; exit 2 ;; esac
+fi
 
 cap_dir="$(devagent_capture_dir "${SLUG}")"
 draft="${cap_dir}/draft.md"
@@ -252,28 +357,45 @@ filed="${cap_dir}/filed.toml"
 
 pending="${cap_dir}/.pending"
 
-[[ -f "${draft}" ]] || { echo "missing draft.md at ${draft}" >&2; exit 3; }
-if [[ -e "${filed}" && "${REFILE}" -ne 1 ]]; then
-  echo "already filed: ${filed} (use --refile to re-file)" >&2
-  exit 3
-fi
-# #113: a .pending marker with no filed.toml means a prior run died between the
-# remote create and the filed.toml write — the remote issue may already exist.
-# Refuse rather than file a duplicate.
-if [[ -e "${pending}" && ! -e "${filed}" && "${REFILE}" -ne 1 ]]; then
-  cat >&2 <<EOF
+if [[ "${LINKS_ONLY}" -ne 1 ]]; then
+  [[ -f "${draft}" ]] || { echo "missing draft.md at ${draft}" >&2; exit 3; }
+  if [[ -e "${filed}" && "${REFILE}" -ne 1 ]]; then
+    echo "already filed: ${filed} (use --refile to re-file)" >&2
+    exit 3
+  fi
+  # #113: a .pending marker with no filed.toml means a prior run died between the
+  # remote create and the filed.toml write — the remote issue may already exist.
+  # Refuse rather than file a duplicate.
+  if [[ -e "${pending}" && ! -e "${filed}" && "${REFILE}" -ne 1 ]]; then
+    cat >&2 <<EOF
 A previous filing left a pending marker but no filed.toml:
   ${pending}
 The remote issue may already exist. Verify the tracker, then re-run with
 --refile (or remove the marker) to proceed.
 EOF
-  exit 3
+    exit 3
+  fi
 fi
 # #713: pinned before the check, so its whoami runs through the backend dir
 # the filing uses.
 trust_locate_host || true   # a defect refuses inside the check
-[[ "${TRUST_HOST}" != 1 ]] || DEVAGENT_ISSUE_BACKEND_DIR="$(plugin_root)/scripts/issue"
+if [[ "${TRUST_HOST}" == 1 ]]; then
+  # #1390: refused before the check, so the run asks the tracker nothing.
+  [[ "${LINKS_ONLY}" -ne 1 ]] || refuse links-under-policy
+  DEVAGENT_ISSUE_BACKEND_DIR="$(plugin_root)/scripts/issue"
+fi
 trust_entry_check_devdoc "capture/file" "${DEVAGENT_DEVDOC_DIR:-}"
+
+# commit_capture <subject> (#1055): commit the capture's folder alone. The gate is
+# the owning project's commit_devdoc (the policy's under a trust policy, #713),
+# read through permission_value; no owner → no commit. Best effort: a failure
+# prints one warning and changes no exit code — the tracker issue already exists.
+commit_capture() {
+  [[ -n "${_proj}" && "$(permission_value "${_proj}" commit_devdoc)" == true ]] || return 0
+  devdoc_commit_dir "${DEVAGENT_DEVDOC_DIR}" "${cap_dir}" - "$1" || true
+}
+
+[[ "${LINKS_ONLY}" -ne 1 ]] || links_only
 
 # #713: with a trust policy on the host, the backend and repos come from the
 # config of the project that owns DEVAGENT_DEVDOC_DIR — the one the scope was
@@ -315,20 +437,7 @@ else
   fi
 fi
 backend="${DEVAGENT_ISSUE_BACKEND:-github}"
-# A disk backend (any case) files into a folder on this machine, and no record
-# ever names the folder (#1009). Nothing leaves the machine, so no push_mr gate
-# is asked (under a policy, trust already refused it), but only when the script
-# that will run is this plugin's own disk.sh: one of that name in another
-# backends dir may send the issue anywhere, and is gated like any other.
-is_disk=0
-gate_exempt=0
-if issue_backend_is_disk "${backend}"; then
-  is_disk=1
-  [[ ! "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" -ef "$(plugin_root)/scripts/issue/disk.sh" ]] || gate_exempt=1
-fi
-# The backend kind, by name (#199's table; #1101 reads it for the label lookup).
-_shape="${backend}"
-[[ "${is_disk}" -ne 1 ]] || _shape=disk
+backend_kind
 
 if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
   [[ "${YES}" -ne 1 ]] || refuse yes-refused
@@ -689,10 +798,5 @@ printf '%s\n' "${url}"
 rm -f -- "${cap_dir}/.filed.toml.tmp"   # what a killed state write left; the commit takes the folder
 
 # #1055: commit the filed capture's folder alone, AFTER the URL is on stdout (a
-# kill during the bounded lock wait loses only this commit). The gate is the
-# owning project's commit_devdoc (the policy's under a trust policy, #713), read
-# through permission_value; no owner → no commit. Best effort: a failure prints
-# one warning and the exit stays 0 — the tracker issue already exists.
-if [[ -n "${_proj}" && "$(permission_value "${_proj}" commit_devdoc)" == true ]]; then
-  devdoc_commit_dir "${DEVAGENT_DEVDOC_DIR}" "${cap_dir}" - "devdoc: file ${SLUG} as ${repo}#${issue_num}" || true
-fi
+# kill during the bounded lock wait loses only this commit).
+commit_capture "devdoc: file ${SLUG} as ${repo}#${issue_num}"

@@ -744,3 +744,69 @@ _door() {
   [ "$status" -eq 1 ]
   [[ "$stderr" == *'default_issue_source must be "origin" or "fork"'* ]]
 }
+
+# --- links list: the filing and its links, for --links-only (#1390) -----------------
+
+_list() { run --separate-stderr python3 "$READER" links list "$FILED"; }
+
+@test "links list: the filing and its states" {
+  _toml_file
+  sed -i 's/^"104" = .*/"104" = "refused (permission denied)"/' "$FILED"
+  _list
+  [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+  [ "$output" = $'filing\t7\tgithub\to/r\torigin\nlink\t1042\tpending\nlink\t104\trefused (permission denied)' ] || { echo "$output"; return 1; }
+
+  sed -i 's/^backend = .*/backend = "Disk"/; s/^repo = .*/repo = "disk"/; s/^target = .*/target = "fork"/' "$FILED"
+  _list
+  [ "${lines[0]}" = $'filing\t7\tDisk\tdisk\tfork' ] || { echo "$output$stderr"; return 1; }
+
+  # A host-qualified repo is one too.
+  _toml_file
+  sed -i 's#^repo = .*#repo = "ghe.example.com/o/r.x_y-z"#' "$FILED"
+  _list
+  [ "${lines[0]}" = $'filing\t7\tgithub\tghe.example.com/o/r.x_y-z\torigin' ] || { echo "$output$stderr"; return 1; }
+
+  # No table: nothing to say, whatever else the file holds.
+  printf 'issue_num = "ABC-7"\nbackend = "jira"\n' > "$FILED"
+  _list
+  [ "$status" -eq 0 ]
+  [ -z "$output$stderr" ]
+}
+
+@test "links list: a value file.sh would not write is refused" {
+  local n=0 change want
+  while IFS='|' read -r change want; do
+    n=$((n + 1))
+    _toml_file
+    sed -i "$change" "$FILED"
+    cp "$FILED" "$BATS_TEST_TMPDIR/before"
+    _list
+    _left 3 "$want" || { echo "leg $n: $change"; return 1; }
+  done <<'LEGS'
+s/^issue_num = .*//|its issue_num is missing or malformed
+s/^issue_num = .*/issue_num = 7/|its issue_num is missing or malformed
+s/^issue_num = .*/issue_num = "-7"/|its issue_num is missing or malformed
+s/^backend = .*//|its backend is missing or malformed
+s/^backend = .*/backend = "gitlab"/|its backend is missing or malformed
+s/^backend = .*/backend = "Disk"/|its repo is missing or malformed
+s/^repo = .*/repo = 5/|its repo is missing or malformed
+s/^repo = .*/repo = "-o\/r"/|its repo is missing or malformed
+s/^repo = .*/repo = "..\/.."/|its repo is missing or malformed
+s/^repo = .*/repo = "o\/r\\n"/|its repo is missing or malformed
+s/^repo = .*/repo = "o"/|its repo is missing or malformed
+s/^target = .*//|its target is missing or malformed
+s/^target = .*/target = "both"/|its target is missing or malformed
+s/^"104" = .*/"0104" = "pending"/|a link's issue number is malformed
+s/^"104" = .*/"104" = "done"/|the state of the link to #104 is malformed
+s/^"104" = .*/"104" = 1/|the state of the link to #104 is malformed
+s/^\[blocked_by\]/[blocked_by/|it is not TOML
+LEGS
+  [ "$n" -eq 17 ]
+  printf 'blocked_by = "x"\n' > "$FILED"; cp "$FILED" "$BATS_TEST_TMPDIR/before"
+  _list
+  _left 3 'its blocked_by is not a table'
+  rm "$FILED"
+  _list
+  [ "$status" -eq 3 ]
+  [ "$stderr" = 'deps-block: filed.toml: it cannot be read' ]
+}

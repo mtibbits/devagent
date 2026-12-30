@@ -185,6 +185,30 @@ EOF2
   [ "$output" = 0 ] || { cat "$GH_STUB_ARGV_LOG" >&2; false; }
 }
 
+@test "links-only: a policy on the host exits 9" {
+  _file_fixture true
+  export GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv"
+  local other="$BATS_TEST_TMPDIR/devDoc/other" d n=0
+  mkdir -p "$other/Captures/$SLUG"
+  printf '%s\n' '' '[project.other]' "source_dir = \"$BATS_TEST_TMPDIR/other\"" "devdoc_dir = \"$other\"" '' \
+    '[project.other.issue_source]' 'backend = "github"' 'repo = "other/repo"' 'dir_prefix = "Issue-"' >> "$DA_HOME/config.toml"
+  printf '%s\n' 'issue_num = "7"' 'repo = "acme/widgets"' 'target = "origin"' 'backend = "github"' '' \
+    '[blocked_by]' '"1042" = "pending"' > "$BATS_TEST_TMPDIR/filed"
+  # in scope, then a project the policy does not cover on the same host
+  for d in "$DEVDOC" "$other"; do
+    n=$((n + 1))
+    cp "$BATS_TEST_TMPDIR/filed" "$d/Captures/$SLUG/filed.toml"
+    DEVAGENT_DEVDOC_DIR="$d" DEVAGENT_PERMISSION_PUSH_MR=true \
+      run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --links-only --slug "$SLUG" --yes
+    [ "$status" -eq 9 ] || { echo "leg $n: $status $stderr" >&2; false; }
+    [ -z "$output" ]
+    [[ "$stderr" == *"file.sh: trust: links are not written under a trust policy "* ]] || { echo "$stderr" >&2; false; }
+    cmp "$BATS_TEST_TMPDIR/filed" "$d/Captures/$SLUG/filed.toml"
+  done
+  [ "$n" -eq 2 ]
+  [ ! -e "$GH_STUB_ARGV_LOG" ] || { cat "$GH_STUB_ARGV_LOG" >&2; false; }
+}
+
 # _leak_refused <cause>: the last run held on this cause alone, created nothing,
 # and no line offers --yes, which a policy refuses.
 _leak_refused() {

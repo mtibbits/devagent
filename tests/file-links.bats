@@ -455,3 +455,206 @@ LEGS
   [ "$status" -eq 4 ]
   [[ "$stderr" != *links:* ]]
 }
+
+# ---------------------------------------------------------------- --links-only (#1390)
+
+_retry() { run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --links-only --slug idea "$@"; }
+
+# _record <link line>...: the filed.toml of a filed capture, with these links.
+_record() {
+  printf '%s\n' '# Written by scripts/capture/file.sh' 'issue_num = "7"' 'url = "https://github.com/o/r/issues/7"' \
+    "repo = \"${REC_REPO:-o/r}\"" 'target = "origin"' "backend = \"${REC_BACKEND:-github}\"" 'filed_at = "2026-12-29T00:00:00Z"' \
+    '' '[blocked_by]' "$@" > "$CAP/filed.toml"
+}
+
+# _said <status> <stderr>: this exit and exactly this on stderr, nothing on stdout.
+_said() {
+  [ "$status" -eq "$1" ] || { echo "status $status: $output$stderr"; return 1; }
+  [ -z "$output" ] || { echo "stdout: $output"; return 1; }
+  [ "$stderr" = "$2" ] || { printf 'got:\n%s\nwant:\n%s\n' "$stderr" "$2"; return 1; }
+}
+
+LINK7='[link-blocked-by] [o/r] [7]'
+
+@test "links-only: writes pending and failed, never refused or linked" {
+  _record '"11" = "pending"' '"12" = "failed (exit 1)"' '"13" = "refused (permission denied)"' \
+    '"14" = "refused (unsupported)"' '"15" = "linked"'
+  DEVAGENT_ISSUE_BACKEND=gitlab DEVAGENT_REPO_ORIGIN=evil/r _retry   # the record says where
+  _said 0 $'file.sh: link #11: linked\nfile.sh: link #12: linked'
+  _log "$LINK7 [11]" "$LINK7 [12]"
+  _states '"11" = "linked"' '"12" = "linked"' '"13" = "refused (permission denied)"' \
+    '"14" = "refused (unsupported)"' '"15" = "linked"'
+}
+
+@test "links-only: finishes what the kill left" {
+  echo kill > "$LINKS/1050"
+  _go '## Dependencies' 'Blocked by: #1042, #1050'
+  [ "$status" -eq 137 ]
+  rm "$LINKS/1050" "$STUB_LOG"
+  _retry
+  _said 0 'file.sh: link #1050: linked'
+  _log "$LINK7 [1050]"
+  _states '"1042" = "linked"' '"1050" = "linked"'
+}
+
+@test "links-only: refuses without filed.toml, and with .pending alone" {
+  _draft '## Dependencies' 'Blocked by: #1042'
+  _retry
+  _said 3 'file.sh: capture idea has no filed.toml, so it has no links to retry; file it first'
+  : > "$CAP/.pending"
+  _retry
+  _said 3 'file.sh: capture idea has a .pending marker and no filed.toml: the last filing did not finish; check the tracker, then file it with --refile'
+  [ ! -e "$STUB_LOG" ]
+}
+
+@test "links-only: a damaged filed.toml exits 3" {
+  local after='repair or restore it, or add the links to the issue by hand'
+  _record '"1042" = "pending'
+  _retry
+  _said 3 "file.sh: capture idea: filed.toml cannot be read (it is not TOML): $after"
+  REC_REPO=--x _record '"1042" = "pending"'
+  _retry
+  _said 3 "file.sh: capture idea: filed.toml cannot be read (its repo is missing or malformed): $after"
+  _record '"1042" = "pending"'
+  _shim 'deps-block.py links list'
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _retry
+  _said 3 "file.sh: capture idea: filed.toml cannot be read (deps-block.py exit 1): $after"
+  [ ! -e "$STUB_LOG" ]
+}
+
+@test "links-only: .pending beside filed.toml warns and retries" {
+  local warn='file.sh: capture idea also has a .pending marker: the last filing may not have finished; retrying the links of github:o/r#7, the one filed.toml records'
+  # A kill after filed.toml is written and before the marker is cleared.
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in *.pending*) kill -9 "$PPID"; exit ;; esac' \
+    "exec \"$(command -v rm)\" \"\$@\"" > "$BATS_TEST_TMPDIR/bin/rm"
+  chmod +x "$BATS_TEST_TMPDIR/bin/rm"
+  _draft '## Dependencies' 'Blocked by: #1042'
+  _reviewed
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _file
+  [ "$status" -eq 137 ] || { echo "$status $stderr"; return 1; }
+  [ -e "$CAP/.pending" ]
+  _states '"1042" = "pending"'
+  _retry
+  _said 0 "$warn"$'\nfile.sh: link #1042: linked'
+
+  # A refile that died: the old issue is the one on record.
+  rm "$CAP/.pending"
+  echo 1 > "$LINKS/1042"
+  _go '## Dependencies' 'Blocked by: #1042'
+  STUB_ID=a/b _file --refile
+  [ "$status" -eq 3 ]
+  [ -e "$CAP/.pending" ]
+  rm "$LINKS/1042"
+  _retry
+  _said 0 "$warn"$'\nfile.sh: link #1042: linked'
+}
+
+@test "links-only: an entry that fails again exits 3" {
+  _record '"11" = "failed (exit 1)"' '"12" = "pending"' '"13" = "pending"'
+  echo 1 > "$LINKS/11"; echo 3 > "$LINKS/12"
+  _retry
+  [ "$status" -eq 3 ] || { echo "$status $stderr"; return 1; }
+  [ -z "$output" ]
+  _states '"11" = "failed (exit 1)"' '"12" = "refused (permission denied)"' '"13" = "linked"'
+  # A refused link is final, so it is not left open.
+  rm "$LINKS/11"
+  _retry
+  _said 0 'file.sh: link #11: linked'
+}
+
+@test "links-only: a closed gate exits 4 and --yes opens it" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  _record '"11" = "pending"' '"12" = "failed (exit 1)"' '"13" = "linked"'
+  cp "$CAP/filed.toml" "$BATS_TEST_TMPDIR/before"
+  _retry
+  [ "$status" -eq 4 ] || { echo "$status $stderr"; return 1; }
+  [ -z "$output" ]
+  [ "$(sed -n '1,7p' <<<"$stderr")" = 'Permission gate: push_mr=false
+
+Plan:
+  backend: github
+  repo:    o/r
+  issue:   #7
+  links:   #11, #12 (blocked-by)' ] || { echo "$stderr"; return 1; }
+  [ ! -e "$STUB_LOG" ]
+  cmp "$CAP/filed.toml" "$BATS_TEST_TMPDIR/before"
+  _retry --yes
+  _said 0 $'file.sh: link #11: linked\nfile.sh: link #12: linked'
+}
+
+@test "links-only: --target and --refile are usage errors" {
+  _record '"11" = "pending"'
+  _retry --target origin
+  _said 2 '--links-only takes no --target and no --refile'
+  _retry --refile
+  _said 2 '--links-only takes no --target and no --refile'
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --links-only
+  _said 2 '--slug required'
+  [ ! -e "$STUB_LOG" ]
+}
+
+@test "links-only: never reads draft.md" {
+  _record '"11" = "pending"'
+  printf 'no title, and never reviewed\n\n## Dependencies\nBlocked by: <none, or a list\n' > "$CAP/draft.md"
+  _retry
+  _said 0 'file.sh: link #11: linked'
+  _record '"11" = "pending"'
+  rm "$CAP/draft.md"
+  _retry
+  _said 0 'file.sh: link #11: linked'
+  [ ! -e "$CAP/gate.log" ]
+}
+
+@test "links-only: with nothing to retry it exits 0 at a closed gate" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  local none='file.sh: no link of capture idea is left to retry'
+  _record '"11" = "linked"' '"12" = "refused (unsupported)"'
+  _retry
+  _said 0 "$none"
+  # a capture filed without links has no table at all
+  printf '%s\n' 'issue_num = "7"' 'repo = "o/r"' 'target = "origin"' 'backend = "github"' > "$CAP/filed.toml"
+  _retry
+  _said 0 "$none"
+  [ ! -e "$STUB_LOG" ]
+}
+
+@test "links-only: the devDoc commit holds the final states" {
+  printf '%s\n' '' '[project.fl.permissions]' 'commit_devdoc = true' >> "$DA_HOME/config.toml"
+  git -C "$DEVDOC" init -q
+  _record '"11" = "pending"'
+  _retry
+  _said 0 'file.sh: link #11: linked'
+  [ "$(git -C "$DEVDOC" log -1 --format=%s)" = 'devdoc: links of idea (o/r#7)' ]
+  git -C "$DEVDOC" show HEAD:Captures/idea/filed.toml | grep -qx '"11" = "linked"'
+}
+
+@test "links-only: disk takes its folder from config and asks no gate" {
+  local folder="$BATS_TEST_TMPDIR/FOLDER-MARK"
+  mkdir -p "$folder"
+  printf '# An issue\n\nText.\n' > "$folder/7.md"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.fl.issue_source.backend '"disk"'
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.fl.issue_source.repo "\"$folder\""
+  REC_BACKEND=disk REC_REPO=disk _record '"1042" = "failed (exit 1)"'
+  cp "$CAP/filed.toml" "$BATS_TEST_TMPDIR/before"
+  export DEVAGENT_PERMISSION_PUSH_MR=false DEVAGENT_REPO_ORIGIN="$BATS_TEST_TMPDIR/elsewhere"
+
+  # A disk.sh in another backends dir may send it anywhere, so it is gated.
+  cp "$STUB_DIR/github.sh" "$STUB_DIR/disk.sh"
+  _retry
+  [ "$status" -eq 4 ] || { echo "$status $stderr"; return 1; }
+  grep -qx '  repo:    disk' <<<"$stderr"
+  [[ "$stderr" != *FOLDER-MARK* ]]
+  [ ! -e "$STUB_LOG" ]
+
+  unset DEVAGENT_ISSUE_BACKEND_DIR
+  _retry
+  _said 0 'file.sh: link #1042: linked'
+  grep -qx 'blocked_by: 1042' "$folder/7.md"
+  _states '"1042" = "linked"'
+
+  # The recorded target names the section; this project has no fork.
+  sed 's/^target = .*/target = "fork"/' "$BATS_TEST_TMPDIR/before" > "$CAP/filed.toml"
+  _retry
+  _said 3 'file.sh: capture idea was filed on disk, and [project.fl.issue_source_fork] names no disk folder; no link was written'
+}

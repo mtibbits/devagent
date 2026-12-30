@@ -2497,6 +2497,18 @@ another backends directory is gated like any tracker.
 An edit made to `draft.md` between the checks and the `create` call is not seen
 (accepted).
 
+**Retrying links (#1390).** `file.sh --links-only --slug <slug> [--yes]` writes
+the links that `filed.toml` holds as `pending` or `failed`, in this order: usage
+(exit 2; `--target` and `--refile` are refused); any trust policy on the host
+(exit 9, before a tracker call); `filed.toml` read and checked (exit 3); nothing
+left to write (exit 0, whatever the gate says); the backend and, for disk, the
+folder from the owning project's config by the recorded `target` (exit 3);
+`push_mr` or `--yes`, skipped for the plugin's own `disk.sh` (exit 4); the
+writes; the devDoc commit; exit 0, or 3 when a link is still open. It never opens
+`draft.md`, and no draft, question, tier, block or leak check runs, because it
+sends recorded issue numbers alone. A `.pending` marker beside `filed.toml` gives
+a warning, and the links of the recorded issue are retried.
+
 **The devDoc not-pushed line (#1148).** After the project blocks (`--all`: after
 every block; `<project>`: after its own), `/devagent:status` prints one line for
 each devDoc repository the shown projects use that has commits not on origin,

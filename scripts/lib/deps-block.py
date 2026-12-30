@@ -42,6 +42,11 @@ CLI: deps-block.py check <draft> [--repo <r>] [--backend <b>] [--slug <s>]
   Replaces the state of one entry of the [blocked_by] table, that line only.
   exit 0  saved · 2 usage, or not one of STATES
        3  "deps-block: filed.toml: <what is wrong>" on stderr, the file unchanged
+
+     deps-block.py links list <filed.toml>
+  stdout  "filing" TAB <issue_num> TAB <backend> TAB <repo> TAB <target>, then per
+          entry "link" TAB <N> TAB <state>; nothing without a [blocked_by] table.
+  exit 0  read · 2 usage · 3 as links set, also for a value file.sh would not write
   Never 1, which is a Python crash. Both streams are UTF-8 with LF.
 """
 from __future__ import annotations
@@ -76,6 +81,10 @@ FORMS = "(#N, owner/repo#N, an issue URL, a Jira key or disk:<N>)"   # capture: 
 NOT_LINKED = "Blocked by (not linked): "
 # A link's state in filed.toml. "failed" can be retried; "refused" is final.
 STATES = re.compile(r"pending|linked|failed \(exit [1-9][0-9]{0,2}\)|refused \((?:permission denied|unsupported)\)")
+# What `links list` takes from a filed.toml: a github filing, or disk's label.
+_PART = r"(?!\.{1,2}(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*"
+FILING = {"issue_num": re.compile(r"[1-9][0-9]{0,17}"), "backend": re.compile(r"github|[Dd][Ii][Ss][Kk]"),
+          "repo": re.compile(rf"(?:{_PART}/)?{_PART}/{_PART}"), "target": re.compile(r"origin|fork")}
 
 
 class Refusal(Exception):
@@ -414,6 +423,32 @@ def _read_record(path: Path) -> str:
         raise BadRecord("it is not TOML") from None
 
 
+def list_links(path: Path) -> str:
+    """The filing and its links as rows. file.sh puts these values on a command
+    line, so each must have the shape it wrote."""
+    record = _record(_read_record(path))
+    if "blocked_by" not in record:
+        return ""
+    if not isinstance(record["blocked_by"], dict):
+        raise BadRecord("its blocked_by is not a table")
+    disk = str(record.get("backend")).lower() == "disk"
+    shapes = {**FILING, "repo": re.compile("disk")} if disk else FILING
+    row = ["filing"]
+    for key, shape in shapes.items():
+        value = record.get(key)
+        if not (isinstance(value, str) and shape.fullmatch(value)):
+            raise BadRecord(f"its {key} is missing or malformed")
+        row.append(value)
+    rows = [row]
+    for number, state in record["blocked_by"].items():
+        if not NUMBER_RE.fullmatch(number):
+            raise BadRecord("a link's issue number is malformed")
+        if not (isinstance(state, str) and STATES.fullmatch(state)):
+            raise BadRecord(f"the state of the link to #{number} is malformed")
+        rows.append(["link", number, state])
+    return "".join("\t".join(r) + "\n" for r in rows)
+
+
 def set_link(path: Path, number: str, state: str) -> None:
     """Replace one state. Every other byte stays: the file has a comment, which a
     parse and dump would lose. Two runs at once can lose a state; the link is then
@@ -462,18 +497,22 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
         if verb == "render":
             sub.add_argument("--links", action="store_true")
     links = verbs.add_parser("links", allow_abbrev=False).add_subparsers(dest="action", required=True)
+    links.add_parser("list", allow_abbrev=False).add_argument("filed")
     one = links.add_parser("set", allow_abbrev=False)
     for name in ("filed", "number", "state"):
         one.add_argument(name)
     args = ap.parse_args(argv)
-    if args.verb == "links" and not (NUMBER_RE.fullmatch(args.number) and STATES.fullmatch(args.state)):
+    if args.verb == "links" and args.action == "set" and not (NUMBER_RE.fullmatch(args.number) and STATES.fullmatch(args.state)):
         ap.error("links set takes an issue number and one of the states")
     return args
 
 
 def _links(args: argparse.Namespace) -> int:
     try:
-        set_link(Path(args.filed), args.number, args.state)
+        if args.action == "list":
+            _put(sys.stdout, list_links(Path(args.filed)))
+        else:
+            set_link(Path(args.filed), args.number, args.state)
     except BadRecord as why:
         _put(sys.stderr, f"deps-block: filed.toml: {why}\n")
         return 3
