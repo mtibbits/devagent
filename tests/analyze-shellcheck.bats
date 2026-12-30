@@ -919,3 +919,181 @@ STUB
     grep -q '^NEW findings: 1 ' "$(_artifact)"
     grep -q '^main\.sh:3:3: warning: ' "$(_artifact)"
 }
+
+@test "names with a quote, a backslash or a tab stay in scope and are NEW (#695)" {
+    _sh_file 'q"x.sh' 'cd /quote\n'
+    _sh_file 'b\s.sh' 'cd /backslash\n'
+    _commit_all
+    _sh_file $'t\tab.sh' 'cd /tab\n'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'scope: 3 file(s)' "$(_artifact)"
+    local n
+    for n in 'q"x.sh' 'b\s.sh' $'t\tab.sh'; do
+        grep -qxF "  $n" "$(_artifact)"
+        grep -qF "$n:2:1: warning: " "$(_artifact)"
+    done
+    grep -q '^NEW findings: 3 ' "$(_artifact)"
+}
+
+@test "a newline in a name cannot split or forge a line (#695)" {
+    local n=$'n\nNEW findings: 0 .sh'
+    _sh_file "$n" 'cd /newline\n'
+    _commit_all
+    _sh_file $'u\rx.sh' 'cd /return\n'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^NEW findings: ' "$(_artifact)")" -eq 1 ]
+    grep -q '^NEW findings: 2 ' "$(_artifact)"
+    grep -qxF "  $(printf %q "$n")" "$(_artifact)"
+    grep -qF "$(printf %q "$n"):2:1: warning: " "$(_artifact)"
+    grep -qxF "untracked (whole-file scope): $(printf %q $'u\rx.sh')" "$(_artifact)"
+}
+
+@test "pathspec variables in the environment do not shrink the scope (#695)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    mkdir "$SOURCE_DIR/sub"
+    _sh_file sub/new.sh 'cd /sub\n'
+    local v
+    for v in LITERAL GLOB NOGLOB ICASE; do
+        export "GIT_${v}_PATHSPECS=1"
+        run_shellcheck_analyzer
+        unset "GIT_${v}_PATHSPECS"
+        [ "$status" -eq 0 ]
+        grep -q '^NEW findings: 2 ' "$(_artifact)"
+    done
+}
+
+@test "a failed untracked enumeration dies with no artifact (#695)" {
+    # Green before #695 by design. The tracked twin is the unresolvable baseline (#314).
+    local real_git
+    real_git="$(command -v git)"
+    [ "$real_git" != "$DEVAGENT_STUB_BIN/git" ]
+    cat > "$DEVAGENT_STUB_BIN/git" <<STUB
+#!/usr/bin/env bash
+case " \$* " in *" ls-files --others "*) echo "fatal: shim" >&2; exit 128 ;; esac
+exec "$real_git" "\$@"
+STUB
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+    run_shellcheck_analyzer
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"git ls-files in "*" failed"* ]]
+    [ ! -e "$(_artifact)" ]
+}
+
+# --- the changed-line ranges ignore settings that would move them (#695) ---
+
+# tool.sh with lines 1 and 3 changed and a finding added on line 4. The baseline's own
+# finding on line 2 goes NEW when hunks merge, and line 4 is lost when ranges vanish.
+_two_hunks() {
+    printf '#!/bin/bash\ncd /pre-existing\necho "clean line v2"\ncd /new\n' > "$SOURCE_DIR/tool.sh"
+}
+
+# _same_as_control <setup command> [VAR=value ...]: the NEW findings with the setup run
+# and the variables set equal those of a run without them.
+_same_as_control() {
+    local setup="$1" want
+    shift
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    want="$(_new_lines)"
+    [ -n "$want" ]
+    "$setup"
+    [ "$#" -eq 0 ] || export "$@"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    diff <(printf '%s\n' "$want") <(_new_lines)
+}
+_with_config() { _same_as_control : GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=$1" "GIT_CONFIG_VALUE_0=$2"; }
+
+# _program <body>: an executable in the test's own directory; prints its path.
+_program() {
+    printf '#!/usr/bin/env bash\n%s\n' "$1" > "$DEVAGENT_TMP/program"
+    chmod +x "$DEVAGENT_TMP/program"
+    echo "$DEVAGENT_TMP/program"
+}
+
+@test "an unrelated config key changes nothing (#695)" {
+    # Green before #695 by design: the control for the GIT_CONFIG_COUNT route.
+    _two_hunks
+    _with_config user.signingkey none
+}
+@test "the ranges ignore color.ui (#695)" {
+    _two_hunks
+    _with_config color.ui always
+}
+@test "the ranges ignore color.diff (#695)" {
+    _two_hunks
+    _with_config color.diff always
+}
+@test "the ranges ignore diff.external (#695)" {
+    _two_hunks
+    _with_config diff.external "$(_program 'echo external')"
+}
+@test "the ranges ignore GIT_EXTERNAL_DIFF (#695)" {
+    _two_hunks
+    _same_as_control : GIT_EXTERNAL_DIFF="$(_program 'echo external')"
+}
+@test "the ranges ignore diff.interHunkContext (#695)" {
+    _two_hunks
+    _with_config diff.interHunkContext 1
+}
+@test "the ranges ignore GIT_DIFF_OPTS (#695)" {
+    _two_hunks
+    _same_as_control : GIT_DIFF_OPTS=--unified=3
+}
+@test "the ranges ignore a textconv driver (#695)" {
+    _two_hunks
+    _attr() { echo '*.sh diff=pad' > "$SOURCE_DIR/.gitattributes"; }
+    _same_as_control _attr GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.pad.textconv \
+        "GIT_CONFIG_VALUE_0=$(_program 'seq 9; cat "$1"')"
+}
+@test "the ranges ignore a -diff attribute (#695)" {
+    _two_hunks
+    _attr() { echo '*.sh -diff' > "$SOURCE_DIR/.gitattributes"; }
+    _same_as_control _attr
+}
+
+# _baseline_tool <body>: tool.sh with that body becomes the baseline.
+_baseline_tool() {
+    _sh_file tool.sh "$1"
+    _commit_all
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" \
+        baseline_sha "$(cd "$SOURCE_DIR" && git rev-parse HEAD)"
+}
+@test "the ranges ignore diff.algorithm (#695)" {
+    # Two functions swapped and a third added: myers and patience disagree on which moved.
+    local a='a() {\n  echo 1\n  cd /a\n}\n' b='b() {\n  echo 2\n  cd /b\n}\n'
+    _baseline_tool "$a$b"
+    _sh_file tool.sh "$b${a}c() {\n  echo 3\n}\n"
+    _with_config diff.algorithm patience
+}
+@test "the ranges ignore diff.indentHeuristic (#695)" {
+    # The added pair can be read as lines 3-4 or as lines 4-5.
+    _baseline_tool 'echo top\ncd /x\necho end\n'
+    _sh_file tool.sh 'echo top\ncd /x\n  echo a\ncd /x\necho end\n'
+    _with_config diff.indentHeuristic false
+}
+
+@test "a backslash name does not take another file's ranges (#695)" {
+    # As a pathspec the bare name matches bs.sh too, whose line 2 did change.
+    _sh_file 'b\s.sh' 'cd /pre-existing\necho one\n'
+    _sh_file bs.sh 'echo one\necho two\n'
+    _baseline_tool 'echo ok\n'
+    _sh_file 'b\s.sh' 'cd /pre-existing\necho two\n'
+    _sh_file bs.sh 'echo changed\necho two\n'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qxF '  b\s.sh' "$(_artifact)"
+    grep -q '^NEW findings: 0 ' "$(_artifact)"
+}
+
+@test "a name that looks like pathspec magic keeps its finding (#695)" {
+    # As a pathspec the bare name means m.sh at the top, which does not exist.
+    _sh_file ':(top)m.sh' 'cd /magic\n'
+    ( cd "$SOURCE_DIR" && git --literal-pathspecs add -- ':(top)m.sh' && git commit -q -m magic )
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qxF '  :(top)m.sh' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}

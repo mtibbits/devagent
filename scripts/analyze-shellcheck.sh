@@ -33,6 +33,11 @@
 # the artifact's NEW-findings count unattested.
 set -euo pipefail
 
+# #695: git reads these from the environment. A pathspec one empties, shrinks or widens
+# the scope; GIT_DIFF_OPTS overrides the range diff's own flags.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
+      GIT_DIFF_OPTS
+
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/paths.sh"
 . "$DEVAGENT_ROOT/scripts/lib/io.sh"
@@ -99,28 +104,28 @@ out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
 # deletions (shellcheck on a missing path is a hard exit-2); the -f filter is
 # belt-and-braces for rename halves and races.
 #
-# #314: capture the diff EXPLICITLY — not via `< <(...)`, whose non-zero exit is
-# invisible — so an unresolvable baseline DIES loud instead of yielding an empty
-# scope and a vacuous "0 findings" pass (the #117 class, in the shellcheck family
-# devagent itself runs). Plain `git diff` (no --exit-code) exits non-zero only on
+# #314: `|| die` on the diff's own status, so an unresolvable baseline DIES loud
+# instead of yielding an empty scope and a vacuous "0 findings" pass (the #117 class,
+# in the shellcheck family devagent itself runs). `< <(...)` hides that status, so it is
+# read with `wait "$!"`. Plain `git diff` (no --exit-code) exits non-zero only on
 # ERROR, never merely because diffs exist, so `|| die` fires on exactly the
 # bad-ref case; an empty result (no shell files changed) falls through to the
 # legitimate empty-scope path below.
 # One pathspec for BOTH scope producers — this diff and the untracked enumeration
 # below (#591): a suffix added to one call and not the other would put a tracked
 # file of that kind in scope while an untracked one silently stayed out.
-# core.quotePath=false on both as well: --name-only QUOTES a non-ASCII name
-# ("caf\303\251.sh") exactly as ls-files does, and the quoted form fails the -f
-# test below and vanishes — the same silent drop, one call up (redmr 2026-09-06).
+# -z on both as well (#695): without it git quotes a name that holds a non-ASCII
+# byte, a quote, a backslash or a tab, and the quoted form fails the -f test and
+# vanishes from scope.
 shell_pathspec=('*.sh' '*.bats' '*.bash')
-diff_list="$(worktree_git "$tree_dir" -c core.quotePath=false diff --name-only \
-                 --diff-filter=d "$baseline" -- "${shell_pathspec[@]}")" \
+mapfile -d '' -t diff_list < <(worktree_git "$tree_dir" diff --name-only -z \
+                                   --diff-filter=d "$baseline" -- "${shell_pathspec[@]}")
+wait "$!" \
     || die "git diff against baseline '$baseline' failed (unresolvable ref? — no analysis performed; step 13 left unmarked, fix the baseline and re-run)"
 files=()
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    [ -f "$tree_dir/$f" ] && files+=("$f")
-done <<< "$diff_list"
+for f in "${diff_list[@]}"; do
+    if [ -f "$tree_dir/$f" ]; then files+=("$f"); fi
+done
 
 # #591: `git diff` lists TRACKED changes only, so a brand-new *.sh that was never
 # `git add`-ed produced no hunks — it never entered scope and every warning in it
@@ -129,23 +134,30 @@ done <<< "$diff_list"
 # `git add`, no `git add -N`, no temp commit (staging is step 12's job).
 # --exclude-standard honours .gitignore / .git/info/exclude / core.excludesFile as
 # `git status` does, so ignored build output stays out; --full-name keeps the paths
-# repo-root relative like --name-only's (ls-files prints CWD-relative by default);
-# core.quotePath=false keeps a non-ASCII name from arriving QUOTED
-# ("caf\303\251.sh"), which would fail the -f test below and vanish silently.
+# repo-root relative like --name-only's (ls-files prints CWD-relative by default).
 # Same `|| die` discipline as the diff above (#314): a swallowed enumeration
 # failure is an empty set, which is precisely the vacuous pass being closed here —
 # record-scope.sh:66 / io.sh:76 / born-red.sh:92 run this idiom with `|| true`,
 # deliberately NOT copied.
-untracked_list="$(worktree_git "$tree_dir" -c core.quotePath=false ls-files --others \
-                     --exclude-standard --full-name -- "${shell_pathspec[@]}")" \
+mapfile -d '' -t untracked_list < <(worktree_git "$tree_dir" ls-files --others -z \
+                                        --exclude-standard --full-name -- "${shell_pathspec[@]}")
+wait "$!" \
     || die "git ls-files in '$tree_dir' failed (no untracked enumeration performed; step 13 left unmarked, fix the repo state and re-run)"
-untracked=()
+untracked=() untracked_shown=()
 declare -A is_untracked=()
-while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$tree_dir/$f" ] || continue
+# _shown <name> - set $shown to the name as the artifact prints it: as it is, or in
+# $'...' form when it holds a line break, which could split or forge a line (#695).
+_shown() {
+    shown="$1"
+    case "$1" in *[$'\n\r']*) printf -v shown '%q' "$1" ;; esac
+}
+for f in "${untracked_list[@]}"; do
+    [ -f "$tree_dir/$f" ] || continue
     untracked+=("$f")
+    _shown "$f"
+    untracked_shown+=("$shown")
     is_untracked["$f"]=1
-done <<< "$untracked_list"
+done
 files+=("${untracked[@]}")
 
 # #692: from here on the artifact exists, so a death has to leave its mark in it. The
@@ -177,7 +189,7 @@ trap _scan_exit EXIT
     echo "analyzer: shellcheck $sc_version"
     printf '%s\n' "$WORKTREE_STAMP"   # #689: above scope:, out of reach of names and findings
     echo "scope: ${#files[@]} file(s)"
-    for f in "${files[@]}"; do echo "  $f"; done
+    for f in "${files[@]}"; do _shown "$f"; printf '  %s\n' "$shown"; done
     # #591: printed only when non-empty, so a tracked-only run's artifact differs
     # from the pre-#591 shape only by the `analyzer:` line (#657), the stamp lines
     # (#689) and the `shellcheck: exit=<rc>` line (#675) below. This line IS the shell family's
@@ -186,7 +198,7 @@ trap _scan_exit EXIT
     # tests/analyze-shellcheck.bats pins it exactly — one line, space-joined, no
     # trailing space.
     if [ "${#untracked[@]}" -gt 0 ]; then
-        echo "untracked (whole-file scope): ${untracked[*]}"
+        printf '%s\n' "untracked (whole-file scope): ${untracked_shown[*]}"
     fi
 } > "$out"
 
@@ -304,7 +316,8 @@ declare -A hits_of=()     # name -> its indexes into the two arrays above
 for ((i = 0; i < ${#fields[@]}; i += 3)); do
     hits_of["${fields[i]}"]+=" ${#hit_line[@]}"
     hit_line+=("${fields[i + 1]}")
-    hit_text+=("${fields[i]}:${fields[i + 1]}:${fields[i + 2]}")
+    _shown "${fields[i]}"
+    hit_text+=("$shown:${fields[i + 1]}:${fields[i + 2]}")
 done
 
 # A completed scan is a status of 0 or 1 AND output that could be read (#695). The
@@ -343,6 +356,10 @@ fi
 scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
 # is NEW iff its line falls in one of its file's ranges (filter_novel semantics).
+# #695: each flag closes a user setting or attribute that would drop or move a hunk, and
+# :(literal) stops a name from being read as a pattern that matches other files.
+range_diff=(diff -U0 --no-color --no-ext-diff --no-textconv --text --inter-hunk-context=0
+            --diff-algorithm=default --indent-heuristic)
 new_hits=()
 for f in "${files[@]}"; do
     file_hits="${hits_of["$f"]:-}"     # indexes, unquoted below on purpose
@@ -361,7 +378,7 @@ for f in "${files[@]}"; do
     fi
     # The count-0 skip must be an `if` — a `[ ... ] &&` tail on the LAST hunk
     # (pure deletion, `+c,0`) would exit the $() nonzero and set -e kills us.
-    ranges="$(worktree_git "$tree_dir" diff -U0 "$baseline" -- "$f" \
+    ranges="$(worktree_git "$tree_dir" "${range_diff[@]}" "$baseline" -- ":(literal)$f" \
         | sed -n 's/^@@ -[0-9,]* +\([0-9][0-9,]*\) @@.*/\1/p' \
         | while IFS=, read -r start count; do
               count="${count:-1}"
