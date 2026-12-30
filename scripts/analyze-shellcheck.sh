@@ -196,56 +196,156 @@ if [ "${#files[@]}" -eq 0 ]; then
     exit 0
 fi
 
-# All findings at severity=warning, gcc format: file:line:col: level: msg [SCnnnn]
-# #675: the scan's status is classified, never swallowed. 0/1 mean the scan
-# completed (1 means findings — data here, not failure); anything else, or the
-# reserved 125 for a failed cd, is a failed scan: write-then-die, no counts.
-# stderr is kept apart from $findings because a `:` in it would inflate the
-# `grep -c ':'` count below. `--` keeps option-shaped names (`-x.sh`,
-# `--rcfile=rc.sh`) from being parsed as options; `./`-prefixing was rejected
-# because the fixed-string prefix match below would miss `./-x.sh`.
+# The scan: every finding at severity=warning, from one call. One, because shellcheck
+# follows a `source` only into files of the same call.
+# #675: its status is classified, never swallowed. 0/1 mean the scan completed (1 means
+# findings: data here, not failure); anything else, or the reserved 125 for a failed cd,
+# is a failed scan: write-then-die, no counts. `--` keeps option-shaped names (`-x.sh`,
+# `--rcfile=rc.sh`) from being parsed as options.
+# #695: -f json, because it writes a name's bytes where -f gcc writes text in the
+# host's encoding, and dies on a name that encoding lacks. Not json1: under `-a` its
+# repeated findings carry wrong columns. The locale matters for following a `source` of
+# a non-ASCII path, so a UTF-8 one is kept and any other is replaced for this call.
+#
+# scan_render reads that document on stdin, with the measured tree as its cwd, and writes
+# NAME, LINE and `COL: LEVEL: MESSAGE [SCnnnn]` per finding, NUL-terminated: gcc's line in
+# three parts. It writes nothing until it has checked the whole document.
+#   exit 3: not a list of findings (cut off, or another format from SHELLCHECK_OPTS)
+#   exit 4: a finding names a file that is not there, so the names cannot be trusted
+# Its argument is the scan's own status: above 1, the scan's stderr is the story.
+# shellcheck disable=SC2016  # Python text, not shell
+scan_render='
+import json, os, sys
+
+def why(text):
+    if int(sys.argv[1]) <= 1:
+        sys.stderr.write("scan output " + text + "\n")
+
+# Under the C locale a name arrives with each byte above 0x7F as a lone surrogate.
+def raw(text):
+    return text.encode("utf-8", "surrogateescape")
+
+files = {}
+def lines_of(name):
+    if name not in files:
+        with open(name, "rb") as f:
+            data = f.read()
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            text = data.decode("latin-1")
+        files[name] = text.split("\n")
+        if files[name][-1] == "":
+            files[name].pop()
+    return files[name]
+
+# -f json counts a tab to the next multiple of 8; gcc lines count it as one character.
+def real_column(name, line, column):
+    lines = lines_of(name)
+    if not 0 < line <= len(lines):
+        return column
+    seen = at = 0
+    for ch in lines[line - 1]:
+        if at >= column:
+            break
+        seen += 1
+        at += 8 - at % 8 if ch == "\t" else 1
+    return seen
+
+try:
+    found = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogatepass"))
+    if type(found) is not list:
+        raise TypeError("not a list")
+    done, out = set(), []
+    for c in found:
+        key = tuple(c[k] for k in ("file", "line", "column", "level", "code", "message"))
+        if [type(v) for v in key] != [str, int, int, str, int, str]:
+            raise TypeError("not a finding")
+        if key in done:
+            continue
+        done.add(key)
+        name, line, column, level, code, message = key
+        name = raw(name)
+        if not os.path.exists(name):
+            why("names a file that is not there: " + ascii(name)[1:])
+            sys.exit(4)
+        level = level if level in ("error", "warning") else "note"
+        text = "%d: %s: %s [SC%d]" % (
+            real_column(name, line, column), level, message.replace("\n", ""), code)
+        out += [name, b"%d" % line, raw(text)]
+    sys.stdout.buffer.write(b"".join(field + b"\0" for field in out))
+except Exception as e:
+    why("is not a list of findings (" + type(e).__name__ + ")")
+    sys.exit(3)
+'
 scan_stage="mktemp"
 sc_err="$(mktemp)"
 scan_stage="scan"
 sc_cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
 sc_rc=0
-findings="$(exec 2>"$sc_err"
-            cd "$tree_dir" || exit "$sc_cd_failed"
-            "$sc_bin" --severity=warning -f gcc -- "${files[@]}")" || sc_rc=$?
-case "$sc_rc" in
-    0|1)
-        echo "shellcheck: exit=$sc_rc" >> "$out"
+sc_out="$(exec 2>"$sc_err"
+          cd "$tree_dir" || exit "$sc_cd_failed"
+          [ "$(locale charmap 2>/dev/null)" = UTF-8 ] || export LC_ALL=C.UTF-8
+          "$sc_bin" --severity=warning -f json -- "${files[@]}")" || sc_rc=$?
+if [ "$sc_rc" -eq "$sc_cd_failed" ]; then
+    {
+        echo "shellcheck: not run (cd into the measured tree failed)"
+        cat "$sc_err"
+    } >> "$out"
+    _scan_recorded
+    die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
+fi
+
+render_rc=0
+mapfile -d '' -t fields < <(cd "$tree_dir" && python3 -I -c "$scan_render" "$sc_rc" <<< "$sc_out" 2>> "$sc_err")
+wait "$!" || render_rc=$?
+hit_line=() hit_text=()
+declare -A hits_of=()     # name -> its indexes into the two arrays above
+for ((i = 0; i < ${#fields[@]}; i += 3)); do
+    hits_of["${fields[i]}"]+=" ${#hit_line[@]}"
+    hit_line+=("${fields[i + 1]}")
+    hit_text+=("${fields[i]}:${fields[i + 1]}:${fields[i + 2]}")
+done
+
+# A completed scan is a status of 0 or 1 AND output that could be read (#695). The
+# preship reader accepts only a bare `exit=0` or `exit=1`, so the words after it refuse.
+sc_status="exit=$sc_rc"
+sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
+case "$sc_rc:$render_rc" in
+    0:0|1:0)
+        echo "shellcheck: $sc_status" >> "$out"
         cat "$sc_err" >&2
+        sc_fix=""
         ;;
-    "$sc_cd_failed")
-        {
-            echo "shellcheck: not run (cd into the measured tree failed)"
-            cat "$sc_err"
-        } >> "$out"
-        _scan_recorded
-        die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
+    0:4|1:4)
+        sc_status+=", output names a missing file"
+        sc_fix="a file vanished during the scan, or its name was not reported as it is on disk: re-run /devagent:analyze once the tree settles"
         ;;
-    *)
-        {
-            echo "shellcheck: exit=$sc_rc"
-            if [ -n "$findings" ]; then
-                printf '%s\n' "$findings"
-            fi
-            cat "$sc_err"
-        } >> "$out"
-        _scan_recorded
-        die "shellcheck scan FAILED (exit=$sc_rc) → $out (no findings counted; step 13 left unmarked — fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze; to skip the analyzer for a project, set analyze = \"none\")"
+    0:*|1:*)
+        sc_status+=", output unreadable"
+        sc_fix="drop any -f from SHELLCHECK_OPTS; if shellcheck stopped on a file name it could not print, run under a UTF-8 locale (locale -a lists them; on Windows, try chcp.com 65001); then re-run /devagent:analyze"
         ;;
 esac
+if [ -n "$sc_fix" ]; then
+    {
+        echo "shellcheck: $sc_status"
+        if [ "$render_rc" -ne 0 ] && [ -n "$sc_out" ]; then
+            printf '%s\n' "$sc_out"
+        elif [ "${#hit_text[@]}" -gt 0 ]; then
+            printf '%s\n' "${hit_text[@]}"
+        fi
+        cat "$sc_err"
+    } >> "$out"
+    _scan_recorded
+    die "shellcheck scan FAILED ($sc_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
+fi
 
 scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
 # is NEW iff its line falls in one of its file's ranges (filter_novel semantics).
-new_findings=""
+new_hits=()
 for f in "${files[@]}"; do
-    # Fixed-string prefix match: the filename must not act as a regex
-    # (`a.b.sh` would cross-match `axb.sh` and inflate NEW).
-    file_hits="$(printf '%s\n' "$findings" | awk -v p="${f}:" 'index($0, p) == 1' || true)"
+    file_hits="${hits_of["$f"]:-}"     # indexes, unquoted below on purpose
     [ -n "$file_hits" ] || continue
     if [[ -n "${is_untracked[$f]:-}" ]]; then
         # #591: an untracked file has NO hunks — `git diff -U0 <baseline> -- <path>`
@@ -256,7 +356,7 @@ for f in "${files[@]}"; do
         # on "no hunks": a tracked file whose only hunks are pure deletions must
         # keep its empty range, or tool.sh's baseline SC2164 would be re-reported
         # as NEW.
-        new_findings+="${file_hits}"$'\n'
+        for h in $file_hits; do new_hits+=("${hit_text[h]}"); done
         continue
     fi
     # The count-0 skip must be an `if` — a `[ ... ] &&` tail on the LAST hunk
@@ -270,20 +370,19 @@ for f in "${files[@]}"; do
               fi
           done)"
     [ -n "$ranges" ] || continue
-    while IFS= read -r hit; do
-        line="$(printf '%s' "$hit" | cut -d: -f2)"
+    for h in $file_hits; do
         while read -r start end; do
-            if [ "$line" -ge "$start" ] && [ "$line" -le "$end" ]; then
-                new_findings+="${hit}"$'\n'
+            if [ "${hit_line[h]}" -ge "$start" ] && [ "${hit_line[h]}" -le "$end" ]; then
+                new_hits+=("${hit_text[h]}")
                 break
             fi
         done <<< "$ranges"
-    done <<< "$file_hits"
+    done
 done
 
 scan_stage="count lines"
-total_count="$(printf '%s' "$findings" | grep -c ':' || true)"
-new_count="$(printf '%s' "$new_findings" | grep -c ':' || true)"
+total_count="${#hit_text[@]}"
+new_count="${#new_hits[@]}"
 
 # #692: composed first, then written at once, so a signal cannot leave `NEW findings:`
 # in the artifact without the findings under it.
@@ -291,7 +390,7 @@ counts="$(
     echo "total findings in scoped files: $total_count"
     echo "NEW findings: $new_count (on changed lines vs baseline, or anywhere in an untracked file)"
     if [ "$new_count" -gt 0 ]; then
-        printf '%s' "$new_findings"
+        printf '%s\n' "${new_hits[@]}"
         echo "-- review before the commit gate"
     fi
 )"

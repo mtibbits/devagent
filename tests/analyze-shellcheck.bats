@@ -698,3 +698,224 @@ _stamp_value() {
     [[ "$output" == *"cannot name the tree to analyze, '$SOURCE_DIR': git could not say which branch it is on"* ]]
     [ ! -e "$(_artifact)" ]
 }
+
+# ---- #695: findings are read whatever the locale or the name, or the scan has failed ----
+
+E_ACUTE=$'\xc3\xa9'    # the UTF-8 bytes; test names stay ASCII (#565)
+
+# _sh_file <name> <body>: an untracked bash file, or a skip where the filesystem
+# refuses the name.
+_sh_file() {
+    { printf '#!/usr/bin/env bash\n%b' "$2" > "$SOURCE_DIR/$1"; } 2>/dev/null \
+        && [ -f "$SOURCE_DIR/$1" ] || skip "this filesystem refuses the name"
+}
+_commit_all() { ( cd "$SOURCE_DIR" && git add -A && git commit -q -m "add files" ); }
+
+# _stub_shellcheck: PATH-shadow shellcheck with the body on stdin. --version goes to
+# the real binary, which the body reaches as "$REAL".
+_stub_shellcheck() {
+    local real
+    real="$(command -v shellcheck)"
+    [ "$real" != "$DEVAGENT_STUB_BIN/shellcheck" ] || return 1
+    {
+        printf '#!/usr/bin/env bash\nREAL=%q\n' "$real"
+        printf '[ "${1:-}" != --version ] || exec "$REAL" "$@"\n'
+        cat
+    } > "$DEVAGENT_STUB_BIN/shellcheck"
+    chmod +x "$DEVAGENT_STUB_BIN/shellcheck"
+}
+
+# _new_lines: the finding lines under `NEW findings:`, sorted.
+_new_lines() { sed -n '/^NEW findings:/,/^-- review/{//!p;}' "$(_artifact)" | LC_ALL=C sort; }
+
+# _first_status: the line the preship reader takes as the scan's status (#692).
+_first_status() { grep -m1 '^shellcheck: ' "$(_artifact)"; }
+
+@test "LC_ALL=C: findings in and after a non-ASCII name are all NEW (#695)" {
+    mkdir "$SOURCE_DIR/a"
+    _sh_file "a/caf$E_ACUTE.sh" 'cd /accent\n'
+    _sh_file b.sh 'cd /plain\n'
+    _commit_all
+    LC_ALL=C LANG=C run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'total findings in scoped files: 2' "$(_artifact)"
+    grep -q '^NEW findings: 2 ' "$(_artifact)"
+    grep -qF "a/caf$E_ACUTE.sh:2:1: warning: " "$(_artifact)"
+    grep -q '^b\.sh:2:1: warning: ' "$(_artifact)"
+}
+
+@test "a name that is not valid UTF-8 keeps its findings (#695)" {
+    _sh_file $'caf\xe9.sh' 'cd /latin\n'
+    _sh_file z.sh 'cd /plain\n'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -aq '^NEW findings: 2 ' "$(_artifact)"
+    LC_ALL=C grep -aqF $'caf\xe9.sh:2:1: warning: ' "$(_artifact)"
+}
+
+@test "an unencodable name with no finding does not fail the scan (#695)" {
+    # Green before #695 by design: a guard on the new failure.
+    _sh_file $'\xc3\xb8-clean.sh' 'echo ok\n'
+    _sh_file z.sh 'cd /plain\n'
+    LC_ALL=C LANG=C run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}
+
+@test "a shellcheck that re-encodes its gcc output does not hide a finding (#695)" {
+    # The Windows binary under a non-UTF-8 console, as measured there: -f gcc goes
+    # through the code page with CRLF line ends. Two pages, so no fixed decode passes.
+    _sh_file "caf$E_ACUTE.sh" 'cd /accent\n'
+    _commit_all
+    _stub_shellcheck <<'STUB'
+case " $* " in *" -f gcc "*) ;; *) exec "$REAL" "$@" ;; esac
+LC_ALL=C.UTF-8 "$REAL" "$@" | iconv -f UTF-8 -t "$SC_CP" | sed 's/$/\r/'
+exit "${PIPESTATUS[0]}"
+STUB
+    local cp
+    for cp in CP437 CP850; do
+        # Control: the stub does re-encode, so a pass below is not an idle stub.
+        ( cd "$SOURCE_DIR" && SC_CP="$cp" shellcheck -f gcc -- "caf$E_ACUTE.sh" ) \
+            > "$DEVAGENT_TMP/gcc.out" || true
+        LC_ALL=C grep -aqF $'caf\x82.sh:2:1:' "$DEVAGENT_TMP/gcc.out"
+        LC_ALL=C grep -aq $'\r$' "$DEVAGENT_TMP/gcc.out"
+        SC_CP="$cp" run_shellcheck_analyzer
+        [ "$status" -eq 0 ]
+        grep -q '^NEW findings: 1 ' "$(_artifact)"
+    done
+}
+
+@test "a host without C.UTF-8 still attributes every name (#695)" {
+    _sh_file "caf$E_ACUTE.sh" 'cd /accent\n'
+    _sh_file $'l\xe9.sh' 'cd /latin\n'
+    _sh_file z.sh 'cd /plain\n'
+    _stub_shellcheck <<'STUB'
+LC_ALL=C exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -aq '^NEW findings: 3 ' "$(_artifact)"
+}
+
+@test "a sourced non-ASCII file is followed under LC_ALL=C (#695)" {
+    locale -a | grep -qiE '^C\.utf-?8$' || skip "no C.UTF-8 locale here"
+    _sh_file "caf$E_ACUTE.sh" 'export greeting=hi\n'
+    _sh_file main.sh ". ./caf$E_ACUTE.sh\necho \"\$greeting\"\n"
+    LC_ALL=C LANG=C run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -q '^scope: 2 file' "$(_artifact)"
+    grep -q '^NEW findings: 0 ' "$(_artifact)"
+}
+
+@test "an inherited UTF-8 locale reaches shellcheck when C.UTF-8 is missing (#695)" {
+    # Green before #695 by design: a pin that always overrode the locale would lose this.
+    local other
+    other="$(locale -a | grep -iE '\.utf-?8$' | grep -viE '^C\.' | head -n 1)" || true
+    [ -n "$other" ] || skip "no second UTF-8 locale here"
+    _sh_file "caf$E_ACUTE.sh" 'export greeting=hi\n'
+    _sh_file main.sh ". ./caf$E_ACUTE.sh\necho \"\$greeting\"\n"
+    _stub_shellcheck <<'STUB'
+[ "${LC_ALL:-}" != C.UTF-8 ] || export LC_ALL=C
+exec "$REAL" "$@"
+STUB
+    LC_ALL="$other" run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -q '^NEW findings: 0 ' "$(_artifact)"
+}
+
+@test "finding lines equal shellcheck's own gcc lines (#695)" {
+    # Green before #695 by design: the line shape is pinned against the tool itself.
+    _sh_file one.sh '\t\tcd /tabs\n \t cd /x; cd /y\nx="é\t"; cd /z\t\n'
+    _sh_file two.sh 'cd /a\r\n\tfor f in $(ls); do cd "$f"; done\n'
+    _sh_file three.sh 'if true; then\n\tcd /open\n'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    ( cd "$SOURCE_DIR" && LC_ALL=C.UTF-8 shellcheck --severity=warning -f gcc -- one.sh two.sh three.sh ) \
+        | LC_ALL=C sort > "$DEVAGENT_TMP/gcc.lines" || true
+    grep -q ': error: ' "$DEVAGENT_TMP/gcc.lines"
+    [ "$(wc -l < "$DEVAGENT_TMP/gcc.lines")" -ge 6 ]
+    diff "$DEVAGENT_TMP/gcc.lines" <(_new_lines)
+}
+
+@test "files that source each other are scanned in one call (#695)" {
+    # Green before #695 by design. shellcheck follows a source only into files of the
+    # same call: scanned one by one, main.sh would gain a false SC2154 and SC2034.
+    _sh_file lib.sh 'from_lib=1\necho "$from_main"\n'
+    _sh_file main.sh 'from_main=1\n. ./lib.sh\necho "$from_lib"\n'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    run grep -c '^main\.sh:' "$(_artifact)"
+    [ "$status" -eq 1 ]
+    grep -q '^NEW findings: 2 ' "$(_artifact)"
+}
+
+@test "output cut off with exit 1 is a failed scan (#695)" {
+    _sh_file z.sh 'cd /plain\n'
+    _stub_shellcheck <<'STUB'
+printf '[{"file":"z.sh","line":2,"endLi'
+echo 'shellcheck: <stdout>: hPutChar: invalid argument (invalid character)' >&2
+exit 1
+STUB
+    run_shellcheck_analyzer
+    [ "$status" -eq 1 ]
+    [ "$(_first_status)" = 'shellcheck: exit=1, output unreadable' ]
+    [[ "$output" == *"scan FAILED (exit=1, output unreadable)"* ]]
+    [[ "$output" == *"UTF-8 locale"* ]]
+    grep -qF '[{"file":"z.sh","line":2,"endLi' "$(_artifact)"
+    grep -q 'hPutChar' "$(_artifact)"
+    _no_count_lines
+}
+
+@test "output that is not a list of findings is a failed scan (#695)" {
+    _sh_file z.sh 'cd /plain\n'
+    local f doc
+    for f in gcc json1 quiet; do
+        SHELLCHECK_OPTS="-f $f" run_shellcheck_analyzer
+        [ "$status" -eq 1 ]
+        [ "$(_first_status)" = 'shellcheck: exit=1, output unreadable' ]
+        [[ "$output" == *"drop any -f from SHELLCHECK_OPTS"* ]]
+        _no_count_lines
+    done
+    # The remedy it prints works.
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+    _stub_shellcheck <<'STUB'
+printf '%s\n' "$SC_DOC"
+exit 1
+STUB
+    for doc in 'null' '[null]' '[{}]' '[{"file":"z.sh","line":"2","column":1,"level":"warning","code":2164,"message":"m"}]'; do
+        SC_DOC="$doc" run_shellcheck_analyzer
+        [ "$status" -eq 1 ]
+        [ "$(_first_status)" = 'shellcheck: exit=1, output unreadable' ]
+        _no_count_lines
+    done
+}
+
+@test "a finding that names no existing file is a failed scan (#695)" {
+    _sh_file "caf$E_ACUTE.sh" 'cd /accent\n'
+    _stub_shellcheck <<'STUB'
+"$REAL" "$@" | LC_ALL=C sed $'s/\xc3\xa9/\xef\xbf\xbd/g'
+exit "${PIPESTATUS[0]}"
+STUB
+    run_shellcheck_analyzer
+    [ "$status" -eq 1 ]
+    [ "$(_first_status)" = 'shellcheck: exit=1, output names a missing file' ]
+    [[ "$output" == *"scan FAILED (exit=1, output names a missing file)"* ]]
+    grep -q 'names a file that is not there: ' "$(_artifact)"
+    _no_count_lines
+}
+
+@test "with -a a sourced file's finding counts once, in the total only (#695)" {
+    # Green before #695 by design.
+    _sh_file lib.sh 'cd /lib\n'
+    _commit_all
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" \
+        baseline_sha "$(cd "$SOURCE_DIR" && git rev-parse HEAD)"
+    _sh_file main.sh '. ./lib.sh\n\t\tcd /main\n'
+    SHELLCHECK_OPTS="-x -a" run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'total findings in scoped files: 2' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+    grep -q '^main\.sh:3:3: warning: ' "$(_artifact)"
+}
