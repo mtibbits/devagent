@@ -589,7 +589,7 @@ $(_ask_block 03)"
 }
 
 @test "resume: answer-for-step passes over a post held twice, before and after" {
-  local own="$D/questions/01-improve.md" when
+  local own="$D/questions/01-improve.md"
   _door() {
     run --separate-stderr "$PLUGIN_ROOT/scripts/answer-for-step.sh" alpha Issue-7 improve --blocking
     _is 0 "$own"$'\t'a || { echo "$1" >&2; return 1; }
