@@ -24,7 +24,7 @@ CONTRACT="$REPO/docs/draft-dispatch-contract.md"
     '5\. \*\*Provenance header' \
     '6\. \*\*Finalization is the MAIN' \
     '7\. \*\*Generalization note' \
-    '8\. \*\*The whole register'; do
+    '8\. \*\*The pothole register'; do
     run grep -qE "$rule" "$CONTRACT"
     [ "$status" -eq 0 ] || { echo "contract missing rule: /$rule/" >&2; return 1; }
   done

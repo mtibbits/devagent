@@ -113,6 +113,9 @@ _tier_lines() { grep '^file\.sh: tier ' <<<"$stderr" || true; }
 }
 
 @test "tiers: no tiers.toml keeps the gate plan byte-identical (D7)" {
+  # #1105: a draft with no Dependencies block warns, which is not this test's subject.
+  printf '\n## Dependencies\nBlocked by: none\n' >> "$DRAFT"
+  fg_stamp idea "$DEVDOC"
   export DEVAGENT_PERMISSION_PUSH_MR=false
   _file
   [ "$status" -eq 4 ]

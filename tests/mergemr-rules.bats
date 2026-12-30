@@ -318,6 +318,39 @@ EOF2
     [ "$(_merges)" -eq 0 ]
 }
 
+@test "#1092 deps: a failed PR-state read waits before any issue-mrs or state-class call" {
+    _deps Issue-2 Issue-3; _dep_url Issue-3
+    echo 1 > "$STUB_DIR/mrstate.3.rc"
+    _run
+    _wait_is 7 "could not read Issue-3 PR state: stub: mr-state failed"
+    [ "$(_calls issue-mrs)" -eq 0 ]
+    devagent_refute_logged "state-class"
+}
+
+@test "#1092 deps: two failed PR-state reads wait on the first, with one mr-state call" {
+    _deps Issue-2 Issue-3; _dep_url Issue-2; _dep_url Issue-3
+    echo 1 > "$STUB_DIR/mrstate.2.rc"
+    echo 1 > "$STUB_DIR/mrstate.3.rc"
+    _run
+    _wait_is 7 "could not read Issue-2 PR state: stub: mr-state failed"
+    [ "$(_calls mr-state)" -eq 1 ]
+}
+
+@test "#1092 deps: a failed linked-PR batch names every dependency in it and reads no tracker" {
+    _deps Issue-2 Issue-3
+    STUB_IM_RC=1 run "$MM" "$TEST_PROJECT" </dev/null
+    _wait_is 7 "could not read Issue-2, Issue-3 linked PRs: stub: issue-mrs failed"
+    devagent_refute_logged "state-class"
+}
+
+@test "#1092 deps: two dependencies on a tracker without state-class wait on the first" {
+    _jira_tracker
+    _deps Issue-2 Issue-3
+    _run
+    _wait_is 7 "$JIRA_R7"
+    [ "$(grep -c 'state-class' "$DEVAGENT_STUB_LOG")" -eq 1 ]
+}
+
 @test "#885 deps: a dependency on a tracker without state-class and no mr_url waits with the remedy" {
     _jira_tracker
     _deps Issue-2

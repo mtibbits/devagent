@@ -39,8 +39,8 @@ names a source with no `backend`, STOP and report the key —
    Exit map (#559 — rc-precise, pinned by `tests/file.bats`): `0` filed ·
    `2` usage/bad `--target` · `3` draft or state problem (e.g. missing
    `draft.md`, already filed, stale `.pending`, no H1 title,
-   invalid `tiers.toml`, an operator question that is not done, backend
-   failure) · `4` `push_mr` gate closed (the plan lists the leak gate's causes) ·
+   invalid `tiers.toml`, a `## Dependencies` block that cannot be filed,
+   an operator question that is not done, backend failure) · `4` `push_mr` gate closed (the plan lists the leak gate's causes) ·
    `leak-held` refused by the leak gate, nothing created (the code is that id's row in
    `trust_exit_table`, `scripts/lib/refusals.sh`; the first line of the refusal
    starts `file.sh: leak-held:`. Without that line the code is the backend's own
@@ -132,6 +132,37 @@ names a source with no `backend`, STOP and report the key —
 
    Relay the lines and stop. Only the operator answers
    (`/devagent:answer <project> --capture <slug>`); then file again.
+
+   **Dependencies block (#1105).** After the question and tier checks and before
+   the permission gate, `file.sh` reads the draft's `## Dependencies` block, for
+   every target and with or without `--yes` or `--refile`. `Blocked by:` takes
+   `none` or a comma-separated list of `#12`, `owner/repo#12`, an issue URL, a
+   Jira key or `disk:12`; the optional `Not blocking:` takes the same forms, each
+   with a reason in parentheses. Only the exact heading `## Dependencies` is
+   read: under any other spelling the draft has no block.
+
+   A block that still holds the template's placeholder, or that is malformed,
+   stops the filing: exit 3, nothing created, no `.pending`, with the reader's
+   line and what to do:
+
+   ```
+   deps-block: line <n>: <what is wrong>
+   file.sh: capture <slug> was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue <slug>
+   ```
+
+   A `capture:<slug>` entry stops it too (until #1391); its first line is
+   `file.sh: draft.md line <n>: a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed`.
+   When the reader itself fails, the one line is
+   `file.sh: cannot check the ## Dependencies block (deps-block.py exit <rc>); nothing was filed`.
+   Relay the lines and stop.
+
+   A draft with no block, an epic's included, is filed, with
+   `file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies`
+   on stderr. To check a draft without filing it:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug <slug>
+   ```
 
    **Tier proposal (#1101).** When `Captures/<slug>/tiers.toml` exists
    (capture's *Propose model tiers* step writes it):

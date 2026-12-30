@@ -70,14 +70,17 @@ informational; a `? behind-count undetermined` line says why.
 
 ## Potholes considered
 
-Start with one line that says what was read (#1355), at the start of its line:
+Start with one line that says how the register was checked (#1355), at the start
+of its line:
+`Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>`,
 `Pothole register: read whole, <N> entries` or, with the matches below headed
 `Matches (incomplete):`, `Pothole register: not read whole: <reason>`.
 
 Which register triggers (the resolved `potholes` template, #286) MATCH this
-issue: one line each, trigger → the mitigation the plan adopts → its task. The
-triggers reviewed and marked N/A go on ONE line of source ids; do not restate
-register entries. `(none matched)` if the register has no relevant trigger. The
+issue: one line each, trigger → the mitigation the plan adopts → its task. After
+a whole read of your own, the triggers reviewed and marked N/A go on ONE line of
+source ids. After a match list no N/A ids: the register line stands for them. Do
+not restate register entries. `(none matched)` if the register has no relevant trigger. The
 improve step treats a matching-but-unlisted trigger as a finding, so keep this
 honest.
 

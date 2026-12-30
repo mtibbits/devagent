@@ -6,6 +6,10 @@
 #                                            record A depends on B (#1098: a bare
 #                                            number names the default source's issue
 #                                            when no dir exists)
+#   depends.sh [--project P] check <issue> [--origin|--fork]
+#                                            is each dependency of <issue> satisfied?
+#                                            (#1092: rule 7 of the merge step, read-only;
+#                                            rows and exits in commands/depends.md)
 #   depends.sh [--project P] list            print graph
 #
 # Project resolution: --project flag wins; otherwise tries
@@ -31,10 +35,12 @@ usage() {
   cat <<'EOF' >&2
 Usage:
   /devagent:depends [--project P] <A> [--origin|--fork] on <B> [--origin|--fork]
+  /devagent:depends [--project P] check <issue> [--origin|--fork]
   /devagent:depends [--project P] list
 
 Examples:
   /devagent:depends --project volk Issue-676 on Issue-Fork-12
+  /devagent:depends check Issue-676
   /devagent:depends list
 EOF
   exit 2
@@ -69,8 +75,43 @@ if [ "${ARGS[0]}" = "list" ]; then
   exit 0
 fi
 
-# #1098: an optional source flag right after each side (a bare number only).
+# #1098: an optional source flag right after an issue (a bare number only).
 _is_src_flag() { [ "$1" = --origin ] || [ "$1" = --fork ]; }
+
+# #1092: `check`. Usage is settled first, since the trust check can make a call.
+if [ "${ARGS[0]}" = "check" ]; then
+  if [ "${#ARGS[@]}" -lt 2 ] || [ "${#ARGS[@]}" -gt 3 ]; then usage; fi
+  if [ "${#ARGS[@]}" -eq 3 ] && ! _is_src_flag "${ARGS[2]}"; then usage; fi
+  config_is_project "${PROJECT}" || die "unknown project '${PROJECT}'"
+  if ! issue_token_class "${PROJECT}" "${ARGS[1]}"; then
+    printf 'depends: %s\n' "$IRES_ERR" >&2
+    exit 2
+  fi
+  case "$IRES_CLASS:${#ARGS[@]}" in
+    digits:*|full:2) ;;
+    *) printf 'depends: expected "check <issue>" got: %s\n' "${ARGS[*]}" >&2; usage ;;
+  esac
+  # shellcheck source=/dev/null
+  for lib in ci transition; do . "${SCRIPT_DIR}/lib/$lib.sh"; done
+# At column 0: the entry-point censuses grep for these calls anchored. The marker-only
+# guard is deliberate: in trust scope quarantine_guard can re-apply the label and write
+# the marker, and this verb only reads.
+trust_entry_check "depends" "$PROJECT"
+issue_resolve_or_exit "depends" "$PROJECT" "" "${ARGS[1]}" "${ARGS[2]:-}" default strict
+quarantine_guard_dir "depends" "$(issue_dir_for "$PROJECT" "$IRES_ID" 2>/dev/null || true)"
+  # A graph file it cannot read must not pass for one with no dependencies.
+  graph="$(depends_graph_problem "${PROJECT}" "$IRES_ID")"
+  [ -z "$graph" ] || die "$graph"
+  depends_decide "${PROJECT}" "$IRES_ID"
+  rc=0
+  for dep in "${DEPS_ORDER[@]+"${DEPS_ORDER[@]}"}"; do
+    [ "${DEPS_STATUS[$dep]}" = satisfied ] || rc=3
+    # a tab inside a reason would add a field; the reads have deleted every CR
+    printf '%s\t%s\t%s\n' "$dep" "${DEPS_STATUS[$dep]}" "${DEPS_REASON[$dep]//$'\t'/ }"
+  done
+  exit "$rc"
+fi
+
 A="${ARGS[0]}" AF="" B="" BF="" i=1
 if [ "${#ARGS[@]}" -gt 1 ] && _is_src_flag "${ARGS[1]}"; then AF="${ARGS[1]}"; i=2; fi
 if [ "${#ARGS[@]}" -gt $((i + 1)) ] && [ "${ARGS[$i]}" = "on" ]; then

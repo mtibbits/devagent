@@ -30,6 +30,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/matcher-only-guard.sh\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionStart": [

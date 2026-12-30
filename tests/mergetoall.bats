@@ -414,6 +414,29 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
 }
 
+@test "#843 a bad DEVAGENT_FETCH_TIMEOUT stops mergetoall before the CI read" {
+    git -c init.defaultBranch=main init -q --bare "$DEVAGENT_TMP/o843.git"
+    ( cd "$SOURCE_DIR" && git remote add origin "$DEVAGENT_TMP/o843.git" && git push -q origin main )
+    _ci_mta pending
+    local tip; tip="$(_all_prs_tip)"
+    DEVAGENT_FETCH_TIMEOUT=abc run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"DEVAGENT_FETCH_TIMEOUT must be a positive integer (seconds), got 'abc'"* ]]
+    [ ! -e "$GH_STUB_PR_CHECKS_LOG" ]
+    [ "$(_all_prs_tip)" = "$tip" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1       # control: it does read CI
+    [ -e "$GH_STUB_PR_CHECKS_LOG" ]
+}
+
+@test "#843 a bad DEVAGENT_FETCH_TIMEOUT does not stop a mergetoall that fetches nothing" {
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.default_baseline" main
+    _ci_mta green
+    DEVAGENT_FETCH_TIMEOUT=abc run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+}
+
 # _done_to_19: every row before 19 done, so step 19 is current.
 _done_to_19() {
     local s

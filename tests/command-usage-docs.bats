@@ -73,6 +73,40 @@ C="$REPO/commands"
   done
 }
 
+# --- #1092: a downstream tool parses `depends.sh check`, so its page is the contract.
+@test "#1092 depends.md documents check: rows, reasons, exits and the read bound" {
+  local doc lib want p bad=""
+  doc="$(awk '/^## check$/ { on = 1; next } /^## / { on = 0 } on' "$C/depends.md" | _flat)"
+  lib="$(grep -vE '^[[:space:]]*#' "$REPO/scripts/lib/depends.sh")"
+  for want in '/devagent:depends [--project P] check <issue> [--origin|--fork]' \
+      '`<dep><TAB><status><TAB><reason>`' '`satisfied`' '`waiting`' '`unknown`' \
+      '`PR open`' '`PR closed unmerged`' '`open, no PR`' '`closed: <why>`' \
+      '`could not read <dep> PR state: <err>`' \
+      "\`could not read <dep> PR state: unrecognised mr-state output '<out>'\`" \
+      '`could not read <dep> PR state: the state file cannot be read`' \
+      '`could not read <dep> PR state: not a valid issue id`' \
+      '`could not read <dep>[, <dep>…] linked PRs: <err>`' \
+      '`could not read <dep> tracker state: <err>`' \
+      '`could not read <dep> tracker state: no issue tracker configured`' \
+      '`could not read <dep> tracker state: unrecognised state-class output`' \
+      '`cannot read <dep> tracker state on <backend>`' \
+      '`dependencies are not decided on the <backend> code backend`' \
+      '`DEVAGENT_MERGEMR_READ_SECS` (default 20 s)' 'one after another' 'writes nothing' \
+      '| 0 |' '| 1 |' '| 2 |' '| 3 |' '| 9 |' '| 10 |' '| 11 |' '| 15 |'; do
+    [[ "$doc" == *"$want"* ]] || bad+=" [doc: $want]"
+  done
+  # the example's satisfied row ends in a TAB, which an editor can strip unseen
+  grep -qxF $'Issue-101\tsatisfied\t' "$C/depends.md" || bad+=" [doc: the example's trailing TAB]"
+  # the fixed part of each reason is the script's own text
+  for p in 'PR open' 'PR closed unmerged' 'open, no PR' 'closed: ' ' PR state: ' \
+      "unrecognised mr-state output '" 'the state file cannot be read' 'not a valid issue id' ' linked PRs: ' \
+      ' tracker state: ' 'no issue tracker configured' 'unrecognised state-class output' \
+      ' tracker state on ' 'dependencies are not decided on the ' ' code backend'; do
+    [[ "$lib" == *"$p"* ]] || bad+=" [lib: $p]"
+  done
+  [ -z "$bad" ] || { echo "missing:$bad" >&2; return 1; }
+}
+
 # --- #782: the next skill tells the model not to wait on CI ---------------------
 @test "#782 next skill carries the no-polling rule" {
   F="$REPO/skills/next/SKILL.md"

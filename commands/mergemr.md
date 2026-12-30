@@ -96,7 +96,9 @@ answers decides; an `Issue-Fork-N` dependency reads `issue_source_fork`,
 any other `issue_source`:
 
 1. its recorded PR (`[context.<dep>].mr_url`), via `mr-state`: merged is
-   satisfied; open or draft waits `PR open`; closed waits `PR closed unmerged`;
+   satisfied; open or draft waits `PR open`; closed waits `PR closed unmerged`.
+   A recorded name that is no valid issue id waits here until the dependency
+   file is corrected, and no tracker is asked;
 2. its linked PRs, one `issue-mrs` call per tracker repo (a GitHub tracker
    only): merged is satisfied; open or draft waits `PR open`; none, or only
    closed-unmerged PRs, falls through;
@@ -107,6 +109,7 @@ any other `issue_source`:
 
 A dependency is readable only with a GitHub tracker or a recorded `mr_url`;
 on any other tracker (no `state-class`) the step waits and names the remedy.
+`/devagent:depends check <issue>` gives the same answer without this step.
 
 ## Merge gates (rule gate)
 
@@ -313,7 +316,8 @@ and mark this step [x] with /devagent:checklist-mark`.
   CI verdict, because merging is a stronger act than reporting.
 - `DEVAGENT_MERGEMR_READ_SECS` (20): the bound on the PR read, the re-read
   after a merge, each dependency read and rule 14's behind read. Dependency reads (rule 7) run on
-  every re-check of a waiting row, whatever `merge_mr` says.
+  every re-check of a waiting row, whatever `merge_mr` says. It also bounds
+  each read of `/devagent:depends check`.
 - `DEVAGENT_MERGEMR_MERGE_SECS` (30): the bound on the merge call and on the
   auto-merge disable.
 - `DEVAGENT_CI_GRACE_SECS` (120): #782's grace before "no checks" counts, and
