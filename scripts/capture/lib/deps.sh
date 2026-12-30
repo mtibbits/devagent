@@ -42,3 +42,49 @@ deps_check() {
     }
   done <<<"${DEPS_ROWS}"
 }
+
+# deps_render <draft> <slug> <backend> <repo> <out> [--links]: write the body to file
+# (#1390) to <out>. Returns the reader's exit, 0 when <out> is good. Its stderr is
+# dropped: the block was checked before, so all it could hold is a traceback.
+deps_render() {
+  local draft="$1" out="$5" rc=0
+  local -a target=(--backend "${3,,}" --slug "$2")
+  [[ -z "$4" ]] || target+=(--repo "$4")
+  shift 5
+  python3 "${BASH_SOURCE[0]%/*}/../../lib/deps-block.py" render "${draft}" "${target[@]}" "$@" >"${out}" 2>/dev/null || rc=$?
+  return "${rc}"
+}
+
+# deps_link_all <backend-script> <repo> <issue> <slug> <filed.toml> <N>...: write
+# one native link per <N>, which blocks <issue> (#1390), save each state in
+# <filed.toml> and print one line per link on stderr. SETTER-GLOBAL:
+# DEPS_LINKS_OPEN, how many the file still holds as pending or failed. Always
+# returns 0: the issue exists, whatever became of its links.
+# shellcheck disable=SC2034  # the global is the callers'
+deps_link_all() {
+  local script="$1" repo="$2" issue="$3" slug="$4" filed="$5" n rc state more
+  local retry="file.sh --links-only --slug ${slug}"
+  shift 5
+  DEPS_LINKS_OPEN=0
+  for n in "$@"; do
+    rc=0
+    "${script}" link-blocked-by "${repo}" "${issue}" "${n}" </dev/null >/dev/null || rc=$?
+    more="; add this line to the issue by hand: Blocked by: #${n}"
+    case "${rc}" in
+      0) state=linked more="" ;;
+      2 | 78) state="refused (unsupported)" ;;
+      3) state="refused (permission denied)" ;;
+      *)
+        state="failed (exit ${rc})"
+        more="; retry with ${retry}; if it fails the same way again, the cause will not pass by itself: fix it, or add this line to the issue by hand: Blocked by: #${n}"
+        ;;
+    esac
+    if ! python3 "${BASH_SOURCE[0]%/*}/../../lib/deps-block.py" links set "${filed}" "${n}" "${state}"; then
+      more=", but filed.toml was not updated; check that it can be written, then run ${retry}"
+      DEPS_LINKS_OPEN=$((DEPS_LINKS_OPEN + 1))
+    elif [[ "${state}" == failed* ]]; then
+      DEPS_LINKS_OPEN=$((DEPS_LINKS_OPEN + 1))
+    fi
+    echo "file.sh: link #${n}: ${state}${more}" >&2
+  done
+}

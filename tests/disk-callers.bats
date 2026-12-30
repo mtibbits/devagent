@@ -283,7 +283,28 @@ _file_disk() {
   printf '\n## Dependencies\nBlocked by: disk:5\n' >> "$cap/draft.md"
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
-  grep -qx 'Blocked by: disk:5' "$FOLDER/1.md"
+  grep -qx 'blocked_by: 5' "$FOLDER/1.md"
+  run grep -c 'Blocked by' "$FOLDER/1.md"
+  [ "$output" = 0 ]
+}
+
+@test "disk: the same draft links on disk" {
+  _file_disk
+  unset DEVAGENT_ISSUE_BACKEND_DIR
+  local cap="$DEVDOC/Captures/idea"
+  printf '\n## Dependencies\nBlocked by: #1042, mtibbits/gantry#83\n' >> "$cap/draft.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
+  [ "$output" = "disk:1" ]
+  [ "$stderr" = 'file.sh: link #1042: linked' ] || { echo "$stderr" >&2; false; }
+  grep -qx 'blocked_by: 1042' "$FOLDER/1.md"
+  grep -qxF 'Blocked by (not linked): mtibbits/gantry#83' "$FOLDER/1.md"
+  grep -qx 'repo = "disk"' "$cap/filed.toml"
+  grep -qx '"1042" = "linked"' "$cap/filed.toml"
+  [ ! -e "$cap/gate.log" ]
+  run --separate-stderr "$PLUGIN_ROOT/scripts/issue/disk.sh" issue-list "$FOLDER"
+  [ "$(jq -c .blocked_by <<<"$output")" = '["disk:1042"]' ]
+  _no_mark_in "$cap"
 }
 
 # #968: the leak gate is skipped where push_mr is: this plugin's own disk.sh.

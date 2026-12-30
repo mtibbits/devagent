@@ -3,7 +3,8 @@
 # Honors the push_mr permission gate (spec §8); with commit_devdoc (#1055) it
 # commits the filed capture's folder alone to devDoc, best effort. A capture
 # with an operator question that is not done is not filed (#965), and neither is
-# one whose Dependencies block cannot be read as it stands (#1105).
+# one whose Dependencies block cannot be read as it stands (#1105). Same-repo
+# "Blocked by:" entries become native links of the new issue (#1390).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,6 +53,12 @@ The draft's "## Dependencies" block is read before the permission gate, with or
 without --yes and --refile. A placeholder, a malformed block or a capture: entry
 is not filed: exit 3, with the line and the reason. A draft with no such block is
 filed with one warning. Check it first with deps.sh check --slug <slug>.
+
+On GitHub and disk, with no trust policy on the host, each "Blocked by:" entry of
+the repo filed to becomes a native link after the issue exists, when the account
+may write it (TRIAGE or above on GitHub). Every other entry is filed as text,
+"Blocked by (not linked): ...". draft.md is never changed. filed.toml keeps each
+link's state under [blocked_by]; a link that fails leaves the issue filed, exit 0.
 
 Permission gate: DEVAGENT_PERMISSION_PUSH_MR=true|false
   false (default) → must pass --yes to proceed
@@ -394,10 +401,10 @@ case "${TARGET}" in
   fork)   repo="${DEVAGENT_REPO_FORK:-}" ;;
 esac
 
-# #1105: the draft's Dependencies block, for every target, before any gate: what
-# is filed is draft.md as it stands, so a block that would be read wrong, or not
-# at all, stops the filing here. The reader's lines quote nothing of the draft,
-# which the leak gate has not read yet.
+# #1105: the draft's Dependencies block, for every target, before any gate: the
+# filed body is made from draft.md as it stands, so a block that would be read
+# wrong, or not at all, stops the filing here. The reader's lines quote nothing
+# of the draft, which the leak gate has not read yet.
 _drc=0
 deps_check file.sh "${draft}" "${SLUG}" "${backend}" "${repo}" || _drc=$?
 case "${_drc}" in
@@ -410,6 +417,18 @@ case "${_drc}" in
     ;;
   *) echo "${DEPS_ERR}; nothing was filed" >&2; exit 3 ;;
 esac
+
+# #1390: what the block asks of the filing. _links: the numbers of the "Blocked
+# by:" entries that are issues of the repo filed to, where the tracker can hold a
+# native link and no trust policy is on the host. _render: the block states
+# something, so the filed body differs from the draft.
+_links=(); _render=0
+while IFS=$'\t' read -r _side _form _ _ _same _number; do
+  [[ -n "${_side}" && "${_form}" != none ]] || continue
+  _render=1
+  [[ "${_side}" != blocked || "${_same}" != 1 ]] || _links+=("${_number}")
+done <<<"${DEPS_ROWS}"
+[[ "${TRUST_HOST:-0}" != 1 && ("${_shape}" == github || "${_shape}" == disk) ]] || _links=()
 
 gate="${DEVAGENT_PERMISSION_PUSH_MR:-false}"
 if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
@@ -425,6 +444,12 @@ if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
     fi
     _labels_line="  labels:  ${_l}
 "
+  fi
+  # #1390: the approval covers the link writes too, so the plan names them.
+  _links_line=""
+  if [[ "${#_links[@]}" -gt 0 ]]; then
+    printf -v _links_line ', #%s' "${_links[@]}"
+    _links_line="  links:   ${_links_line#, } (blocked-by, if the account may write them)"$'\n'
   fi
   # #968: what the leak gate would refuse, so the operator sees it before --yes.
   # Nothing is recorded and no gate.log is written; the exit stays 4.
@@ -460,7 +485,7 @@ Plan:
   repo:    ${repo:-<not set>}
   title:   $(head -n1 "${draft}" | sed 's/^# *//')
   body:    ${draft}
-${_labels_line}${_leak_lines}
+${_links_line}${_labels_line}${_leak_lines}
 ${_remedy}
 EOF
   exit 4
@@ -476,9 +501,10 @@ backend_script="${DEVAGENT_ISSUE_BACKEND_DIR:?DEVAGENT_ISSUE_BACKEND_DIR not set
 
 # #968: the leak gate, before the first call that sends anything and before
 # .pending. It is skipped exactly where push_mr is: this plugin's own disk.sh
-# sends nothing off the machine. The draft and the script are the ones `create`
-# gets below. The log is written before the create, so an override that cannot
-# be recorded does not file.
+# sends nothing off the machine. The script is the one `create` runs below, and
+# the body it gets says nothing that this draft does not (#1390). The log is
+# written before the create, so an override that cannot be recorded does not
+# file.
 if [[ "${gate_exempt}" -ne 1 ]]; then
   leak_gate "${backend}" "${repo}" "${backend_script}"
   _standing=(); _overrode=()
@@ -532,13 +558,51 @@ for _cls in thinking checking; do
   printf -v "_tier_out_${_cls}" '%s' "${_out}"
 done
 
+# #1390: may the account write the links? Asked last and at most once, and only
+# when an entry could use it. All or nothing: without a yes every entry is filed
+# as text, so none is ever stated nowhere.
+if [[ "${#_links[@]}" -gt 0 && "${_shape}" == github ]]; then
+  _word="$("${backend_script}" viewer-permission "${repo}" </dev/null)" || _word=""
+  case "${_word}" in
+    TRIAGE | WRITE | MAINTAIN | ADMIN) ;;
+    *)
+      _links=()
+      if [[ "${_word}" =~ ^[A-Z]{1,20}$ ]]; then
+        echo "file.sh: links: the account's permission on ${repo} is ${_word}, so every dependency stays as text" >&2
+      else
+        echo "file.sh: links: the account's permission on ${repo} could not be read, so every dependency stays as text" >&2
+      fi ;;
+  esac
+fi
+
+# #1390: the body to file. draft.md itself when its block states nothing, else a
+# rendered copy, which goes as soon as `create` returns; the trap is a backstop.
+body="${draft}" _body_tmp=""
+if [[ "${_render}" -eq 1 ]]; then
+  _body_tmp="$(mktemp "${TMPDIR:-/tmp}/devagent-body.XXXXXX")" || {
+    echo "file.sh: cannot write the issue body (no temporary file); nothing was filed" >&2
+    exit 3
+  }
+  trap 'rm -f -- "${_body_tmp}"' EXIT
+  _rc=0
+  _render_args=("${draft}" "${SLUG}" "${backend}" "${repo}" "${_body_tmp}")
+  [[ "${#_links[@]}" -eq 0 ]] || _render_args+=(--links)
+  deps_render "${_render_args[@]}" || _rc=$?
+  [[ "${_rc}" -eq 0 ]] || {
+    echo "file.sh: cannot write the issue body (deps-block.py exit ${_rc}); nothing was filed" >&2
+    exit 3
+  }
+  body="${_body_tmp}"
+fi
+
 # #113: mark the create→filed.toml window. If the script dies after the remote
 # create but before filed.toml is written, this marker survives and blocks a
 # duplicate re-file (see the guard above). Cleared once filed.toml is written.
 : >"${pending}"
 
 _rc=0
-issue_num="$("${backend_script}" create "${repo}" "${title}" "${draft}" ${_label_args[@]+"${_label_args[@]}"})" || _rc=$?
+issue_num="$("${backend_script}" create "${repo}" "${title}" "${body}" ${_label_args[@]+"${_label_args[@]}"})" || _rc=$?
+[[ -z "${_body_tmp}" ]] || rm -f -- "${_body_tmp}"
 if [[ "${_rc}" -ne 0 ]]; then
   [[ "${is_disk}" -eq 1 ]] || exit "${_rc}"
   # #1009: disk.sh exits 1 or 2 only when it wrote no issue file (a folder
@@ -584,7 +648,16 @@ case "${_shape}" in
   jira)   url="${DEVAGENT_JIRA_BASE:-https://jira.example}/browse/${issue_num}" ;;
   *)      url="https://github.com/${repo}/issues/${issue_num}" ;;
 esac
+_link_repo="${repo}"
 repo="$(issue_repo_label "${backend}" "${repo}")"   # filed.toml names a disk repo `disk`
+
+# #1390: every link starts pending, in the same write as the issue's number, so a
+# kill from here on leaves a record of what is left to link.
+_links_table=""
+if [[ "${#_links[@]}" -gt 0 ]]; then
+  _links_table=$'\n\n[blocked_by]'
+  for _number in "${_links[@]}"; do _links_table+=$'\n'"\"${_number}\" = \"pending\""; done
+fi
 
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 cat >"${filed}" <<TOML
@@ -594,7 +667,7 @@ url = "${url}"
 repo = "${repo}"
 target = "${TARGET}"
 backend = "${backend}"
-filed_at = "${now}"
+filed_at = "${now}"${_links_table}
 TOML
 
 # #113: filing committed — clear the in-flight marker. #968: and what a review
@@ -609,6 +682,11 @@ for _cls in thinking checking; do
 done
 
 printf '%s\n' "${url}"
+
+# #1390: the links, after the URL, so a kill among them does not lose it.
+[[ "${#_links[@]}" -eq 0 ]] || \
+  deps_link_all "${backend_script}" "${_link_repo}" "${issue_num}" "${SLUG}" "${filed}" "${_links[@]}"
+rm -f -- "${cap_dir}/.filed.toml.tmp"   # what a killed state write left; the commit takes the folder
 
 # #1055: commit the filed capture's folder alone, AFTER the URL is on stdout (a
 # kill during the bounded lock wait loses only this commit). The gate is the

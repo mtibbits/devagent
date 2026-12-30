@@ -3,8 +3,9 @@
 # tests/file-links.bats — #1105: scripts/capture/file.sh reads the Dependencies block
 # of draft.md before the permission gate. A block it cannot file stops the filing,
 # exit 3, with nothing created and nothing left behind; a draft with no block files
-# with one warning; a good block is filed as written. What the reader accepts and
-# refuses is tests/deps-block.bats; the real disk backend is in tests/disk-callers.bats.
+# with one warning. #1390: a good block's same-repo blockers become native links and
+# the rest is filed as text. What the reader accepts, refuses and renders is
+# tests/deps-block.bats; the real disk backend is in tests/disk-callers.bats.
 # shellcheck disable=SC2154  # $stderr is set by run --separate-stderr
 
 bats_require_minimum_version 1.5.0
@@ -22,17 +23,30 @@ setup() {
   fg_config
 
   # The tracker: each call is one line in STUB_LOG, and the body of a create is kept.
+  # The account's permission is STUB_PERM (WRITE; "fail" fails the read); the link to
+  # <N> succeeds unless LINKS/<N> holds an exit code, or "kill", which kills file.sh.
   STUB_DIR="$BATS_TEST_TMPDIR/issue"
   STUB_LOG="$BATS_TEST_TMPDIR/backend.log"
   BODY="$BATS_TEST_TMPDIR/body.md"
-  mkdir -p "$STUB_DIR"
+  LINKS="$BATS_TEST_TMPDIR/links"
+  mkdir -p "$STUB_DIR" "$LINKS"
   cat > "$STUB_DIR/github.sh" <<EOF
 #!/usr/bin/env bash
 line=""; for a in "\$@"; do line+="[\$a] "; done
 printf '%s\n' "\${line% }" >> "$STUB_LOG"
-[ "\$1" = create ] || exit 2
-cp "\$4" "$BODY"
-echo 7
+case "\$1" in
+  create) cp "\$4" "$BODY"; echo "\${STUB_ID:-7}" ;;
+  viewer-permission)
+    [ "\${STUB_PERM-WRITE}" != fail ] || { echo 'stub: HTTP 502' >&2; exit 1; }
+    printf '%s\n' "\${STUB_PERM-WRITE}" ;;
+  link-blocked-by)
+    [ -e "$LINKS/\$4" ] || exit 0
+    rc="\$(cat "$LINKS/\$4")"
+    [ "\$rc" != kill ] || { kill -9 "\$PPID"; exit 0; }
+    echo "stub: link \$4 exits \$rc" >&2
+    exit "\$rc" ;;
+  *) exit 2 ;;
+esac
 EOF
   chmod +x "$STUB_DIR/github.sh"
   export DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_ISSUE_BACKEND_DIR="$STUB_DIR" DEVAGENT_PERMISSION_PUSH_MR=true
@@ -137,12 +151,62 @@ $TAIL"
   [ "$(cat "$CAP/filed.toml")" = 'issue_num = "3"' ]
 }
 
-@test "a valid block is filed as written" {
+# _go <block line>...: draft these lines, review them and file.
+_go() {
+  rm -f "$STUB_LOG" "$BODY" "$CAP/filed.toml"
+  _draft "$@"
+  _reviewed
+  _file
+}
+
+# _ok: filed, with the URL alone on stdout and the draft as it was.
+_ok() {
+  [ "$status" -eq 0 ] || { echo "status $status: $stderr"; return 1; }
+  [ "$output" = "${1:-https://github.com/o/r/issues/7}" ] || { echo "stdout: $output"; return 1; }
+  cmp "$CAP/draft.md" "$BATS_TEST_TMPDIR/before.md"
+  [ ! -e "$CAP/.pending" ]
+}
+
+# _body [<line>...]: the filed body is the draft with its block in these words.
+_body() {
+  [ "$#" -eq 0 ] || set -- "$@" ''
+  printf '%s\n' '# A captured idea' '' "$@" '## Source' 'A chat.' | diff - "$BODY"
+}
+
+# _log <line>...: the backend calls, in order; the body file's path reads BODY.
+_log() {
+  printf '%s\n' "$@" | diff - <(sed -E 's/^(\[create\] .*) \[[^]]*\]$/\1 [BODY]/' "$STUB_LOG")
+}
+
+# _states <line>...: the [blocked_by] table of filed.toml.
+_states() { printf '%s\n' "$@" | diff - <(sed '1,/^\[blocked_by\]$/d' "$CAP/filed.toml"); }
+
+# _lines <line>...: stderr, without the leak gate's own lines.
+_lines() { printf '%s\n' "$@" | diff - <(grep -v '^post-gate: ' <<<"$stderr"); }
+
+# _shim <words>: a python3 that fails when its arguments hold <words>.
+_shim() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '%s\n' '#!/usr/bin/env bash' "case \"\$*\" in *'$1'*) exit 1 ;; esac" \
+    "exec \"$(command -v python3)\" \"\$@\"" > "$BATS_TEST_TMPDIR/bin/python3"
+  chmod +x "$BATS_TEST_TMPDIR/bin/python3"
+}
+
+READ1='[viewer-permission] [o/r]'
+CREATE='[create] [o/r] [A captured idea] [BODY]'
+HAND='add this line to the issue by hand: Blocked by:'
+RETRY='retry with file.sh --links-only --slug idea; if it fails the same way again, the cause will not pass by itself: fix it, or'
+
+@test "a valid block is filed as text and links" {
   _draft '## Dependencies' 'Blocked by: #12, owner/repo#13,' '  https://github.com/x/y/issues/14, PROJ-15, disk:16' \
     'Not blocking: #17 (shares the parser, either order works), PROJ-18 (background)'
   _reviewed
   _file
-  _filed
+  _ok
+  _body '## Dependencies' \
+    'Blocked by (not linked): owner/repo#13, https://github.com/x/y/issues/14, PROJ-15, disk:16' '' \
+    '## Related' 'Not blocking: #17 (shares the parser, either order works), PROJ-18 (background)'
+  _log "$READ1" "$CREATE" '[link-blocked-by] [o/r] [7] [12]'
   [[ "$stderr" != *Dependencies* ]]
   [[ "$stderr" != *deps-block* ]]
 }
@@ -187,4 +251,207 @@ $TAIL"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" _file
   _stopped 'file.sh: cannot check the ## Dependencies block (deps-block.py exit 1); nothing was filed'
   [ ! -e "$CAP/filed.toml" ]
+}
+
+# ---------------------------------------------------------------- native links (#1390)
+
+@test "links: a same-repo blocker is linked and the cross-repo one stays as text" {
+  _go '## Dependencies' 'Blocked by: #1042, mtibbits/gantry#83'
+  _ok
+  _body '## Dependencies' 'Blocked by (not linked): mtibbits/gantry#83'
+  _log "$READ1" "$CREATE" '[link-blocked-by] [o/r] [7] [1042]'
+  _states '"1042" = "linked"'
+  _lines 'file.sh: link #1042: linked'
+}
+
+@test "links: READ, an unknown word, no word and a failed lookup keep every entry as text" {
+  local word n=0 said
+  for word in READ NONE '' fail 'WRITE X'; do
+    n=$((n + 1))
+    STUB_PERM="$word" _go '## Dependencies' 'Blocked by: #1042, x/y#83'
+    _ok
+    _body '## Dependencies' 'Blocked by (not linked): #1042, x/y#83'
+    _log "$READ1" "$CREATE"
+    case "$word" in
+      READ | NONE) said="is $word" ;;
+      *) said='could not be read' ;;
+    esac
+    [ "$(tail -n 1 <<<"$stderr")" = "file.sh: links: the account's permission on o/r $said, so every dependency stays as text" ] \
+      || { echo "leg $n: $stderr"; return 1; }
+    run grep -c blocked_by "$CAP/filed.toml"
+    [ "$output" = 0 ]
+  done
+  for word in TRIAGE WRITE MAINTAIN ADMIN; do
+    n=$((n + 1))
+    STUB_PERM="$word" _go '## Dependencies' 'Blocked by: #1042, x/y#83'
+    _ok
+    _states '"1042" = "linked"'
+  done
+  [ "$n" -eq 9 ]
+}
+
+@test "links: no read when no entry could use it" {
+  _go '## Dependencies' 'Blocked by: none'
+  _filed
+  _go '## Dependencies' 'Blocked by: x/y#83, PROJ-4' 'Not blocking: #9 (background)'
+  _ok
+  _body '## Dependencies' 'Blocked by (not linked): x/y#83, PROJ-4' '' '## Related' 'Not blocking: #9 (background)'
+  _log "$CREATE"
+}
+
+@test "links: gitlab, jira and a custom backend keep every entry as text" {
+  local b n=0 repo id url
+  while read -r b repo id url; do
+    n=$((n + 1))
+    cp "$STUB_DIR/github.sh" "$STUB_DIR/$b.sh"
+    export DEVAGENT_ISSUE_BACKEND="$b" DEVAGENT_REPO_ORIGIN="$repo" STUB_ID="$id"
+    rm -f "$STUB_LOG" "$CAP/filed.toml"
+    _draft '## Dependencies' 'Blocked by: #1042, x/y#83'
+    _reviewed
+    _file --yes   # no auto_post_owners entry can list a custom tracker
+    _ok "$url"
+    _body '## Dependencies' 'Blocked by (not linked): #1042, x/y#83'
+    [ "$(cut -d' ' -f1 "$STUB_LOG" | grep -vx '\[repo-owner\]\|\[whoami\]')" = '[create]' ] || { cat "$STUB_LOG"; return 1; }
+    run grep -c blocked_by "$CAP/filed.toml"
+    [ "$output" = 0 ]
+  done <<'LEGS'
+gitlab grp/r 7 https://gitlab.com/grp/r/-/issues/7
+jira ABC ABC-7 https://jira.example/browse/ABC-7
+acme t/x 7 https://github.com/t/x/issues/7
+LEGS
+  [ "$n" -eq 3 ]
+}
+
+@test "links: Not blocking moves under Related and draft.md is unchanged" {
+  local path
+  _go '## Dependencies' 'Blocked by: #1042' 'Not blocking: #9 (background)' '' '## Related' 'See the chat.'
+  _ok
+  _body '## Related' 'See the chat.' '' 'Not blocking: #9 (background)'
+  path="$(sed -nE 's/^\[create\] .* \[([^]]*)\]$/\1/p' "$STUB_LOG")"
+  [ -n "$path" ]
+  [ "$path" != "$CAP/draft.md" ]
+  [ ! -e "$path" ]
+}
+
+@test "links: a hostile repo part never reaches the backend" {
+  _go '## Dependencies' 'Blocked by: ../..#5, -x/y#6, #1042'
+  _ok
+  _body '## Dependencies' 'Blocked by (not linked): ../..#5, -x/y#6'
+  _log "$READ1" "$CREATE" '[link-blocked-by] [o/r] [7] [1042]'
+}
+
+@test "links: a failed write leaves the issue filed" {
+  echo 1 > "$LINKS/1042"
+  _go '## Dependencies' 'Blocked by: #1042, #1050'
+  _ok
+  _body
+  _log "$READ1" "$CREATE" '[link-blocked-by] [o/r] [7] [1042]' '[link-blocked-by] [o/r] [7] [1050]'
+  _states '"1042" = "failed (exit 1)"' '"1050" = "linked"'
+  grep -qxF "file.sh: link #1042: failed (exit 1); $RETRY $HAND #1042" <<<"$stderr" || { echo "$stderr"; return 1; }
+  grep -qxF 'file.sh: link #1050: linked' <<<"$stderr"
+  grep -qxF 'stub: link 1042 exits 1' <<<"$stderr"
+}
+
+@test "links: denied and unsupported are refused" {
+  echo 3 > "$LINKS/11"; echo 2 > "$LINKS/12"; echo 78 > "$LINKS/13"
+  _go '## Dependencies' 'Blocked by: #11, #12, #13'
+  _ok
+  _states '"11" = "refused (permission denied)"' '"12" = "refused (unsupported)"' '"13" = "refused (unsupported)"'
+  grep -qxF "file.sh: link #11: refused (permission denied); $HAND #11" <<<"$stderr" || { echo "$stderr"; return 1; }
+  grep -qxF "file.sh: link #12: refused (unsupported); $HAND #12" <<<"$stderr"
+  grep -qxF "file.sh: link #13: refused (unsupported); $HAND #13" <<<"$stderr"
+}
+
+@test "links: a kill at the first link leaves every link pending" {
+  export TMPDIR="$BATS_TEST_TMPDIR/tmp"
+  mkdir -p "$TMPDIR"
+  echo kill > "$LINKS/1042"
+  _go '## Dependencies' 'Blocked by: #1042, #1050'
+  [ "$status" -eq 137 ] || { echo "$status $stderr"; return 1; }
+  [ "$output" = "https://github.com/o/r/issues/7" ]
+  _states '"1042" = "pending"' '"1050" = "pending"'
+  [ ! -e "$CAP/.pending" ]
+
+  rm "$LINKS/1042"; echo kill > "$LINKS/1050"
+  _go '## Dependencies' 'Blocked by: #1042, #1050'
+  [ "$status" -eq 137 ]
+  _states '"1042" = "linked"' '"1050" = "pending"'
+  run find "$TMPDIR" -name 'devagent-body.*'
+  [ -z "$output" ] || { echo "$output"; return 1; }
+}
+
+@test "links: a state that cannot be saved is reported" {
+  _shim 'deps-block.py links set'
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _go '## Dependencies' 'Blocked by: #1042'
+  _ok
+  _states '"1042" = "pending"'
+  _lines 'file.sh: link #1042: linked, but filed.toml was not updated; check that it can be written, then run file.sh --links-only --slug idea'
+}
+
+@test "links: with no linkable entry filed.toml is as before" {
+  _go '## Dependencies' 'Blocked by: x/y#83'
+  _ok
+  printf '%s\n' '# Written by scripts/capture/file.sh' 'issue_num = "7"' 'url = "https://github.com/o/r/issues/7"' \
+    'repo = "o/r"' 'target = "origin"' 'backend = "github"' 'filed_at = "T"' \
+    | diff - <(sed 's/^filed_at = ".*"$/filed_at = "T"/' "$CAP/filed.toml")
+}
+
+@test "links: a refile replaces the old states" {
+  echo 1 > "$LINKS/1042"
+  _go '## Dependencies' 'Blocked by: #1042'
+  _states '"1042" = "failed (exit 1)"'
+  _draft '## Dependencies' 'Blocked by: #1050'
+  _reviewed
+  _file --refile
+  _ok
+  _states '"1050" = "linked"'
+}
+
+@test "links: a render that fails files nothing" {
+  _shim 'deps-block.py render'
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _go '## Dependencies' 'Blocked by: #1042'
+  [ "$status" -eq 3 ] || { echo "$status $stderr"; return 1; }
+  [ -z "$output" ]
+  _lines 'file.sh: cannot write the issue body (deps-block.py exit 1); nothing was filed'
+  _log "$READ1"
+  [ ! -e "$CAP/.pending" ]
+  [ ! -e "$CAP/filed.toml" ]
+}
+
+@test "links: the plugin's own github.sh links through gh" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cp "$PLUGIN_ROOT/tests/fixtures/gh-stub" "$BATS_TEST_TMPDIR/bin/gh"
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$PLUGIN_ROOT/scripts/issue" GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv" \
+    GH_STUB_VIEWER_PERMISSION=TRIAGE GH_STUB_CREATE_URL=https://github.com/o/r/issues/7 GH_STUB_CREATE_BODY="$BODY"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _go '## Dependencies' 'Blocked by: #1042, x/y#83'
+  _ok
+  _body '## Dependencies' 'Blocked by (not linked): x/y#83'
+  _states '"1042" = "linked"'
+  printf '%s\n' '[repo] [view] [github.com/o/r] [--json] [viewerPermission] GH_HOST=<unset>' \
+    '[issue] [edit] [7] [--repo] [github.com/o/r] [--add-blocked-by] [1042] GH_HOST=<unset>' | diff - "$GH_STUB_ARGV_LOG"
+}
+
+@test "links: the devDoc commit holds the final states" {
+  printf '%s\n' '' '[project.fl.permissions]' 'commit_devdoc = true' >> "$DA_HOME/config.toml"
+  git -C "$DEVDOC" init -q
+  git -C "$DEVDOC" config user.name t
+  git -C "$DEVDOC" config user.email t@example.com
+  : > "$CAP/.filed.toml.tmp"
+  _go '## Dependencies' 'Blocked by: #1042'
+  _ok
+  git -C "$DEVDOC" show HEAD:Captures/idea/filed.toml | grep -qx '"1042" = "linked"' || { echo "$stderr"; return 1; }
+  printf 'Captures/idea/%s\n' draft.md filed.toml gate.log redteam.md \
+    | diff - <(git -C "$DEVDOC" show --format= --name-only HEAD | sort)
+}
+
+@test "links: the exit-4 plan names the links" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  _go '## Dependencies' 'Blocked by: #1042, x/y#83, #1050'
+  [ "$status" -eq 4 ] || { echo "$status $stderr"; return 1; }
+  grep -qxF '  links:   #1042, #1050 (blocked-by, if the account may write them)' <<<"$stderr" || { echo "$stderr"; return 1; }
+  [ ! -e "$STUB_LOG" ]
+  _go '## Dependencies' 'Blocked by: x/y#83'
+  [ "$status" -eq 4 ]
+  [[ "$stderr" != *links:* ]]
 }

@@ -8,6 +8,7 @@
 #   GH_STUB_CASE   standard | nocomments | fail | noisy   (issue-view payload)
 #   GH_STUB_CREATE_URL   URL printed by `gh issue create` (default …/issues/85)
 #   GH_STUB_ARGS_LOG     if set, `gh issue create` appends its argv here (#89)
+#   GH_STUB_CREATE_BODY=<file>  `gh issue create` copies its --body-file here (#1390)
 #   GH_STUB_BODY_JSON     if set, issue-view body — a JSON-encoded STRING (#537)
 #   GH_STUB_COMMENTS_JSON if set, issue-view comments — a JSON array (#537)
 #   GH_STUB_LABELS_JSON   if set, issue-view labels — a JSON array (#561)
@@ -341,6 +342,13 @@ sub2="${2:-}"
 # `gh issue create` — preserve prior behavior (argv log, URL, fail case).
 if [ "$sub" = "issue" ] && [ "$sub2" = "create" ]; then
   [ -n "${GH_STUB_ARGS_LOG:-}" ] && printf '%s\n' "$*" >> "$GH_STUB_ARGS_LOG"
+  if [ -n "${GH_STUB_CREATE_BODY:-}" ]; then
+    _prev=""
+    for _a in "$@"; do
+      [ "$_prev" != --body-file ] || cp "$_a" "$GH_STUB_CREATE_BODY"
+      _prev="$_a"
+    done
+  fi
   case "${GH_STUB_CASE:-}" in
     fail) echo "stub-gh: simulated create failure" >&2; exit 1 ;;
     *)    printf '%s\n' "${GH_STUB_CREATE_URL:-https://github.com/gnuradio/volk/issues/85}" ;;
