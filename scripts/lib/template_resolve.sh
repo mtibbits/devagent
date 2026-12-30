@@ -33,6 +33,7 @@ DEVAGENT_TEMPLATE_KEYS=(
   redteam_issue_standard
   redteam_issue_full
   redteam_mr
+  redteam_post
   imPlan_template
   actualWork_template
   lessonsLearned_template

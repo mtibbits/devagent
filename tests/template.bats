@@ -327,3 +327,39 @@ seed_layers() {   # workflow + project layer files with a shared heading and one
     > "$T.want-err"
   cmp "$T.want-err" "$T.err" || { cat -A "$T.err"; false; }
 }
+
+# --- #1331: the post-review template ------------------------------------------
+
+@test "template: redteam_post's record passes the leak gate's review check (#1331)" {
+  # loaded here, not at the top: only this test needs the gate's fixture
+  load 'lib/bats-helpers'
+  load 'lib/post-gate-fixture'
+  local tmpl block n want
+  tmpl="$(env -u DEVAGENT_PLUGIN_TEMPLATES -u DEVAGENT_REPO_ROOT -u DEVAGENT_TEST_DEVDOC \
+    bash "${DEVAGENT_REPO_ROOT}/scripts/template.sh" --project "${DEVAGENT_TEST_PROJECT}" show redteam_post)"
+  # the lines the reviewer returns, as the template gives them: the one indented
+  # block. The session writes the hash line first (tracker-posts.md, 2 and 3).
+  block="$(sed -n 's/^    //p' <<<"$tmpl")"
+  [ "$(grep -c . <<<"$block")" -eq 3 ] || { echo "block: $block" >&2; false; }
+  pg_setup
+  pg_post
+  for n in 0 1; do
+    printf 'Reviewed-sha256: %s\n' "$("$PG" hash "$POST")" > "$RECORD"
+    sed -e 's/<Light|Standard>/Light/' -e "s/<N>/$n/" <<<"$block" >> "$RECORD"
+    if grep -q '<' "$RECORD"; then cat "$RECORD" >&2; false; fi
+    want=0
+    [ "$n" -eq 0 ] || want="$(pg_held)"
+    run "$PG" check review "${PG_COMMON[@]}" --record "$RECORD"
+    [ "$status" -eq "$want" ] || { echo "n=$n rc=$status: $output" >&2; false; }
+    [ "$n" -eq 0 ] || [[ "$output" == *"post-gate: review hold review-blocking"* ]]
+  done
+}
+
+@test "template: redteam_post states the tier and citation rules (#1331)" {
+  local flat
+  flat="$(tr -s '[:space:]' ' ' < "${DEVAGENT_REPO_ROOT}/templates/redteam_post.md")"
+  grep -qF '20 lines or fewer' <<<"$flat"
+  grep -qF '**Light**' <<<"$flat"
+  grep -qF '**Standard**' <<<"$flat"
+  grep -qF 'A claim with no citation is Blocking.' <<<"$flat"
+}

@@ -1069,6 +1069,20 @@ _ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1"
   [ -z "$output" ]
 }
 
+@test "redraft --held: a retire leaves a post's open question where it is" {
+  local before
+  _held_setup review
+  _ask review
+  sed -i 's|^analysis/2026-11-20-improve.md$|posts/01-comment.md|' "$D/questions/01-review.md"
+  before="$(sha256sum "$D/questions/01-review.md")"
+  _commit
+  _rd --held review
+  [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+  [ "$(sha256sum "$D/questions/01-review.md")" = "$before" ]
+  grep -qE 'review: run 1 retired, not recorded: ' "$CK"
+  run ! grep -q 'set aside' "$CK"
+}
+
 @test "#1315 redraft --held: a busy question lock, or an unfinished answer, is exit 1 with no entry and the report still adopted" {
   local before t="$BATS_TEST_TMPDIR/tree"
   _held_setup review

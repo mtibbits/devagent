@@ -100,7 +100,8 @@ quarantine code, or `operator-question`, relay its stderr and stop.
 `questions/<NN>-<step>.md` with a `Done:` line whose `Created:` is later than
 the log's last `revise:` entry (all of them when there is none). The door
 returns only the newest answer, so an older one that still holds is seen only
-in its record.
+in its record. A record whose `## Evidence` is a single `posts/<NN>-<kind>.md`
+path is a held post's: pass it over, as the door does.
 
 - An answer to the same condition on the same evidence stands: apply it, and
   do not ask. For one condition the newest answer counts.
@@ -441,6 +442,11 @@ Copy `<NN>` from that file name as it stands: it is already zero-padded, and a
 shortened number does not count. `<option>` is the door's second field, with
 `(none)` written `text`. Only the newest finished answer is ever returned: an
 older one is superseded, acted on or not.
+
+The door passes over a held post's question (#1331): its answer is
+`post.sh … --resume`'s to act on and to log. When the newest one is answered
+and waits, the door says so on stderr: run `--resume`
+(`tracker-posts.md`, "Entering a step").
 
 A step that asked about a capture draft reads the answer through the door's
 capture form (#965):
