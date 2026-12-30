@@ -445,6 +445,13 @@ $(_ask_block 02)"
   kill "$live" 2>/dev/null || true
   _is 0 ""
   [ -z "$stderr" ] || { echo "$stderr" >&2; false; }
+  # the sender recorded the post and ended before it removed its marker
+  post_reset
+  _seed 01 posted
+  _dead_marker 01
+  _resume
+  _is 0 ""
+  [ -z "$stderr" ] || { echo "$stderr" >&2; false; }
 }
 
 @test "resume: a used resend stays used when its log entry is lost" {
@@ -574,14 +581,24 @@ $(_ask_block 02)"
     || { echo "$stderr" >&2; false; }
   [ "$(_snap)" = "$before" ]
   [ "$(pg_gh_calls)" -eq 0 ]
+  # declined at an earlier step: the answer is that step's record
+  sed -i 's/^Step:.*/Step:        draft/' "$D/posts/01-comment.state"
+  mv "$D/questions/01-improve.md" "$D/questions/01-draft.md"
+  post_send
+  _is 0 "01 closed superseded"
+  [[ "$stderr" == *"the answer is in $D/questions/01-draft.md; read it" ]] || { echo "$stderr" >&2; false; }
   # the same text under a new record is a new post
   printf -- '- One word could go.\n' >> "$RECORD"
   sed -i 's/^### Recommended (0)$/### Recommended (1)/' "$RECORD"
   post_send
   _is 0 "02 posted $POST_URL"
+  # stderr names the answer it goes past
+  [[ "$stderr" == *"the operator wants another text than post 01's; the answer is in $D/questions/01-draft.md; read it
+post.sh: post 02 has the same text under another review record, and goes on"* ]] || { echo "$stderr" >&2; false; }
   # and from then on that post decides, under either record
   RECORD="$D/posts/01-comment.review.md" post_send
   _is 0 "02 posted unchanged"
+  [ -z "$stderr" ] || { echo "$stderr" >&2; false; }
   [ "$(post_posts)" -eq 1 ]
 }
 
@@ -609,6 +626,16 @@ $(_ask_block 02)"
   post_send
   _is 1 "01 held names-hit"
   [[ "$stderr" != *--resume* ]]
+  # nor for an edit of the current step: --resume leaves edits alone
+  post_reset
+  post_edit_texts
+  _seed 01 held
+  printf '%-13s%s\n' Cause: names-hit Base-sha256: "$("$PG" hash "$BASE")" >> "$D/posts/01-comment.state"
+  sed 's/^Kind:.*/Kind:        edit-body/' "$D/posts/01-comment.state" > "$D/posts/01-edit-body.state"
+  rm "$D"/posts/01-comment.*
+  post_edit
+  _is 1 "01 held names-hit"
+  [[ "$stderr" == *"held with no question"* && "$stderr" != *--resume* ]] || { echo "$stderr" >&2; false; }
 }
 
 @test "resume: posted-by-hand closes an unowned post unsent" {

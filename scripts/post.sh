@@ -272,11 +272,11 @@ _copy_in() {
 # the others, and _settle refuses it. A `superseded` post matches last, and only
 # with the review record it was held with: the operator asked for another text,
 # and a session that lost that answer would send the old one. A new record says
-# that the text was looked at again.
+# that the text was looked at again; declined then names that post, for stderr.
 declare -A _RANK=([posted]=1 [posted-by-hand]=2 [dropped]=3 [held]=4 [staged]=5 [superseded]=7)
 _same_post() {
   local f n st best=99 r
-  match=""
+  match="" declined=""
   [[ -d "$posts_dir" ]] || return 0
   for f in "$posts_dir"/*-"$kind".state; do
     [[ -f "$f" ]] || continue
@@ -291,7 +291,10 @@ _same_post() {
        && "$(stuck_header_value "$f" Target)" == "$target" \
        && "$(stuck_header_value "$f" Sha256)" == "$sha" \
        && "$(stuck_header_value "$f" Base-sha256)" == "$base_sha" ]] || continue
-    [[ "$st" != superseded ]] || cmp -s -- "$review" "$posts_dir/$n-$kind.review.md" || continue
+    if [[ "$st" == superseded ]] && ! cmp -s -- "$review" "$posts_dir/$n-$kind.review.md"; then
+      declined="$n"
+      continue
+    fi
     # The glob lists in name order, so the first of a rank is its lowest NN.
     if (( r < best )); then best="$r" match="$n"; fi
   done
@@ -559,15 +562,21 @@ _held_again() {
   exit "$LEAK_HELD"
 }
 
+# _declined <NN>: name on stderr the answer that asked for another text than post
+# <NN>'s.
+_declined() {
+  local f="$posts_dir/$1-$kind.state" qq
+  qq="$(stuck_header_value "$f" Question)"
+  echo "post.sh: the operator wants another text than $noun $1's${qq:+; the answer is in $issue_dir/questions/$qq-$(stuck_header_value "$f" Step).md; read it}" >&2
+}
+
 # _settle <state>: report a post that is not `staged`, and exit. A `superseded`
 # one gets --resume's line again: the step writes another text.
 _settle() {
-  local qq
   case "$1" in
     posted|posted-by-hand|dropped) _say "$nn $1 unchanged"; exit 0 ;;
     superseded)
-      qq="$(_sc Question)"
-      echo "post.sh: the operator wants another text than $noun $nn's${qq:+; the answer is in $issue_dir/questions/$qq-$(_sc Step).md; read it}" >&2
+      _declined "$nn"
       _say "$nn closed superseded"
       exit 0 ;;
     held) _held_again ;;
@@ -919,5 +928,9 @@ if [[ -n "$match" ]]; then
 else
   _step_held
   _stage
+  if [[ -n "$declined" ]]; then
+    _declined "$declined"
+    echo "post.sh: $noun $nn has the same text under another review record, and goes on" >&2
+  fi
 fi
 _send

@@ -139,6 +139,8 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
   post_send
   [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "02 posted $POST_URL" ]
+  [[ "$stderr" == *"the operator wants another text than post 01's
+"* ]] || { echo "$stderr" >&2; false; }
   [ "$(post_state 01 State)" = superseded ]
   local cut
   for cut in "rm" "truncate -s 5"; do

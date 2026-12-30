@@ -7064,7 +7064,8 @@ A state this version does not know comes after these and is refused (`state`).
 A `superseded` post decides last, and only when `--review` is byte for byte the
 record it was held with: the operator asked for another text, so nothing is sent,
 stderr names the answer's record, and `<NN> closed superseded` is printed again,
-exit 0. The same text under a new record is a new post.
+exit 0. The same text under a new record is a new post, and stderr names that
+answer once the new post is staged.
 `posted`, `posted-by-hand` or `dropped` prints `<NN> <state> unchanged`, exits
 0 and writes nothing. `staged` is sent under its number, its `Step` now the
 current one. `held` is reported again (below). While the step has a live
@@ -7185,8 +7186,8 @@ named on stderr by its record. A post that has to ask while the step has another
 live question waits behind it and changes nothing.
 
 **Output and exits.** Stdout has one line for each post acted on:
-`<NN> posted <url>`, `<NN> held <cause>`, `<NN> <state> unchanged` or, from
-`--resume`, `<NN> closed <state>`. With
+`<NN> posted <url>`, `<NN> held <cause>`, `<NN> <state> unchanged` or
+`<NN> closed <state>` (from `--resume`; the send form prints it for `superseded` only). With
 exit 3 the block `next.sh` prints follows, with `--resume` in the place of
 `/devagent:next`:
 
@@ -7196,7 +7197,7 @@ exit 3 the block `next.sh` prints follows, with `--resume` in the place of
 
 Stderr has the verb's stderr as it came, then a line naming the question
 the issue is held on, or saying the post is held with no question. Exits: 0
-posted or unchanged (callers read the state word); 3 ask now; `leak-held` a
+posted, unchanged or closed (callers read the state word); 3 ask now; `leak-held` a
 held post (stop); 2 a refusal that wrote nothing; a trust or quarantine code;
 1 a post held with no question, which prints its `<NN> held <cause>` line (an
 abort prints none). `--resume` prints the block once, last, for the step's one
