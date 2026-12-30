@@ -161,8 +161,8 @@ write a new body, with no question.
      heading between Testing and Evidence when the body has none; then the stamp
      call, and item 7. A body with no Evidence block stays as it is, with the
      stamper's warning; preship refuses such a body when the run's `file_modes:`
-     line starts `no-op` or `(unknown)` (#697). With `list-in-mr`, the findings list is added
-     too. Nothing else in the body changes.
+     line starts `no-op` or `(unknown)` (#697). With `list-in-mr`, the findings
+     list is added too. Nothing else in the body changes.
   4. Run `claims-check.sh` again, with the same exits: only now can it compare
      a suite total with the run.
   5. The step's own log line says what happened:

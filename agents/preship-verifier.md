@@ -202,10 +202,10 @@ Verdict: PASS
    `evidence_platforms` and a suite-count artifact exists: then it fails, as does a
    block without the `platform:` line (#654). Declared or not (#697), a run whose
    `file_modes:` line starts `no-op` or `(unknown)` makes the `platform:` line
-   mandatory, and an `mr.md` with no Evidence block then fails. A step-13 artifact stamped with another
-   branch fails with or without a block (#689), and so does a newest shellcheck artifact
-   that is not a completed scan, while that family is configured (#692). The PASS line ends with the rung
-   verdicts: `[tree=checked|attested: ...|unstamped]`,
+   mandatory, and an `mr.md` with no Evidence block then fails. A step-13 artifact
+   stamped with another branch fails with or without a block (#689), and so does a
+   newest shellcheck artifact that is not a completed scan, while that family is
+   configured (#692). The PASS line ends with the rung verdicts: `[tree=checked|attested: ...|unstamped]`,
    `[upstream=checked|no-origin|unpushed|attested: ...]`, then
    `[platform=undeclared: ...|checked: ...|attested: ...|unstamped]` (#654).
    Each Evidence `analyzer:` line must equal a counted line of a newest step-13

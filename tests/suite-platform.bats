@@ -903,6 +903,10 @@ _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC
     printf 'head: x\nplatform: %s\n' "$GIT_BASH" > "$f"                # no file_modes: line at all
     got="$(evidence_modes_unexercised "$f")"
     [ -z "$got" ]
+    # A path that is not valid UTF-8 after the token: in a UTF-8 locale sed's `.` skips such a byte.
+    printf 'file_modes: (unknown); mktemp failed under /caf\351/x\n' > "$f"
+    got="$(LC_ALL=C.UTF-8 evidence_modes_unexercised "$f")"
+    [ "$got" = "(unknown)" ]
 }
 
 @test "#697 declared path: failure entries are unchanged (pin)" {

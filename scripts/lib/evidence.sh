@@ -38,9 +38,10 @@ evidence_platform_line() { sed -n '/^platform:/{p;q;}' "$1"; }
 # evidence_modes_unexercised <artifact> - stdout: `no-op` or `(unknown)` when that is the
 # first token of the first column-0 file_modes: line, i.e. the suite run is no evidence about
 # file modes (#697); else nothing. Never modes= in platform:, which records the probe, not
-# the suite. No producer writes `(unknown)` yet (#693).
+# the suite. No producer writes `(unknown)` yet (#693). LC_ALL=C: the text after the token
+# may hold a path that is not valid UTF-8, which `.` does not match in a UTF-8 locale.
 evidence_modes_unexercised() {
-  sed -nE '/^file_modes:/{s/^file_modes:[[:space:]]*(no-op|\(unknown\))(;.*)?$/\1/p;q;}' "$1"
+  LC_ALL=C sed -nE '/^file_modes:/{s/^file_modes:[[:space:]]*(no-op|\(unknown\))(;.*)?$/\1/p;q;}' "$1"
 }
 
 # evidence_platform_check <raw platform: line> - sets EVIDENCE_PLATFORM_BODY (the line
