@@ -373,8 +373,8 @@ potholes_show_union() {
 # A trigger is one citation token; bytes are the line, its newline and the indented
 # lines that belong to it. Every row carries its own size: a reader's total is the
 # sum of the `read` rows. It takes paths, not a project, so a caller can ask about
-# any file: `potholes_entries seed <seed> workflow <file>`, then the `copy` rows of
-# `seed`, is the one test for a copy of a seed entry. Pass readable regular files.
+# any file: after `potholes_entries seed <seed> workflow <file>` the `copy` rows of
+# `seed` are the seed entries that file repeats. Pass readable regular files.
 potholes_entries() {
   local names="" ; local -a files=()
   while [ "$#" -ge 2 ]; do
@@ -394,23 +394,22 @@ potholes_entries() {
 # is no error: the readers then drop no copies either.
 potholes_layer_sizes() {
   local -a layers paths args=()
-  local -A triggers=() bytes=()
-  local i ly out sums t b
+  local -A size=()
+  local i ly out sums
   _potholes_layers_into "$1" layers paths
   for i in "${!layers[@]}"; do
-    if [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ]; then args+=("${layers[i]}" "${paths[i]}")
-    elif [ "${layers[i]}" = seed ]; then return 2; fi
+    ly="${layers[i]}"
+    if [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ]; then args+=("$ly" "${paths[i]}") size[$ly]=$'0\t0'
+    elif [ "$ly" = seed ]; then return 2
+    else size[$ly]=$'unreadable\tunreadable'; fi
   done
   out="$(potholes_entries "${args[@]}")" || return 2
   sums="$(awk -F'\t' '$1 == "read" { t[$2] += $4; b[$2] += $5 }
-    END { print "workflow", t["workflow"] + 0, b["workflow"] + 0; print "project", t["project"] + 0, b["project"] + 0 }' <<< "$out")" \
-    || return 2
-  while read -r ly t b; do triggers[$ly]="$t" bytes[$ly]="$b"; done <<< "$sums"
+    END { for (ly in t) print ly "\t" t[ly] "\t" b[ly] }' <<< "$out")" || return 2
+  while IFS=$'\t' read -r ly out; do [ -z "$ly" ] || size[$ly]="$out"; done <<< "$sums"
   for i in "${!layers[@]}"; do
     ly="${layers[i]}"
-    [ "$ly" != seed ] || continue
-    [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ] || { triggers[$ly]=unreadable; bytes[$ly]=unreadable; }
-    printf '%s\t%s\t%s\t%s\n' "$ly" "${triggers[$ly]}" "${bytes[$ly]}" "${paths[i]}"
+    [ "$ly" = seed ] || printf '%s\t%s\t%s\n' "$ly" "${size[$ly]}" "${paths[i]}"
   done
 }
 
@@ -456,14 +455,14 @@ potholes_ceiling_table() {
   [ -n "$(config_get "project.$1.paths.potholes_workflow" 2>/dev/null || true)" ] || POTHOLES_CEILING_TABLE=paths
 }
 
-# potholes_ceiling_max <workflow|project> <triggers|bytes> — that ceiling in the
-# table potholes_ceiling_table set: POTHOLES_CEILING_KEY is its dotted key and
-# POTHOLES_CEILING_MAX a number, `-` (not set) or `invalid`. rc 3 when the config
-# cannot be read.
+# potholes_ceiling_max <project> <workflow|project> <triggers|bytes> — that ceiling:
+# POTHOLES_CEILING_KEY is its dotted key and POTHOLES_CEILING_MAX a number, `-`
+# (not set) or `invalid`. rc 3 when the config cannot be read.
 potholes_ceiling_max() {
   local rc=0
-  POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_max_$2"
-  [ "$1" = project ] || POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_workflow_max_$2"
+  potholes_ceiling_table "$1" "$2"
+  POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_max_$3"
+  [ "$2" = project ] || POTHOLES_CEILING_KEY="$POTHOLES_CEILING_TABLE.potholes_workflow_max_$3"
   potholes_ceiling_read "$POTHOLES_CEILING_KEY" || rc=$?
   case "$rc" in
     0) POTHOLES_CEILING_MAX="$POTHOLES_CEILING" ;;
@@ -477,7 +476,8 @@ potholes_ceiling_max() {
 # (not set) or `invalid`. POTHOLES_SIZE_TEXT is the size line; POTHOLES_SIZE_OVER
 # and POTHOLES_SIZE_NEAR name the numbers above their ceiling and from 90% of it.
 potholes_ceiling_judge() {
-  local what n max
+  local what n max none=""
+  [ "$2$4" != -- ] || none=" (no ceiling)"
   POTHOLES_SIZE_TEXT="" POTHOLES_SIZE_OVER="" POTHOLES_SIZE_NEAR=""
   for what in triggers bytes; do
     n="$1" max="$2"; shift 2
@@ -490,7 +490,7 @@ potholes_ceiling_judge() {
     if [ "$n" -gt "$max" ]; then POTHOLES_SIZE_OVER+="${POTHOLES_SIZE_OVER:+ and }$what"
     elif [ "$n" -ge $((max - max / 10)) ]; then POTHOLES_SIZE_NEAR+="${POTHOLES_SIZE_NEAR:+ and }$what"; fi   # 90%, rounded up; cannot overflow
   done
-  case "$POTHOLES_SIZE_TEXT" in *" of "*) ;; *) POTHOLES_SIZE_TEXT+=" (no ceiling)" ;; esac
+  POTHOLES_SIZE_TEXT+="$none"
 }
 
 # potholes_ceiling_report <project> — cleanup's warnings: each private layer above
@@ -502,9 +502,8 @@ potholes_ceiling_report() {
   local project="$1" ly what sizes t b f any=0 failed=0
   local -A max=()
   for ly in workflow project; do
-    potholes_ceiling_table "$project" "$ly"
     for what in triggers bytes; do
-      potholes_ceiling_max "$ly" "$what" || failed=1
+      potholes_ceiling_max "$project" "$ly" "$what" || failed=1
       max[$ly.$what]="$POTHOLES_CEILING_MAX"
       case "$POTHOLES_CEILING_MAX" in
         -) ;;

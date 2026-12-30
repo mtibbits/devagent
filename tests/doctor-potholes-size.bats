@@ -133,24 +133,33 @@ _edge() {
 }
 
 @test "doctor fails each bad ceiling by key name" {
-  local v got n=0
+  local t=project.volk.paths
   _entries "$PR" 1 b
-  for v in 0 -5 1.5 '"lots"' '""' true '[100]'; do
-    _reset
-    _keys project.volk.paths "potholes_max_triggers = $v" 'potholes_max_bytes = 1000'
-    run "$SCRIPTS/doctor.sh"
-    [ "$status" -eq 1 ] || { echo "$v: exit $status"; return 1; }
-    got="'${v//\"/}'"
-    _has "  FAIL project.volk.paths.potholes_max_triggers — $RULE $got"
-    _has "  OK   potholes register size (project layer): triggers 1 of an invalid ceiling, bytes 22 of 1000"
-    _reset
-    _keys paths "potholes_workflow = \"$WF\"" "potholes_workflow_max_bytes = $v"
-    run "$SCRIPTS/doctor.sh"
-    [ "$status" -eq 1 ]
-    _has "  FAIL paths.potholes_workflow_max_bytes — $RULE $got"
-    n=$((n + 1))
-  done
-  [ "$n" -eq 7 ]
+  _entries "$WF" 1 a
+  _keys "$t" "potholes_workflow = \"$WF\"" 'potholes_max_triggers = 0' 'potholes_max_bytes = 1000' \
+    'potholes_workflow_max_triggers = -5' 'potholes_workflow_max_bytes = 1.5'
+  run "$SCRIPTS/doctor.sh"
+  [ "$status" -eq 1 ]
+  _has "  FAIL $t.potholes_max_triggers — $RULE '0'"
+  _has "  FAIL $t.potholes_workflow_max_triggers — $RULE '-5'"
+  _has "  FAIL $t.potholes_workflow_max_bytes — $RULE '1.5'"
+  _has "  OK   potholes register size (project layer): triggers 1 of an invalid ceiling, bytes 22 of 1000"
+  _has "  OK   potholes register size (workflow layer): triggers 1 of an invalid ceiling, bytes 22 of an invalid ceiling"
+  _reset
+  _keys "$t" "potholes_workflow = \"$WF\"" 'potholes_max_triggers = "lots"' 'potholes_max_bytes = ""' \
+    'potholes_workflow_max_triggers = true' 'potholes_workflow_max_bytes = [100]'
+  run "$SCRIPTS/doctor.sh"
+  [ "$status" -eq 1 ]
+  _has "  FAIL $t.potholes_max_triggers — $RULE 'lots'"
+  _has "  FAIL $t.potholes_max_bytes — $RULE ''"
+  _has "  FAIL $t.potholes_workflow_max_triggers — $RULE 'true'"
+  _has "  FAIL $t.potholes_workflow_max_bytes — $RULE '[100]'"
+  _reset
+  _keys paths "potholes_workflow = \"$WF\"" 'potholes_workflow_max_triggers = 0' 'potholes_workflow_max_bytes = "lots"'
+  run "$SCRIPTS/doctor.sh"
+  [ "$status" -eq 1 ]
+  _has "  FAIL paths.potholes_workflow_max_triggers — $RULE '0'"
+  _has "  FAIL paths.potholes_workflow_max_bytes — $RULE 'lots'"
 }
 
 @test "doctor fails a ceiling that is a table, in either table" {
@@ -167,21 +176,14 @@ _edge() {
 }
 
 @test "doctor fails a misspelled ceiling key" {
-  local k n=0
-  for k in potholes_max_trigers pothole_max_bytes potholes_workflow_maxbytes pothoels_max_bytes Potholes_Max_Bytes; do
+  local k t bad=(potholes_max_trigers pothole_max_bytes potholes_workflow_maxbytes pothoels_max_bytes Potholes_Max_Bytes)
+  for t in paths project.volk.paths; do
     _reset
-    _keys paths "$k = 100"
+    _keys "$t" "${bad[@]/%/ = 100}"
     run "$SCRIPTS/doctor.sh"
-    [ "$status" -eq 1 ] || { echo "$k: exit $status"; return 1; }
-    _has "  FAIL paths.$k — $UNKNOWN"
-    _reset
-    _keys project.volk.paths "$k = 100"
-    run "$SCRIPTS/doctor.sh"
-    [ "$status" -eq 1 ] || { echo "$k: exit $status"; return 1; }
-    _has "  FAIL project.volk.paths.$k — $UNKNOWN"
-    n=$((n + 1))
+    [ "$status" -eq 1 ] || { echo "$t: exit $status"; return 1; }
+    for k in "${bad[@]}"; do _has "  FAIL $t.$k — $UNKNOWN" || return 1; done
   done
-  [ "$n" -eq 5 ]
 }
 
 @test "doctor fails a ceiling where nothing reads it" {

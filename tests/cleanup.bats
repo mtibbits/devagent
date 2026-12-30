@@ -1868,21 +1868,26 @@ _over() {   # <layer> <size text> <file>
 }
 
 @test "#1359: each invalid ceiling is warned about by key name and the close completes" {
-    local v n=0 cfg="$HOME/.claude/devagent/config.toml"
+    local cfg="$HOME/.claude/devagent/config.toml" t="project.$TEST_PROJECT.paths"
+    local wf="potholes_workflow = \"$DEVAGENT_TMP/shared.md\""
+    # _bad <key> <shown value>
+    _bad() { printf "cleanup.sh: WARNING: cleanup: %s must be a whole number above 0, of at most 18 digits, got '%s'; this ceiling is not checked\n" "$t.$1" "$2"; }
     _own_entry
     cp "$cfg" "$DEVAGENT_TMP/clean.toml"
-    for v in 0 -5 1.5 '"lots"' '""'; do
-        cp "$DEVAGENT_TMP/clean.toml" "$cfg"
-        _ceiling_cfg "[project.$TEST_PROJECT.paths]" "potholes_max_triggers = $v" 'potholes_max_bytes = 17'
-        run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
-        [ "$status" -eq 0 ] || { echo "$v: exit $status"; return 1; }
-        # named, and the other, valid ceiling is still checked
-        [ "$(_ceiling_lines)" = "cleanup.sh: WARNING: cleanup: project.$TEST_PROJECT.paths.potholes_max_triggers must be a whole number above 0, of at most 18 digits, got '${v//\"/}'; this ceiling is not checked
-$(_over project 'triggers 1 of an invalid ceiling, bytes 18 of 17' "$DEVDOC_DIR/templates/potholes.md")" ] || { _ceiling_lines; return 1; }
-        assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
-        n=$((n + 1))
-    done
-    [ "$n" -eq 5 ]
+    _ceiling_cfg "[$t]" "$wf" 'potholes_workflow_max_triggers = 0' 'potholes_workflow_max_bytes = -5' \
+        'potholes_max_triggers = 1.5' 'potholes_max_bytes = 17'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    # named, and the one valid ceiling is still checked
+    [ "$(_ceiling_lines)" = "$(_bad potholes_workflow_max_triggers 0; _bad potholes_workflow_max_bytes -5; _bad potholes_max_triggers 1.5
+_over project 'triggers 1 of an invalid ceiling, bytes 18 of 17' "$DEVDOC_DIR/templates/potholes.md")" ] || { _ceiling_lines; return 1; }
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
+    cp "$DEVAGENT_TMP/clean.toml" "$cfg"
+    _ceiling_cfg "[$t]" 'potholes_max_triggers = "lots"' 'potholes_max_bytes = ""'
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ceiling_lines)" = "$(_bad potholes_max_triggers lots; _bad potholes_max_bytes '')" ] || { _ceiling_lines; return 1; }
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
 }
 
 @test "#1359: with no ceiling cleanup prints nothing new, also where the shared file's path is broken" {

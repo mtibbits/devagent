@@ -376,8 +376,7 @@ WANT
     git -C "$DEVDOC_REPO" reset -q --hard "$start"
     rm -f "$ID/potholes-promotion.md"
     _toml_add '[project.testproj.paths]' 'potholes_max_triggers = 1' 'potholes_max_bytes = 1'
-    potholes_ceiling_table testproj project
-    potholes_ceiling_max project triggers
+    potholes_ceiling_max testproj project triggers
     [ "$POTHOLES_CEILING_MAX" = 1 ]          # the ceiling is live, and the layer is over it
     [ "$(_size project | cut -d' ' -f1)" -gt 1 ]
     _ops | _stable > "$BATS_TEST_TMPDIR/with"
