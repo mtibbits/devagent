@@ -249,6 +249,24 @@ _is() {   # _is <got> <want>
   [ ! -e "$D/out" ]
 }
 
+@test "#1365 wbs: a row both sides added takes a field only one side holds when the rest of its group is equal" {
+  local b='- [ ] Epic {issue: Issue-1}\n'
+  local e='- [ ] Epic {issue: Issue-1}\n  - '
+  # mr here with equal glyph and status_src; est_src on origin with equal est.
+  _sym "$b" "$e[~] T {issue: Issue-9, status_src: mr, mr: open, est: 3d}\n" \
+            "$e[~] T {issue: Issue-9, status_src: mr, est: 3d, est_src: derived}\n"
+  _is "$(_rows "$D/out" Issue-9)" \
+    '["~", "T", {"est": "3d", "est_src": "derived", "issue": "Issue-9", "mr": "open", "status_src": "mr"}, "Issue-1"]'
+  _is "$(grep -c 'Issue-9' "$D/out")" 1
+  # Two fields of the group differ (status_src here, mr on origin): the status
+  # rule takes one side's whole group, so mr does not join tracker's status.
+  _sym "$b" "$e[x] T {issue: Issue-9, status_src: tracker}\n" "$e[x] T {issue: Issue-9, mr: merged}\n"
+  _is "$(_rows "$D/out" Issue-9)" '["x", "T", {"issue": "Issue-9", "status_src": "tracker"}, "Issue-1"]'
+  # A field both sides hold with different values still refuses.
+  _m "$b" "$e[ ] T {issue: Issue-9, est: 3d}\n" "$e[ ] T {issue: Issue-9, est: 1w, est_src: derived}\n"
+  _is "$rc:$out" "1:proj/WBS.md: Issue-9 est: '3d' here, '1w' on origin/main (merge base: (none))"
+}
+
 @test "#1365 wbs: dependency lists keep both kept plus both added" {
   _sym '- [ ] T {issue: Issue-1, depends_on: [Issue-2, Issue-3]}\n' \
        '- [ ] T {issue: Issue-1, depends_on: [Issue-2, Issue-10]}\n' \
@@ -455,6 +473,25 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
     [ "$rc" -eq 0 ] || { echo "$out"; false; }
     _is "$(cat "$D/out")" "$(printf '%b' "$want")"
   done
+  # Both sides reordered one parent: origin moved R12 after R9, this side moved
+  # R1 after R3 and gave R12 a priority. Both moves and the edit are kept,
+  # whichever side merges.
+  _r12() {   # _r12 <n>…: Epic A with rows R<n> in that order; 12p is R12 with a priority
+    local n e
+    printf '%s\n' '- [ ] Epic A'
+    for n in "$@"; do
+      e=''; [ "$n" != 12p ] || { n=12; e=', priority: P1'; }
+      printf '  - [ ] R%s {issue: Issue-%s%s}\n' "$n" "$n" "$e"
+    done
+  }
+  b="$(_r12 1 2 3 4 5 6 7 8 9 10 11 12)"
+  mv="$(_r12 1 2 3 4 5 6 7 8 9 12 10 11)"
+  ed="$(_r12 2 3 1 4 5 6 7 8 9 10 11 12p)"
+  for pair in "$mv|$ed" "$ed|$mv"; do
+    _m "$b" "${pair%%|*}" "${pair#*|}"
+    [ "$rc" -eq 0 ] || { echo "$out"; false; }
+    _is "$(cat "$D/out")" "$(_r12 2 3 1 4 5 6 7 8 9 12p 10 11)"
+  done
 }
 
 @test "#1365 wbs: same row moved to two places refuses" {
@@ -579,17 +616,31 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   cmp "$D/out" "$D/good"
 }
 
-@test "#1365 wbs: both sides reordered one set: every row once in ours' order" {
-  local b='- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n'
-  local o='- [ ] Epic\n  - [ ] C {issue: Issue-3}\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n'
-  local t='- [ ] Epic\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n  - [ ] A {issue: Issue-1}\n'
-  printf '%b' "$o" > "$D/want_o"; printf '%b' "$t" > "$D/want_t"
-  _m "$b" "$o" "$t"
+@test "#1365 wbs: both sides reordered one set: moves of different rows all kept; one row moved to two places keeps ours' order" {
+  _e() {   # _e <n>…: Epic with rows R<n> in that order
+    local n
+    printf '%s\n' '- [ ] Epic'
+    for n in "$@"; do printf '  - [ ] R%s {issue: Issue-%s}\n' "$n" "$n"; done
+  }
+  # base | one side | the other side | the merge, the same whichever side merges
+  local row b o t want
+  for row in '1 2 3|3 1 2|2 3 1|3 1 2' '1 2 3 4 5|1 2 5 3 4|1 3 4 2 5|1 3 4 2 5'; do
+    IFS='|' read -r b o t want <<< "$row"
+    _m "$(_e $b)" "$(_e $o)" "$(_e $t)"
+    [ "$rc" -eq 0 ] || { echo "$out"; false; }
+    _is "$(cat "$D/out")" "$(_e $want)"
+    _m "$(_e $b)" "$(_e $t)" "$(_e $o)"
+    [ "$rc" -eq 0 ] || { echo "$out"; false; }
+    _is "$(cat "$D/out")" "$(_e $want)"
+  done
+  # Both sides moved R1, to different places: each side's merge keeps its own order.
+  _m "$(_e 1 2 3 4)" "$(_e 2 3 1 4)" "$(_e 2 3 4 1)"
   [ "$rc" -eq 0 ]
-  cmp "$D/out" "$D/want_o"
-  _m "$b" "$t" "$o"
+  _is "$(cat "$D/out")" "$(_e 2 3 1 4)"
+  _m "$(_e 1 2 3 4)" "$(_e 2 3 4 1)" "$(_e 2 3 1 4)"
   [ "$rc" -eq 0 ]
-  cmp "$D/out" "$D/want_t"
+  _is "$(cat "$D/out")" "$(_e 2 3 4 1)"
+  b='- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n'
   # Only theirs reordered: its order is kept, and ours' new row goes after
   # its nearest preceding row in ours.
   _m "$b" '- [ ] Epic\n  - [ ] A {issue: Issue-1}\n  - [ ] D {issue: Issue-4}\n  - [ ] B {issue: Issue-2}\n  - [ ] C {issue: Issue-3}\n' \
@@ -647,6 +698,28 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   _m "$head$note$tail" "$head  - [ ] R2 {issue: Issue-2}\n$note$tail" \
      "$head$tail  - [ ] R3 {issue: Issue-3}\n$note"
   _is "$rc:$out" "1:proj/WBS.md: the lines after Issue-1 moved to rows added on both sides that are not next to each other"
+  [ ! -e "$D/out" ]
+}
+
+@test "#1365 wbs: lines moved after rows added on both sides refuse when a side changed them or put them after two rows" {
+  local head='# WBS\n\n- [ ] Epic A\n  - [ ] R1 {issue: Issue-1}\n'
+  local note='\nNotes on Epic A: keep this once.\n<!-- wbs-exclude: Issue-99 -->\n'
+  local edited='\nNotes on Epic A: keep this once.\n<!-- wbs-exclude: Issue-99, Issue-98 -->\n'
+  local tail='\n- [ ] Epic B\n  - [ ] R5 {issue: Issue-5}\n'
+  # This side also edited the directive: neither copy is dropped, so it refuses.
+  _m "$head$note$tail" "$head  - [ ] R2 {issue: Issue-2}\n$edited$tail" "$head  - [ ] R3 {issue: Issue-3}\n$note$tail"
+  _is "$rc:$out" "1:proj/WBS.md: the lines after Issue-1 moved to rows added on both sides and were changed"
+  [ ! -e "$D/out" ]
+  _m "$head$note$tail" "$head  - [ ] R3 {issue: Issue-3}\n$note$tail" "$head  - [ ] R2 {issue: Issue-2}\n$edited$tail"
+  _is "$rc:$out" "1:proj/WBS.md: the lines after Issue-1 moved to rows added on both sides and were changed"
+  # This side added two rows, each followed by the line: one copy is its own, so
+  # cutting all but the last would lose a line; it refuses.
+  _m "$head  note\n$tail" "$head  - [ ] R2 {issue: Issue-2}\n  note\n  - [ ] R9 {issue: Issue-9}\n  note\n$tail" \
+     "$head  - [ ] R3 {issue: Issue-3}\n  note\n$tail"
+  _is "$rc:$out" "1:proj/WBS.md: the lines after Issue-1 moved to more than one row added here"
+  _m "$head  note\n$tail" "$head  - [ ] R3 {issue: Issue-3}\n  note\n$tail" \
+     "$head  - [ ] R2 {issue: Issue-2}\n  note\n  - [ ] R9 {issue: Issue-9}\n  note\n$tail"
+  _is "$rc:$out" "1:proj/WBS.md: the lines after Issue-1 moved to more than one row added on origin/main"
   [ ! -e "$D/out" ]
 }
 
@@ -745,6 +818,18 @@ assert m.render_row("- [ ] T {issue: Issue-1}", " ", "T", {"issue": "Issue-1", "
   run --separate-stderr python3 -I -X utf8 "$MERGE" --same "$D/same"
   _is "$status:$output" "0:a/WBS.md
 templates/potholes.md"
+  # Ownership: an equal record stands (read as entries, so line order is not
+  # compared); a different or an unreadable one does not.
+  local hd='{"devagent_wbs_ownership": 1}' r1='{"issue": "Issue-1", "key": "est", "value": "1w", "src": "derived"}'
+  local r2='{"issue": "Issue-2", "key": "est", "value": "2d", "src": "confirmed"}'
+  printf '%s\n' "$hd" "$r1" "$r2" > "$D/om"
+  printf '%s\n' "$hd" "$r2" "$r1" > "$D/og1"
+  printf '%s\n' "$hd" "$r1" "${r2/2d/3d}" > "$D/og2"
+  printf '%s\n' "$hd" 'not a record' > "$D/og3"
+  { printf 'ownership\tf/WBS-ownership.jsonl\tog1\tom\n'; printf 'ownership\tg/WBS-ownership.jsonl\tog2\tom\n'
+    printf 'ownership\th/WBS-ownership.jsonl\tog3\tom\n'; } > "$D/same"
+  run --separate-stderr python3 -I -X utf8 "$MERGE" --same "$D/same"
+  _is "$status:$output" "0:f/WBS-ownership.jsonl"
   # A malformed line is exit 2.
   printf 'wbs\ta/WBS.md\tg1\n' > "$D/same"
   run --separate-stderr python3 -I -X utf8 "$MERGE" --same "$D/same"

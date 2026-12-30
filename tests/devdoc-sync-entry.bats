@@ -271,6 +271,24 @@ sys.exit(0 if r.status == "ok" and r.entries == want else "record: %s %r" % (r.s
     printf 'import time\ntime.sleep(60)\n' > "$BATS_TEST_TMPDIR/slow.py"
     DEVAGENT_DEVDOC_MERGE_SECS=1 DEVAGENT_DEVDOC_MERGE="$BATS_TEST_TMPDIR/slow.py" _refuses conflict
     [[ "$SYNC_LINE" == *"conflicts in proj/WBS.md: the entry merge failed (timed out after 1 s)."* ]]
+    # A timeout is transient: the remedy is the next close's retry, not a hand merge first.
+    [[ "$SYNC_LINE" == *"The next close tries the merge by entry again; if it times out again, merge origin/main into main by hand"* ]]
+    [[ "$SYNC_LINE" != *"Merge origin/main into main by hand"* ]]
+}
+
+@test "#1365 sync: a clean-mode merger past its time bound keeps git's result and warns" {
+    sync_other proj/WBS.md "$(_wmv last)" 'A: move Leaf one'
+    sync_commit "$SYNC_B" proj/WBS.md "$(_wmv first)" 'B: move Leaf one'
+    printf 'import time\ntime.sleep(60)\n' > "$BATS_TEST_TMPDIR/slow.py"
+    DEVAGENT_DEVDOC_MERGE_SECS=1 DEVAGENT_DEVDOC_MERGE="$BATS_TEST_TMPDIR/slow.py" sync_run "$SYNC_B_DOC" Issue-7 30
+    [ "$SYNC_OUTCOME" = merged ]
+    [ "$SYNC_RC" = 1 ]
+    [ "$SYNC_REASON" = entry-merge ]
+    [[ "$SYNC_LINE" == *": the entry merge of proj/WBS.md failed (timed out after 1 s), so git's own merge was kept. "* ]]
+    [[ "$SYNC_LINE" == *"the next merge tries by entry again"* ]]
+    [ "$(git -C "$SYNC_B" rev-parse HEAD)" = "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" ]
+    [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
+    [ -z "$(_body)" ]
 }
 
 @test "#1365 sync: merger failure refuses with its exit code and changes nothing" {
@@ -357,6 +375,29 @@ sys.exit(0 if r.status == "ok" and r.entries == want else "record: %s %r" % (r.s
     [ "$(git -C "$SYNC_B" rev-parse 'HEAD^{tree}')" = "$(_gittree)" ]
     [ "$(_three proj/WBS.md)" = "$(_r12 2 3 1 4 5 6 7 8 9 12 10 11)" ]
     [ -z "$(_body)" ]
+}
+
+@test "#1365 sync: both sides reorder one parent's rows and git conflicts: both moves and the edit are kept" {
+    _r12() {   # _r12 <n>…: Epic A with rows R<n> in that order; 12p is R12 with a priority
+        printf '%s\n' '# proj WBS' '- [ ] Epic A'
+        local n e
+        for n in "$@"; do
+            e=''; [ "$n" != 12p ] || { n=12; e=', priority: P1'; }
+            printf '  - [ ] R%s {issue: Issue-%s, est: 1w%s}\n' "$n" "$n" "$e"
+        done
+    }
+    _seed proj/WBS.md "$(_r12 1 2 3 4 5 6 7 8 9 10 11 12)"
+    sync_other proj/WBS.md "$(_r12 1 2 3 4 5 6 7 8 9 12 10 11)" 'A: move R12 up'
+    sync_commit "$SYNC_B" proj/WBS.md "$(_r12 2 3 1 4 5 6 7 8 9 10 11 12p)" 'B: move R1 down, R12 priority'
+    # git alone conflicts, so the entry merge runs in conflicted mode
+    git -C "$SYNC_B" fetch -q origin
+    run git -C "$SYNC_B" merge-tree --write-tree HEAD origin/main
+    [ "$status" -eq 1 ]
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    _merged_ok
+    [ -z "$SYNC_LINE" ]
+    [ "$(_three proj/WBS.md)" = "$(_r12 2 3 1 4 5 6 7 8 9 12p 10 11)" ]
+    [ "$(_body)" = 'Merged by entry: proj/WBS.md' ]
 }
 
 @test "#1365 sync: a folder renamed on this side is left to git (no stray file)" {
@@ -533,7 +574,8 @@ _doc_has() {   # _doc_has <home> <text> <ERE>… — every ERE matches <text>
         'wbs\.md' 'wbs-ownership\.jsonl' 'potholes\.md'
         'glyph.{1,16}status_src.{1,16}mr' 'tracker.{1,12}checklist.{1,12}mr.{1,12}absent'
         "keeps? git.s (own )?(result|merge|tree)|git.s (own )?(result|merge|tree) (is )?kept"
-        'merged by entry: ' 'step 21' 'entry-merge')
+        'merged by entry: ' 'step 21' 'entry-merge'
+        "both sides.{0,2} moves are kept" 'next close, which tries the merge by entry again')
     # The spec's layout tree: the merger next to merge-forward-hunks.py, and the sync's line.
     tree="$(grep -E '^│.*#   (devdoc-merge\.py|devdoc-repo\.sh) ' "$spec" | _flat_doc)"
     _doc_has 'spec layout tree' "$tree" 'devdoc-merge\.py — #1365 .*by entry' 'devdoc-repo\.sh — .*#1365'

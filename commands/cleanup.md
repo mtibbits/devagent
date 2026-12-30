@@ -327,8 +327,10 @@ refusing. It takes every such file changed on both sides, so a file git merged
 cleanly is merged again by entry. The rules are fixed:
 
 - A WBS row is one entry, keyed by its issue. A value only one side changed is
-  taken. On a row both sides added, a value only one side has is taken, and a
-  value both sides set differently follows the rules below or refuses.
+  taken. On a row both sides added, a group only one side holds is taken, and
+  so is a value only one side holds when the rest of its group is equal (an
+  `mr` beside equal `glyph` and `status_src`); a value both sides set
+  differently follows the rules below or refuses.
 - The status group is `glyph`, `status_src` and `mr`; it moves as a whole.
   The further-along glyph wins: `[x]` and `[-]` over `[~]` over `[ ]`.
   With equal glyphs, `status_src` decides: `tracker` > `checklist` > `mr` >
@@ -337,10 +339,14 @@ cleanly is merged again by entry. The rules are fixed:
   that side's epic.
 - `depends_on` keeps what both sides kept, plus what either side added.
 - A row moved, added or deleted on one side is placed by the sides' order.
-  When both sides reordered one parent's rows, this machine's order is kept.
-  Lines that both sides moved after the rows they each added there are written
-  once, after the last of those rows; when those rows are not next to each
-  other, it refuses.
+  When both sides reordered one parent's rows, both sides' moves are kept if
+  they moved different rows: a moved row goes right after the row it follows
+  on the side that moved it, wherever that row ends up, so the result is the
+  same on either machine. When both sides moved one row to different places,
+  this machine's order is kept. Lines that both sides moved after the rows
+  they each added there are written once, after the last of those rows; when
+  those rows are not next to each other, when a side changed those lines, or
+  when one side has them after two of its rows, it refuses.
 - An ownership record changed on both sides takes the side that agrees with
   the merged row.
 - Pothole entries added on either side are all kept, once each. An entry
@@ -353,7 +359,9 @@ on one side and deleted on the other, or a merged file that would add a parser
 warning or a register violation. The refusal names the file, the entry and the
 key, for example `merging origin/main conflicts in proj/WBS.md: Issue-1
 priority: 'P1' here, 'P2' on origin/main (merge base: 'P3')`, and the remedy is
-the hand merge, as before. A file git merged cleanly whose entry merge refuses
+the hand merge, as before. A merger that runs past its 10-second bound on a
+conflict refuses the same way, but its remedy is the next close, which tries
+the merge by entry again. A file git merged cleanly whose entry merge refuses
 keeps git's result, and the sync prints one info line naming the file and the
 refusal.
 
@@ -366,10 +374,10 @@ sides' moves stands. A file renamed or deleted on one side is left to git. If
 the entry merge would refuse, the sync keeps git's result and prints one info
 line naming the file and the refusal. If the merger fails, or runs past its
 10-second bound, it keeps git's result and warns once (reason `entry-merge`),
-naming the file and the exit code or the timeout; the merge still goes out. Step 21 (`wbs update`) does this
-clean-merge check as well, but it refuses every conflict as before. A merge
-commit whose tree the entry merge changed has a second paragraph,
-`Merged by entry: <path>, <path>`.
+naming the file and the exit code or the timeout; the merge still goes out.
+Step 21 (`wbs update`) does this clean-merge check as well, but it refuses
+every conflict as before. A merge commit whose tree the entry merge changed
+has a second paragraph, `Merged by entry: <path>, <path>`.
 
 **Refusals** name the reason and change nothing, with two exceptions. A push
 refused or skipped after a merge leaves the merge commit on this machine for the

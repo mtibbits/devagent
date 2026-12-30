@@ -766,7 +766,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
     parent, text and place among same-text siblings); each value group
     merges three-way against the base, and a value only one side changed is
     taken. On a row both sides added, a group only one side holds is taken,
-    and a group both hold with different values follows the rules below or
+    and so is a field only one side holds when the group's other fields are
+    equal (an `mr` beside equal `glyph` and `status_src`); any other
+    group both hold with different values follows the rules below or
     refuses;
   - the status group is `glyph`, `status_src` and `mr`, and it moves as a
     whole. The further-along glyph wins by rank: `[x]` and `[-]` 3, `[~]`
@@ -777,10 +779,15 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   - `depends_on` keeps the entries both sides kept, then the entries either
     side added;
   - a row moved, added or deleted on one side is placed by the sides' order;
-    when both sides reordered one parent's rows, ours' order is kept. Lines
-    both sides moved after the rows they each added there are written once,
-    after the last of those rows, and refuse when those rows are not next to
-    each other;
+    when both sides reordered one parent's rows, both sides' moves are kept
+    if they moved different rows (a moved row is one off that side's longest
+    common subsequence with the base, and goes right after the row it follows
+    on that side, wherever that row ends up, so either side merging gives the
+    same order); when both moved one row to different places, ours' order is
+    kept. Lines both sides moved after the rows they each added there are
+    written once, after the last of those rows, and refuse when those rows
+    are not next to each other, when a side changed those lines, or when one
+    side has them after two of its rows;
   - an ownership record changed on both sides takes the side that agrees
     with the merged row;
   - pothole entries added on either side are all kept, once each, and an
@@ -798,7 +805,8 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   proj/WBS.md: Issue-1 priority: 'P1' here, 'P2' on origin/main (merge base:
   'P3')`. A merger that fails refuses the same way, ending `the entry merge
   failed (exit <N>)`, with the first line of its stderr, or `(timed out after
-  10 s)`. A file git merged cleanly whose entry merge refuses keeps git's
+  10 s)`; a timeout's remedy is the next close, which tries the merge by entry
+  again (a hand merge only if it times out again). A file git merged cleanly whose entry merge refuses keeps git's
   result, and one `info` line names the file and the refusal; only a
   conflicted file can be the refusal. On a clean git merge, in cleanup and at
   step 21, a `WBS.md` changed on both sides is merged by entry too (git's

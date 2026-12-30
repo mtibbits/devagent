@@ -59,28 +59,33 @@ under that parent from 1. One issue on two rows on any side refuses. Each
 row's values merge three-way in groups (GROUPS, then every other meta key on
 its own): a value only one side changed is taken; both changed differently
 follows the group's rule (_RULES) or refuses. On a row both sides added (absent
-from the base) a group only one side holds is taken from that side, and a group
-both sides hold with different values follows the rule or refuses. A merged row comes from the side whose line already holds
-the merged values, verbatim; else from the body side's line, re-rendered as a
-one-line document by wbs-parser.py's render_document (U2). Every output line
+from the base) a group only one side holds is taken from that side, and so is
+a field only one side holds in a group whose other fields are equal; any
+other group both sides hold with different values follows the rule or
+refuses. A merged row comes from the side whose line already holds the merged
+values, verbatim; else from the body side's line, re-rendered as a one-line
+document by wbs-parser.py's render_document (U2). Every output line
 takes the sides' dominant line ending; sides that disagree refuse. The merged
 text must add no parser warning neither side had (new_warnings).
 
 WBS structure (Task 2). Each row carries its trailer (the non-node lines after
 its line) and its end (the blank lines that close its subtree, Doc). Lines a base
 row's trailer lost on both sides to rows each side added after it are written
-once, after the last of those rows (_share_trailers). The
+once, after the last of those rows (_share_trailers); changed on either side,
+or on more than one added row of one side, they refuse. The
 preamble (the lines before the first row), each trailer and each end merge as
 whole values, three-way; changed on both sides, they refuse. The parent merges
 three-way; changed on both sides it refuses, except that a real title picked
 over a placeholder brings its side's parent (the row stays under its epic). A
 row deleted on one side and unchanged on the other is dropped; deleted against
 changed refuses, and so does a dropped row with a merged row under it. Each
-parent's children are ordered by weave(). A row whose line would sit at
+parent's children are ordered by weave(): one side's moves are kept, and both
+sides' when they moved different rows. A row whose line would sit at
 another depth than its body side gives it refuses. The merged text is
 re-parsed and must hold exactly the computed rows (_post_check), else exit 2.
-An absent side is an empty document; a path absent on both sides is a usage
-error (git's result stands, so it is never in the manifest).
+An absent side is an empty document (CLI only: the sync leaves a path absent
+on either side to git); a path absent on both sides is a usage error (git's
+result stands, so it is never in the manifest).
 
 Ownership records (Task 3). WBS-ownership.jsonl is read with wbs-estimate.py's
 own reader (_parse) and written with its Record.text() (sorted, LF, the
@@ -450,12 +455,16 @@ def merge_row(key, rb: Row | None, ro: Row, rt: Row, theirs: str) -> tuple[dict,
     for name, fields in GROUPS + tuple((k, (k,)) for k in extra):
         vo = tuple(_get(ro, f) for f in fields)
         vt = tuple(_get(rt, f) for f in fields)
+        diff = [i for i, (a, b) in enumerate(zip(vo, vt)) if a != b]
         if rb is not None:
             vb = tuple(_get(rb, f) for f in fields)
         elif _unset(vo) or _unset(vt):
             # A row both sides added: a group only one side holds is that side's
             # change ("a value only one side changed is taken"), so it is taken.
             vb = vo if _unset(vo) else vt
+        elif len(diff) == 1 and None in (vo[diff[0]], vt[diff[0]]):
+            # Its other fields equal, a field only one side holds is taken too.
+            vb = vo if vo[diff[0]] is None else vt
         else:
             vb = _NO_ROW  # both sides hold it: different values are contested
         value = _pick(vb, vo, vt, lambda: contested(name, fields, vb, vo, vt))
@@ -608,13 +617,16 @@ def _place(B: Doc, O: Doc, T: Doc, theirs: str) -> dict:
     return placed
 
 
-def _share_trailers(B: Doc, O: Doc, T: Doc, placed: dict) -> None:
+def _share_trailers(B: Doc, O: Doc, T: Doc, placed: dict, theirs: str) -> None:
     """Lines that both sides moved from the end of one base row's trailer to
     the end of rows each side added (each side appended its rows after that
     row, and the lines stayed after the last of them) are written once, after
     the last of those rows in the merged order: they are cut from the end of
-    every earlier carrier's trailer. Carriers that are not one run of added
-    rows under one parent, or an earlier carrier with a row under it, refuse."""
+    every earlier carrier's trailer. A carrier is an added row whose trailer
+    holds one of those lines. A carrier whose trailer does not end with them
+    all (a side changed them), more than one carrier on one side, carriers
+    that are not one run of added rows under one parent, or an earlier carrier
+    with a row under it, refuse."""
     kids: dict = {}
     for key, p in placed.items():
         kids.setdefault(p.parent, set()).add(key)
@@ -626,10 +638,19 @@ def _share_trailers(B: Doc, O: Doc, T: Doc, placed: dict) -> None:
         moved = rb.trailer[n:]
         if rb.trailer[:n] != ro.trailer or not any(s.strip() for s in moved):
             continue
+        lines = {s for s in moved if s.strip()}
         carriers = [k for k, p in placed.items()
-                    if k not in B.by_key and p.trailer[len(p.trailer) - len(moved):] == moved]
+                    if k not in B.by_key and any(s in lines for s in p.trailer)]
         if len(carriers) < 2:
             continue
+        if any(placed[k].trailer[len(placed[k].trailer) - len(moved):] != moved
+               for k in carriers):
+            raise Refusal(f"the lines after {_label(rb.key)} moved to rows added on both "
+                          "sides and were changed")
+        for side, where in ((O, "here"), (T, f"on {theirs}")):
+            if sum(k in side.by_key for k in carriers) > 1:
+                raise Refusal(f"the lines after {_label(rb.key)} moved to more than one "
+                              f"row added {where}")
         refusal = Refusal(f"the lines after {_label(rb.key)} moved to rows added on both "
                           "sides that are not next to each other")
         parent = placed[carriers[0]].parent
@@ -651,35 +672,104 @@ def _kept_order(side: list, base: list) -> bool:
     return [k for k in side if k in shared] == [k for k in base if k in shared]
 
 
+def _unmoved(side: list, base: list) -> set:
+    """The entries of `side` (a reordering of `base`) on one longest common
+    subsequence of the two: the entries that side did not move. Ties keep the
+    earlier base entry, so the set depends on that side and the base alone."""
+    n, m = len(base), len(side)
+    best = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            best[i][j] = (best[i + 1][j + 1] + 1 if base[i] == side[j]
+                          else max(best[i + 1][j], best[i][j + 1]))
+    kept: set = set()
+    i = j = 0
+    while i < n and j < m:
+        if base[i] == side[j]:
+            kept.add(base[i])
+            i, j = i + 1, j + 1
+        elif best[i + 1][j] >= best[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return kept
+
+
+def _both_moves(base: list, ours: list, other: list) -> list | None:
+    """The entries on the base and both sides, in the base's order with each
+    side's moves applied, or None when both sides moved one entry to different
+    places (or the moves chain into a loop). An entry a side moved is one off
+    that side's longest common subsequence with the base (_unmoved); it goes
+    right after the entry before it on that side (first when there is none),
+    wherever that entry ends up, so a row moved after a row the other side
+    moved follows it. Entries placed after one entry keep the base's order.
+    The result is the same whichever side is ours."""
+    common = set(base) & set(ours) & set(other)
+    b = [k for k in base if k in common]
+    after: dict = {}
+    for side in (ours, other):
+        s = [k for k in side if k in common]
+        kept = _unmoved(s, b)
+        for i, k in enumerate(s):
+            if k in kept:
+                continue
+            prev = s[i - 1] if i else None
+            if after.get(k, prev) != prev:
+                return None                  # moved to two places
+            after[k] = prev
+    kids: dict = {}
+    for k in b:
+        if k in after:
+            kids.setdefault(after[k], []).append(k)
+    out: list = []
+
+    def emit(prev) -> None:
+        for k in kids.get(prev, ()):
+            out.append(k)
+            emit(k)
+
+    emit(None)
+    for k in b:
+        if k not in after:
+            out.append(k)
+            emit(k)
+    return out if len(out) == len(b) else None
+
+
 def weave(keys: set, base: list, ours: list, other: list) -> list:
     """The merged order of one parent's children `keys`.
 
     If theirs kept the base's relative order of the entries it shares with
-    the base, ours is primary; else if ours kept it, theirs is primary; else
-    ours is (the next `wbs update` order pass sorts the set again). The
-    result is the primary sequence, with each entry it lacks inserted after
-    its nearest preceding entry in the other side's sequence (first when there
-    is none), past any entries the other side lacks there, so that rows both
-    sides appended after one row come out contiguous, ours then theirs."""
+    the base, ours is primary; else if ours kept it, theirs is primary. Else
+    both sides reordered: the primary sequence is the entries all three hold,
+    with both sides' moves applied (_both_moves), then ours, then theirs; when
+    both sides moved one entry to different places, ours is primary (the next
+    `wbs update` order pass sorts the set again). The result is the primary
+    sequence, with each entry it lacks inserted after its nearest preceding
+    entry in the next sequence (first when there is none), past any entries
+    that sequence lacks there, so that rows both sides appended after one row
+    come out contiguous, ours then theirs."""
     if _kept_order(other, base):
-        primary, second = ours, other
+        seqs = [ours, other]
     elif _kept_order(ours, base):
-        primary, second = other, ours
+        seqs = [other, ours]
     else:
-        primary, second = ours, other
-    res = [k for k in primary if k in keys]
-    in_second = set(second)
-    for i, k in enumerate(second):
-        if k not in keys or k in res:
-            continue
-        pos = 0
-        for j in range(i - 1, -1, -1):
-            if second[j] in res:
-                pos = res.index(second[j]) + 1
-                break
-        while pos < len(res) and res[pos] not in in_second:
-            pos += 1
-        res.insert(pos, k)
+        both = _both_moves(base, ours, other)
+        seqs = [ours, other] if both is None else [both, ours, other]
+    res = [k for k in seqs[0] if k in keys]
+    for second in seqs[1:]:
+        in_second = set(second)
+        for i, k in enumerate(second):
+            if k not in keys or k in res:
+                continue
+            pos = 0
+            for j in range(i - 1, -1, -1):
+                if second[j] in res:
+                    pos = res.index(second[j]) + 1
+                    break
+            while pos < len(res) and res[pos] not in in_second:
+                pos += 1
+            res.insert(pos, k)
     if set(res) != keys:
         raise MergeBug(f"weave lost {sorted(map(key_text, keys - set(res)))}")
     return res
@@ -825,8 +915,9 @@ def new_warnings(merged: dict, o: dict, t: dict) -> list[str]:
 def merge_wbs(b: str | None, o: str | None, t: str | None, theirs: str) -> str:
     """The merged WBS.md text of one path. An absent side (None) is an empty
     document, so a file added or deleted on one side is all rows added or
-    deleted there. Raises Refusal; MergeBug when the result would not
-    re-parse to the computed rows."""
+    deleted there; only the CLI passes one, since the sync leaves a path
+    absent on either side to git. Raises Refusal; MergeBug when the result
+    would not re-parse to the computed rows."""
     O = Doc(o, "here")
     T = Doc(t, f"on {theirs}")
     B = Doc(b, "in the merge base")
@@ -835,7 +926,7 @@ def merge_wbs(b: str | None, o: str | None, t: str | None, theirs: str) -> str:
     preamble = _whole(B.preamble, O.preamble, T.preamble, lambda: Refusal(
         "the text before the first row differs on both sides"))
     placed = _place(B, O, T, theirs)
-    _share_trailers(B, O, T, placed)
+    _share_trailers(B, O, T, placed, theirs)
     rows, expect = _layout(B, O, T, placed)
     text = _join(list(preamble) + rows, eol, (O if o else T).open_end)
     added = new_warnings(_post_check(text, expect).tree, O.tree, T.tree)

@@ -890,10 +890,11 @@ _dse_refuse() {
 # _dse_failed <what> [<stderr file>] — the merger (or its setup) failed. <what> is
 # followed by the first non-empty line of <stderr file> (a Python traceback's last
 # one), capped as _ds_git_failed caps git's. Conflicted mode refuses (conflict),
-# naming the conflicted paths; clean mode keeps git's tree and warns. Caller locals:
-# reads emode, eset[], b, top.
+# naming the conflicted paths, with the hand-merge remedy, or for a timeout (<what>
+# from _dse_why) the next close's retry; clean mode keeps git's tree and warns.
+# Caller locals: reads emode, eset[], b, top.
 _dse_failed() {
-    local what="$1" line first="" last=""
+    local what="$1" line first="" last="" next
     if [ -n "${2:-}" ] && [ -s "$2" ]; then
         while IFS= read -r line || [ -n "$line" ]; do
             line="${line%$'\r'}"; [ -n "$line" ] || continue
@@ -905,8 +906,14 @@ _dse_failed() {
     fi
     if [ "$emode" = conflicted ]; then
         _ds_paths "${MF_CONFLICTED[@]}"
+        next="Merge origin/$b into $b by hand in $top; the next close pushes the result."
+        case "$what" in
+            "timed out after "*)    # transient: the next close runs the entry merge again
+                next="The next close tries the merge by entry again; if it times out again,"
+                next+=" merge origin/$b into $b by hand in $top." ;;
+        esac
         _ds_set refused conflict "merging origin/$b conflicts in $_DS_PATHS: the entry merge failed ($what)" \
-            "Merge origin/$b into $b by hand in $top; the next close pushes the result."
+            "$next"
         return 1
     fi
     if [ "${#eset[@]}" -gt 0 ]; then _ds_paths "${eset[@]}"; else _DS_PATHS=WBS.md; fi
