@@ -1127,21 +1127,29 @@ _dse_git() {
 # rc 1 after a refusal (_ds_set). A diverged merge goes through _devdoc_sync_entry
 # (#1365): a conflicted one in push mode only, a clean one in both modes; a merge it
 # changed carries a second message paragraph, "Merged by entry: <path>, <path>".
+# A held index.lock is waited out (#1056) here and at the move, on ONE clock for the
+# whole hold, silently (the sync prints one line at most). Whatever held it may have
+# switched branch, committed or started a merge, so the state is re-read after each
+# wait and the move is never re-run over a change.
 _devdoc_sync_hold() {
     local top="$1" b="$DEVDOC_SYNC_BRANCH" T="$_DS_TIP" H="" ilock="" rc=0 base="" M="" X="" erc=2 tree=""
     local -a msg=()
     _DS_KIND=""; _DS_S=""
-    _devdoc_sync_state "$top" || return 1
-    if [ "$_DS_BRANCH" != "$b" ]; then
-        _ds_set refused head-moved "HEAD moved while the sync ran"
-        return 1
-    fi
-    ilock="$("$DEVAGENT_GIT" -C "$top" rev-parse --path-format=absolute --git-path index.lock 2>"$_DS_ERR")" || rc=$?
-    if [ "$rc" -ne 0 ] || [ -z "$ilock" ]; then _ds_git_failed rev-parse "$rc" "$_DS_ERR"; return 1; fi
-    if [ -e "$ilock" ]; then
-        _ds_set refused index-lock "another git process holds $ilock"
-        return 1
-    fi
+    _devdoc_index_wait_start
+    while :; do
+        _devdoc_sync_state "$top" || return 1
+        if [ "$_DS_BRANCH" != "$b" ]; then
+            _ds_set refused head-moved "HEAD moved while the sync ran"
+            return 1
+        fi
+        ilock="$("$DEVAGENT_GIT" -C "$top" rev-parse --path-format=absolute --git-path index.lock 2>"$_DS_ERR")" || rc=$?
+        if [ "$rc" -ne 0 ] || [ -z "$ilock" ]; then _ds_git_failed rev-parse "$rc" "$_DS_ERR"; return 1; fi
+        [ -e "$ilock" ] || break
+        if ! _devdoc_index_wait; then
+            _ds_set refused index-lock "another git process holds $ilock"
+            return 1
+        fi
+    done
     H="$("$DEVAGENT_GIT" -C "$top" rev-parse -q --verify 'HEAD^{commit}' 2>"$_DS_ERR")" || rc=$?
     if [ "$rc" -ne 0 ] || [ -z "$H" ]; then _ds_git_failed rev-parse "$rc" "$_DS_ERR"; return 1; fi
     if [ "$_DS_NEW" = 1 ]; then _DS_KIND=new; _DS_S="$H"; return 0; fi
@@ -1191,7 +1199,28 @@ _devdoc_sync_hold() {
         if [ "$rc" -ne 0 ] || [ -z "$M" ]; then _ds_git_failed commit-tree "$rc" "$_DS_ERR"; return 1; fi
         X="$M"; _DS_S="$M"
     fi
-    _devdoc_sync_move "$top" "$H" "$X"
+    while ! _devdoc_sync_move "$top" "$H" "$X"; do
+        # Only the index.lock refusal is retried, and only while HEAD, the branch and the
+        # state are the ones read: a merge begun meanwhile leaves HEAD alone, and the
+        # move's undo would reset its index entries. The move takes a new snapshot.
+        [ "$DEVDOC_SYNC_REASON" = index-lock ] || return 1
+        _devdoc_index_wait || return 1
+        _devdoc_sync_state "$top" || return 1
+        if ! _devdoc_sync_at "$top" "$H"; then
+            _ds_set refused head-moved "HEAD moved while the sync ran"
+            return 1
+        fi
+        _ds_set off "" ""                    # a retry that succeeds leaves no refusal behind
+    done
+    return 0
+}
+
+# _devdoc_sync_at <top> <H> — rc 0 while HEAD is <H> on the sync's branch.
+_devdoc_sync_at() {
+    local ref h
+    ref="$("$DEVAGENT_GIT" -C "$1" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
+    h="$("$DEVAGENT_GIT" -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || h=""
+    [ "$ref" = "refs/heads/$DEVDOC_SYNC_BRANCH" ] && [ "$h" = "$2" ]
 }
 
 # _devdoc_sync_move <top> <H> <X> — fast-forward the branch, index and tree from <H>
@@ -1200,7 +1229,7 @@ _devdoc_sync_hold() {
 # the config), LC_ALL=C (the stderr parsed below is git's English). rc 1 after a
 # refusal.
 _devdoc_sync_move() {
-    local top="$1" H="$2" X="$3" rc=0 p st line hdr="" ref="" h="" ilock="" why=""
+    local top="$1" H="$2" X="$3" rc=0 p st line hdr="" ilock="" why=""
     local -a D=() gone=() left=()
     local -A xdel=() del=() existed=() w0=() nx=()
     _DS_EDITED=(); _DS_UNTRACKED=()
@@ -1257,9 +1286,7 @@ _devdoc_sync_move() {
     fi
     # A failed move, classified in this order. 1: HEAD or the branch changed (decided
     # by state, never by git's wording).
-    ref="$("$DEVAGENT_GIT" -C "$top" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
-    h="$("$DEVAGENT_GIT" -C "$top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || h=""
-    if [ "$ref" != "refs/heads/$DEVDOC_SYNC_BRANCH" ] || [ "$h" != "$H" ]; then
+    if ! _devdoc_sync_at "$top" "$H"; then
         _ds_set refused head-moved "HEAD moved while the sync ran"
         return 1
     fi
@@ -1276,7 +1303,7 @@ _devdoc_sync_move() {
                     untracked) _DS_UNTRACKED+=("${line#$'\t'}") ;;
                 esac ;;
             *) hdr=""
-               if [[ "$line" =~ \'([^\']*index\.lock)\'\:\ File\ exists ]]; then ilock="${BASH_REMATCH[1]}"; fi ;;
+               if [[ "$line" =~ $_DEVDOC_INDEX_LOCK_RE ]]; then ilock="${BASH_REMATCH[1]}"; fi ;;
         esac
     done <"$_DS_ERR"
     if [ "${#_DS_EDITED[@]}" -gt 0 ] || [ "${#_DS_UNTRACKED[@]}" -gt 0 ]; then

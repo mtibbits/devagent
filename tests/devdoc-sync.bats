@@ -293,6 +293,7 @@ _stub_holder() {
     _refuses detached
     [[ "$SYNC_LINE" == *"(detached HEAD): HEAD is detached."* ]]
     [[ "$SYNC_LINE" != *"commits not on"* ]]
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=0                           # legs g, h, j: the refusal, without the wait (#1056)
     sync_fixture "$R/g"; sync_commit "$SYNC_B" b.txt b 'B: b'; : > "$SYNC_B/.git/index.lock"
     export DEVAGENT_GIT; DEVAGENT_GIT="$(sync_git_wrapper "$R/g/w" log)"
     _refuses index-lock
@@ -315,6 +316,80 @@ _stub_holder() {
     rm "$SYNC_B/.git/index.lock"                                     # the wrapper's stand-in for another process
     [ "$(sync_snapshot "$SYNC_B")" = "$before" ]
     [ "$(_calls "$R/j/w" push)" = 0 ]
+}
+
+# --- #1056: the hold waits out a briefly held index.lock -----------------------
+
+# _diverged_with <wrapper mode> [<bound ms>] — B and origin diverged, B's git wrapped.
+_diverged_with() {
+    sync_other a.txt 'from A' 'A: a.txt'
+    sync_commit "$SYNC_B" b.txt b 'B: b'
+    W="$BATS_TEST_TMPDIR/w"
+    DEVAGENT_GIT="$(sync_git_wrapper "$W" "$1")"; export DEVAGENT_GIT
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS="${2:-30000}" DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+}
+
+@test "#1056 sync waits out an index.lock found before the move" {
+    sync_commit "$SYNC_B" b.txt b 'B: b'
+    # count the symbolic-ref calls (one per state read) up to the hold's first; the
+    # second read inside the hold is the wait's re-read, and it finds the lock gone
+    W="$BATS_TEST_TMPDIR/w"
+    DEVAGENT_GIT="$(sync_git_wrapper "$W" unlock-at:symbolic-ref:3)"; export DEVAGENT_GIT
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+    : > "$SYNC_B/.git/index.lock"
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    [ "$SYNC_RC" = 0 ] || { echo "$SYNC_LINE" >&2; false; }
+    [ "$SYNC_OUTCOME" = pushed ]
+    [ "$(_calls "$W" symbolic-ref)" -ge 3 ]
+    [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$(git -C "$SYNC_B" rev-parse HEAD)" ]
+    ! grep -q 'waiting for' "$SYNC_ERR" || false             # the sync promises one line at most
+}
+
+@test "#1056 sync waits out an index.lock that appears at the move" {
+    _diverged_with lock-merges:2
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    [ "$SYNC_RC" = 0 ] || { echo "$SYNC_LINE" >&2; false; }
+    [ "$SYNC_OUTCOME" = merged ]
+    [ -z "$SYNC_LINE" ]
+    [ -z "$SYNC_REASON" ]
+    [ "$(_calls "$W" merge)" -eq 3 ]
+    [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$(git -C "$SYNC_B" rev-parse HEAD)" ]
+    [ "$(git -C "$SYNC_B" rev-list --count --merges HEAD)" -eq 1 ]
+    [ -e "$SYNC_B/a.txt" ]
+    [ -z "$(git -C "$SYNC_B" status --porcelain)" ]
+}
+
+@test "#1056 sync refuses head-moved when HEAD moves during the wait" {
+    _diverged_with lock-then:commit
+    o="$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)"
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    [ "$SYNC_REASON" = head-moved ] || { echo "$SYNC_REASON: $SYNC_LINE" >&2; false; }
+    [ "$(_calls "$W" merge)" -eq 1 ]
+    [ "$(git -C "$SYNC_B" log -1 --format=%s)" = late ]
+    [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ]
+}
+
+@test "#1056 sync refuses mid-merge when a merge starts during the wait" {
+    _diverged_with lock-then:merging
+    before="$(git -C "$SYNC_B" rev-parse HEAD; git -C "$SYNC_B" ls-files -s)"
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    [ "$SYNC_REASON" = mid-merge ] || { echo "$SYNC_REASON: $SYNC_LINE" >&2; false; }
+    [ "$(_calls "$W" merge)" -eq 1 ]                         # the move is not run over it
+    [ "$(_calls "$W" reset)" -eq 0 ]
+    [ -e "$SYNC_B/.git/MERGE_HEAD" ]
+    [ "$(git -C "$SYNC_B" rev-parse HEAD; git -C "$SYNC_B" ls-files -s)" = "$before" ]
+}
+
+@test "#1056 sync refuses index-lock past the bound" {
+    _diverged_with lock-merges:999 50
+    before="$(sync_snapshot "$SYNC_B")"
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    [ "$SYNC_REASON" = index-lock ] || { echo "$SYNC_REASON: $SYNC_LINE" >&2; false; }
+    [ "$(_calls "$W" merge)" -ge 2 ]
+    [ "$(_calls "$W" push)" = 0 ]
+    [ -e "$SYNC_B/.git/index.lock" ]                         # never removed by the sync
+    rm "$SYNC_B/.git/index.lock"
+    [ "$(sync_snapshot "$SYNC_B")" = "$before" ]
 }
 
 @test "#1148 busy lock: skipped for this close" {
