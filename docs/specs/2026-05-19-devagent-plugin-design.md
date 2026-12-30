@@ -2167,7 +2167,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:capture epic <text>` | script + skill | Force-type to epic |
 | `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts, each with its Dependencies block filled (#1105) |
 | `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968); on every tier it checks the draft's Dependencies block, and from Standard up each `Blocked by` entry on its tracker (#1105) |
-| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
+| `/devagent:file <capture-slug> [origin\|fork]`, `/devagent:file --links-only <capture-slug>` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
 | `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
@@ -2581,7 +2581,11 @@ folder from the owning project's config by the recorded `target` (exit 3);
 writes; the devDoc commit; exit 0, or 3 when a link is still open. It never opens
 `draft.md`, and no draft, question, tier, block or leak check runs, because it
 sends recorded issue numbers alone. A `.pending` marker beside `filed.toml` gives
-a warning, and the links of the recorded issue are retried.
+a warning, and the links of the recorded issue are retried. Filing a filed capture
+again without `--refile` exits 3 as before; while links are `pending` or `failed`,
+its line names them and `/devagent:file --links-only <slug>`, not `--refile`. A
+link whose cause lasts stays `failed`: once the dependency is on the issue as
+text, deleting the entry's line under `[blocked_by]` settles it.
 
 **The devDoc not-pushed line (#1148).** After the project blocks (`--all`: after
 every block; `<project>`: after its own), `/devagent:status` prints one line for

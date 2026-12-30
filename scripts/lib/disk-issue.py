@@ -27,7 +27,9 @@ try:
 except ImportError:   # Windows: _folder_lock uses msvcrt
     fcntl = None
 
-KEYS = ("state", "status", "parent", "blocked_by", "labels", "github")
+# Also the order they are written in. A devagent that does not know a key ends the
+# header at its line, so a new key goes last (#1390).
+KEYS = ("state", "status", "parent", "labels", "github", "blocked_by")
 MAX_UNCLOSED = 1000
 _IS_WINDOWS = os.name == "nt"
 _LOCK_WAIT_S = 5.0

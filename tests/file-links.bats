@@ -195,7 +195,7 @@ _shim() {
 READ1='[viewer-permission] [o/r]'
 CREATE='[create] [o/r] [A captured idea] [BODY]'
 HAND='add this line to the issue by hand: Blocked by:'
-RETRY='retry with file.sh --links-only --slug idea; if it fails the same way again, the cause will not pass by itself: fix it, or'
+RETRY='retry with /devagent:file --links-only idea; if it fails the same way again, the cause will not pass by itself: fix it, or'
 
 @test "a valid block is filed as text and links" {
   _draft '## Dependencies' 'Blocked by: #12, owner/repo#13,' '  https://github.com/x/y/issues/14, PROJ-15, disk:16' \
@@ -381,7 +381,7 @@ LEGS
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" _go '## Dependencies' 'Blocked by: #1042'
   _ok
   _states '"1042" = "pending"'
-  _lines 'file.sh: link #1042: linked, but filed.toml was not updated; check that it can be written, then run file.sh --links-only --slug idea'
+  _lines 'file.sh: link #1042: linked, but filed.toml was not updated; check that it can be written, then run /devagent:file --links-only idea'
 }
 
 @test "links: with no linkable entry filed.toml is as before" {
@@ -411,6 +411,20 @@ LEGS
   _lines 'file.sh: cannot write the issue body (deps-block.py exit 1); nothing was filed'
   _log "$READ1"
   [ ! -e "$CAP/.pending" ]
+  [ ! -e "$CAP/filed.toml" ]
+}
+
+@test "links: a draft that changes after the check is refused with the reason" {
+  # The render is the second read; a python3 that spoils the block just before it.
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "case \"\$*\" in *'deps-block.py render'*) sed -i 's/^Blocked by: .*/Blocked by: soon/' '$CAP/draft.md' ;; esac" \
+    "exec \"$(command -v python3)\" \"\$@\"" > "$BATS_TEST_TMPDIR/bin/python3"
+  chmod +x "$BATS_TEST_TMPDIR/bin/python3"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _go '## Dependencies' 'Blocked by: #1042'
+  [ "$status" -eq 3 ] || { echo "$status $stderr"; return 1; }
+  _lines 'file.sh: cannot write the issue body (line 4: Blocked by: entry 1 is not a reference (#N, owner/repo#N, an issue URL, a Jira key or disk:<N>); when nothing blocks this issue, write none); nothing was filed'
+  _log "$READ1"
   [ ! -e "$CAP/filed.toml" ]
 }
 
@@ -491,6 +505,28 @@ LINK7='[link-blocked-by] [o/r] [7]'
   _said 0 'file.sh: link #1050: linked'
   _log "$LINK7 [1050]"
   _states '"1042" = "linked"' '"1050" = "linked"'
+}
+
+@test "a filed capture with open links names them and the retry, not --refile" {
+  local filed="already filed: $CAP/filed.toml" plain
+  plain="$filed (use --refile to re-file)"
+  echo kill > "$LINKS/1042"
+  _go '## Dependencies' 'Blocked by: #1042, #1050'
+  [ "$status" -eq 137 ]
+  rm "$LINKS/1042" "$STUB_LOG"
+  _file
+  _said 3 "$filed, but its links to #1042, #1050 are not written; write them with /devagent:file --links-only idea (--refile would file a second issue)"
+  _record '"11" = "failed (exit 1)"' '"12" = "linked"' '"13" = "refused (unsupported)"'
+  _file
+  _said 3 "$filed, but its links to #11 are not written; write them with /devagent:file --links-only idea (--refile would file a second issue)"
+  # Nothing left to write, or a record that cannot be read: as before.
+  _record '"12" = "linked"' '"13" = "refused (unsupported)"'
+  _file
+  _said 3 "$plain"
+  _record '"11" = "pending'
+  _file
+  _said 3 "$plain"
+  [ ! -e "$STUB_LOG" ]
 }
 
 @test "links-only: refuses without filed.toml, and with .pending alone" {
@@ -653,6 +689,11 @@ Plan:
   sed 's/^target = .*/target = "fork"/' "$BATS_TEST_TMPDIR/before" > "$CAP/filed.toml"
   _retry
   _said 3 'file.sh: capture idea was filed on disk, and [project.fl.issue_source_fork] names no disk folder; no link was written'
+
+  # No project owns the devDoc: that is the cause to name.
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.fl.devdoc_dir '"/nowhere"'
+  _retry
+  _said 3 "file.sh: capture idea was filed on disk, and no single project in config.toml owns its devDoc, so the folder is not known; no link was written"
 }
 
 # ---------------------------------------------------------------- the contract docs (#1390)
@@ -677,4 +718,13 @@ Plan:
     [[ "$doc" == *"$want"* ]] || { echo "file.md: $want"; return 1; }
   done
   [ "$n" -eq 16 ]
+
+  # README: the two rows of the contract, and what filing does with a dependency.
+  local readme="$PLUGIN_ROOT/README.md" filing
+  grep -qE '^\| `link-blocked-by` +\| `<repo> <num> <blocker>`' "$readme"
+  grep -qE '^\| `viewer-permission` +\| `<repo>`' "$readme"
+  filing="$(sed -n '/^### Filing a capture/,/^## Trust policy/p' "$readme" | tr '\n' ' ' | tr -s ' ')"
+  for want in 'native blocked-by link' '`Blocked by (not linked):`' '`/devagent:file --links-only <slug>`'; do
+    [[ "$filing" == *"$want"* ]] || { echo "README: $want"; return 1; }
+  done
 }

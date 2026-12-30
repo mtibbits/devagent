@@ -318,14 +318,15 @@ print("ok", len(cases))'
   printf '# T\r\nparent: 3\r\nblocked_by: #3, 7\r\nlabels: a\r\n\r\nx\r\n' > "$W/1.md"
   run --separate-stderr di parse "$W/1.md"
   [ "$status" -eq 0 ] || { echo "$output$stderr"; return 1; }
-  [ "$(json_get "$output" 'o["keys"]')" = '{"state": "open", "parent": 3, "blocked_by": [3, 7], "labels": ["a"]}' ]
+  [ "$(json_get "$output" 'o["keys"]')" = '{"state": "open", "parent": 3, "labels": ["a"], "blocked_by": [3, 7]}' ]
   # The same list in another spelling writes nothing; a new one changes its line alone.
   cp "$W/1.md" "$W/1.orig"
   di set "$W/1.md" 'blocked_by=3,#7'
   cmp "$W/1.md" "$W/1.orig"
   printf '# T\nstate: closed\nparent: 3\nlabels: a\n\n## Prompt\nx\n' > "$W/2.md"
-  di set "$W/2.md" 'blocked_by=3, 7'
-  [ "$(cat "$W/2.md")" = "$(printf '# T\nstate: closed\nparent: 3\nblocked_by: 3, 7\nlabels: a\n\n## Prompt\nx')" ]
+  # Last: a devagent that does not know the key ends the header at it, and loses no key below.
+  di set "$W/2.md" 'blocked_by=3, 7' github=o/r#4
+  [ "$(cat "$W/2.md")" = "$(printf '# T\nstate: closed\nparent: 3\nlabels: a\ngithub: o/r#4\nblocked_by: 3, 7\n\n## Prompt\nx')" ]
 }
 
 @test "di: a bad blocked_by value is refused by name" {

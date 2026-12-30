@@ -261,6 +261,18 @@ push_gate_open() {
   [[ "${gate_exempt}" -eq 1 || "${DEVAGENT_PERMISSION_PUSH_MR:-false}" == true || "${YES}" -eq 1 ]]
 }
 
+# open_links: "#1, #2", the links filed.toml still holds as pending or failed; empty
+# with none, and for a file that cannot be read (--links-only says what is wrong).
+open_links() {
+  local rows kind number state out=""
+  rows="$(python3 "${SCRIPT_DIR}/../lib/deps-block.py" links list "${filed}" 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r kind number state _; do
+    [[ "${kind}" == link && ( "${state}" == pending || "${state}" == failed* ) ]] || continue
+    out+=", #${number}"
+  done <<<"${rows}"
+  printf '%s' "${out#, }"
+}
+
 # links_only (#1390): write the links filed.toml still holds as pending or failed,
 # then exit. It sends recorded issue numbers alone, so draft.md is never opened and
 # none of a filing's checks of it run. DEVAGENT_ISSUE_BACKEND and DEVAGENT_REPO_*
@@ -301,12 +313,16 @@ links_only() {
   backend_kind
   if [[ "${is_disk}" -eq 1 ]]; then
     # The record never names the folder, so the owner's config does.
+    [[ -n "${_proj}" ]] || {
+      echo "file.sh: capture ${SLUG} was filed on disk, and no single project in config.toml owns its devDoc, so the folder is not known; no link was written" >&2
+      exit 3
+    }
     section="$(issue_source_section "${side}")" folder=""
-    if [[ -n "${_proj}" ]] && issue_backend_is_disk "$(config_get_project_field "${_proj}" "${section}.backend" 2>/dev/null || true)"; then
+    if issue_backend_is_disk "$(config_get_project_field "${_proj}" "${section}.backend" 2>/dev/null || true)"; then
       folder="$(config_get_project_field "${_proj}" "${section}.repo" 2>/dev/null || true)"
     fi
     [[ -n "${folder}" ]] || {
-      echo "file.sh: capture ${SLUG} was filed on disk, and [project.${_proj:-<name>}.${section}] names no disk folder; no link was written" >&2
+      echo "file.sh: capture ${SLUG} was filed on disk, and [project.${_proj}.${section}] names no disk folder; no link was written" >&2
       exit 3
     }
     repo="${folder}"
@@ -366,7 +382,12 @@ pending="${cap_dir}/.pending"
 if [[ "${LINKS_ONLY}" -ne 1 ]]; then
   [[ -f "${draft}" ]] || { echo "missing draft.md at ${draft}" >&2; exit 3; }
   if [[ -e "${filed}" && "${REFILE}" -ne 1 ]]; then
-    echo "already filed: ${filed} (use --refile to re-file)" >&2
+    _open="$(open_links)"
+    if [[ -n "${_open}" ]]; then
+      echo "already filed: ${filed}, but its links to ${_open} are not written; write them with /devagent:file --links-only ${SLUG} (--refile would file a second issue)" >&2
+    else
+      echo "already filed: ${filed} (use --refile to re-file)" >&2
+    fi
     exit 3
   fi
   # #113: a .pending marker with no filed.toml means a prior run died between the
@@ -704,7 +725,7 @@ if [[ "${_render}" -eq 1 ]]; then
   _rc=0
   deps_render "${draft}" "${SLUG}" "${backend}" "${repo}" "${_body_tmp}" ${_links[0]:+--links} || _rc=$?
   [[ "${_rc}" -eq 0 ]] || {
-    echo "file.sh: cannot write the issue body (deps-block.py exit ${_rc}); nothing was filed" >&2
+    echo "file.sh: cannot write the issue body (${DEPS_ERR:-deps-block.py exit ${_rc}}); nothing was filed" >&2
     exit 3
   }
   body="${_body_tmp}"

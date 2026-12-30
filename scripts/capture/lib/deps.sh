@@ -53,10 +53,15 @@ deps_check() {
 }
 
 # deps_render <draft> <slug> <backend> <repo> <out> [--links]: write the body to file
-# (#1390) to <out>. Returns the reader's exit, 0 when <out> is good. Its stderr is
-# dropped: the block was checked before, so all it could hold is a traceback.
+# (#1390) to <out>. Returns the reader's exit, 0 when <out> is good. SETTER-GLOBAL:
+# DEPS_ERR, the refusal (only with 3: the draft changed after deps_check). What
+# another exit wrote to stderr may be a traceback, so it is dropped.
+# shellcheck disable=SC2034  # the global is the callers'
 deps_render() {
-  _deps_reader render "$1" "$2" "$3" "$4" "${@:6}" >"$5" 2>/dev/null
+  local rc=0
+  DEPS_ERR="$(_deps_reader render "$1" "$2" "$3" "$4" "${@:6}" 2>&1 >"$5")" || rc=$?
+  if [[ "${rc}" -eq 3 ]]; then DEPS_ERR="${DEPS_ERR#deps-block: }"; else DEPS_ERR=""; fi
+  return "${rc}"
 }
 
 # deps_link_all <backend-script> <repo> <issue> <slug> <filed.toml> <N>...: write
@@ -67,7 +72,7 @@ deps_render() {
 # shellcheck disable=SC2034  # the global is the callers'
 deps_link_all() {
   local script="$1" repo="$2" issue="$3" slug="$4" filed="$5" n rc state more by_hand
-  local retry="file.sh --links-only --slug ${slug}"
+  local retry="/devagent:file --links-only ${slug}"
   shift 5
   DEPS_LINKS_OPEN=0
   for n in "$@"; do

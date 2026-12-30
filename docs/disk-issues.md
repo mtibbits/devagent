@@ -79,18 +79,24 @@ line between them and the title. Only these six lowercase keys count:
 | `state` | Exactly `open` or `closed`. No `state:` line means open. | `state: closed` |
 | `status` | Free text. | `status: In Progress` |
 | `parent` | An issue number, with or without a leading `#`. | `parent: 3` |
-| `blocked_by` | A comma-separated list of the issues that block this one, each an issue number with or without a leading `#`, none twice (#1390). | `blocked_by: 7, 12` |
 | `labels` | A comma-separated list. Each label is trimmed and none may be empty, so a label cannot contain a comma. | `labels: ui, settings` |
 | `github` | `owner/name#N`. | `github: octo/site#12` |
+| `blocked_by` | A comma-separated list of the issues that block this one, each an issue number with or without a leading `#`, none twice (#1390). | `blocked_by: 7, 12` |
 
 - A value is trimmed at both ends and must not be empty.
 - A key that appears twice is a fault, and so is a value outside these rules.
 - The first line that is not one of the six keys ends the header. That line
   and everything after it are the body.
-- A devagent older than #1390 does not know `blocked_by`: it refuses a file
-  that holds the key, and its `issue-list` then fails for the whole folder.
-  Update devagent on every machine that reads the folder before one of them
-  files an issue with a dependency.
+- A devagent older than #1390 does not know `blocked_by`, so the header ends
+  there for it. It refuses a file that has a `## Prompt` heading, as every file
+  devagent creates has, and its `issue-list` then fails for the whole folder. In a
+  file without one it reads the line, and any key below it, as prompt text, which
+  is why the writer puts this key last. Update devagent on every machine that
+  reads the folder before one of them files an issue with a dependency, and
+  remove the `blocked_by` lines before going back to an older one.
+- The other way round, a line of prose directly under the header that starts
+  `blocked_by:` was body text before #1390 and is a fault now. Put a blank line
+  above it.
 
 **Only known keys count, and prose needs a blank line above it.** The minimal
 form already has that blank line. Without it, a first line of prose that
@@ -168,7 +174,7 @@ a faulty file is left untouched and the write fails with exit code 4.
 - **`set`** sets or removes header keys, and optionally adds one comment, in a
   single write, so a transition that sets a status, closes the issue and logs
   an entry is never left half done. New keys go in the order `state`,
-  `status`, `parent`, `blocked_by`, `labels`, `github`. Setting `state` to `open` removes
+  `status`, `parent`, `labels`, `github`, `blocked_by`. Setting `state` to `open` removes
   the line. Values are written as given, after trimming (`parent=#3` writes
   `parent: #3`). A call that changes nothing writes nothing.
 - **Line endings, BOM and mode.** A write keeps the file's own line ending (LF
@@ -228,7 +234,7 @@ Each line is one JSON object, UTF-8, with these fields in this order:
 |---|---|---|
 | `n` | integer: the issue number | always |
 | `title` | string | valid file |
-| `keys` | object: always has `state` (`"open"` when there is no line); `parent` as a bare integer; `blocked_by` as an array of integers; `labels` as an array of strings; `status` and `github` as strings | valid file |
+| `keys` | object: always has `state` (`"open"` when there is no line); `parent` as a bare integer; `labels` as an array of strings; `blocked_by` as an array of integers; `status` and `github` as strings | valid file |
 | `prompt` | string, LF line endings | valid file |
 | `comments` | array of objects, each with `date` (string), `text` (string, LF line endings) and `line` (integer, the entry's first line) | valid file |
 | `faults` | array of objects, each with `line` (integer) and `message` (string) | faulty file, instead of the four fields above |

@@ -82,9 +82,9 @@ NOT_LINKED = "Blocked by (not linked): "
 # A link's state in filed.toml. "failed" can be retried; "refused" is final.
 STATES = re.compile(r"pending|linked|failed \(exit [1-9][0-9]{0,2}\)|refused \((?:permission denied|unsupported)\)")
 # What `links list` takes from a filed.toml: a github filing, or disk's label.
-_PART = r"(?!\.{1,2}(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*"
+_PART = r"(?!\.{1,2}(?:/|$))[A-Za-z0-9._-]+"
 FILING = {"issue_num": re.compile(r"[1-9][0-9]{0,17}"), "backend": re.compile(r"github|[Dd][Ii][Ss][Kk]"),
-          "repo": re.compile(rf"(?:{_PART}/)?{_PART}/{_PART}"), "target": re.compile(r"origin|fork")}
+          "repo": re.compile(rf"(?!-)(?:{_PART}/)?{_PART}/{_PART}"), "target": re.compile(r"origin|fork")}
 
 
 class Refusal(Exception):
@@ -111,7 +111,7 @@ class Value(NamedTuple):
 
 class Block(NamedTuple):
     heading: int    # the heading's line
-    end: int        # the last line before the next heading
+    end: int        # the last line before the next heading, or before a comment left open
     values: dict    # Value by key
     related: int    # the last line with text of the first ## Related, or 0
 
@@ -219,8 +219,9 @@ def _scan(text: str) -> Block | None:
         raise Refusal(hidden_f, f"{inside} code fence that line {fence_at} opens and nothing closes; close it above the heading")
     if not heading:
         return None
-    # Lines put below an open comment or fence would be hidden by it.
-    return Block(heading, end or stop, values, filled or (0 if comment or fence else related))
+    # Lines put below an open comment or fence would be hidden by it. Only a comment can
+    # be open inside the block; it hides the rest of the draft, which is not the block's.
+    return Block(heading, end or (comment_at - 1 if comment else stop), values, filled or (0 if comment or fence else related))
 
 
 # --- the values --------------------------------------------------------------------

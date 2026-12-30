@@ -520,6 +520,13 @@ _lines() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/want"; }
   printf '%s\n' '# t' '## Dependencies' 'Blocked by: #12' "$nb" "$more" '' '## Related' 'x' '<!-- open' 'y' > "$DRAFT"
   _lines '# t' '## Related' "$nb" "$more" '' '## Related' 'x' '<!-- open' 'y'
   _body "$W" --links
+  # Nor may a comment that the block itself leaves open hide them, or go with the block.
+  printf '%s\n' '# t' '## Dependencies' 'Blocked by: x/y#1' "$nb" "$more" '<!-- open' '' '## Source' 'x' > "$DRAFT"
+  _lines '# t' '## Dependencies' 'Blocked by (not linked): x/y#1' '' '## Related' "$nb" "$more" '' '<!-- open' '' '## Source' 'x'
+  _body "$W" --links
+  printf '%s\n' '# t' '## Dependencies' 'Blocked by: #12' "$nb" "$more" '<!-- open' '' '## Source' 'x' > "$DRAFT"
+  _lines '# t' '## Related' "$nb" "$more" '' '<!-- open' '' '## Source' 'x'
+  _body "$W" --links
   # The end of a file with no final newline.
   printf '# t\n\n## Dependencies\nBlocked by: x/y#1\n%s\n%s' "$nb" "$more" > "$DRAFT"
   printf '# t\n\n## Dependencies\nBlocked by (not linked): x/y#1\n\n## Related\n%s\n%s' "$nb" "$more" > "$W"
@@ -527,7 +534,7 @@ _lines() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/want"; }
   printf '# t\n\n## Dependencies\nBlocked by: #1\n%s\n%s\n\n## Related\n- #3' "$nb" "$more" > "$DRAFT"
   printf '# t\n\n## Related\n- #3\n\n%s\n%s' "$nb" "$more" > "$W"
   _body "$W" --links
-  [ "$RENDERED" -eq 9 ]
+  [ "$RENDERED" -eq 11 ]
 }
 
 @test "render: CRLF and bytes that are not UTF-8 survive" {
@@ -766,6 +773,12 @@ _list() { run --separate-stderr python3 "$READER" links list "$FILED"; }
   _list
   [ "${lines[0]}" = $'filing\t7\tgithub\tghe.example.com/o/r.x_y-z\torigin' ] || { echo "$output$stderr"; return 1; }
 
+  # What github.sh takes is what a filing records: a part may start with a hyphen.
+  _toml_file
+  sed -i 's#^repo = .*#repo = "o/-r"#' "$FILED"
+  _list
+  [ "${lines[0]}" = $'filing\t7\tgithub\to/-r\torigin' ] || { echo "$output$stderr"; return 1; }
+
   # No table: nothing to say, whatever else the file holds.
   printf 'issue_num = "ABC-7"\nbackend = "jira"\n' > "$FILED"
   _list
@@ -792,6 +805,7 @@ s/^backend = .*/backend = "Disk"/|its repo is missing or malformed
 s/^repo = .*/repo = 5/|its repo is missing or malformed
 s/^repo = .*/repo = "-o\/r"/|its repo is missing or malformed
 s/^repo = .*/repo = "..\/.."/|its repo is missing or malformed
+s/^repo = .*/repo = "-h\/o\/r"/|its repo is missing or malformed
 s/^repo = .*/repo = "o\/r\\n"/|its repo is missing or malformed
 s/^repo = .*/repo = "o"/|its repo is missing or malformed
 s/^target = .*//|its target is missing or malformed
@@ -801,7 +815,7 @@ s/^"104" = .*/"104" = "done"/|the state of the link to #104 is malformed
 s/^"104" = .*/"104" = 1/|the state of the link to #104 is malformed
 s/^\[blocked_by\]/[blocked_by/|it is not TOML
 LEGS
-  [ "$n" -eq 17 ]
+  [ "$n" -eq 18 ]
   printf 'blocked_by = "x"\n' > "$FILED"; cp "$FILED" "$BATS_TEST_TMPDIR/before"
   _list
   _left 3 'its blocked_by is not a table'

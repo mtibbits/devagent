@@ -1,12 +1,16 @@
 ---
 description: File a capture draft as a tracker issue (origin or fork)
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read
-argument-hint: "<capture-slug> [origin|fork]"
+argument-hint: "<capture-slug> [origin|fork] | --links-only <capture-slug>"
 ---
 
 # /devagent:file
 
 Args: `<capture-slug> [origin|fork]` (default: the project's `default_issue_source`; unset, its only configured issue source, else `origin`: the rule `/devagent:pull` uses, #1099)
+
+Or: `--links-only <capture-slug>`. It files nothing: skip the steps below and run
+the call under **Retrying links**. When its permission gate is closed, step 2's
+rule for `--yes` holds.
 
 If `default_issue_source` is set to anything but `"origin"` or `"fork"`, or
 names a source with no `backend`, STOP and report the key —
@@ -38,7 +42,8 @@ names a source with no `backend`, STOP and report the key —
 
    Exit map (#559 — rc-precise, pinned by `tests/file.bats`): `0` filed ·
    `2` usage/bad `--target` · `3` draft or state problem (e.g. missing
-   `draft.md`, already filed, stale `.pending`, no H1 title,
+   `draft.md`, already filed (when links are still to be written, the line names
+   them and `--links-only`: run that, never `--refile`), stale `.pending`, no H1 title,
    invalid `tiers.toml`, a `## Dependencies` block that cannot be filed,
    an operator question that is not done, backend failure) · `4` `push_mr` gate closed (the plan lists the leak gate's causes) ·
    `leak-held` refused by the leak gate, nothing created (the code is that id's row in
@@ -185,6 +190,9 @@ names a source with no `backend`, STOP and report the key —
      Some causes last: the blocker does not exist, the login is no longer valid,
      or the entry is the issue's own number. When a link fails a second time in
      the same way, report it to the operator and stop; do not loop.
+     Its entry stays `failed`, so each `--links-only` exits 3 until the
+     dependency is settled by hand: add the text to the issue, then delete the
+     entry's line under `[blocked_by]` in `filed.toml`.
    - `refused (permission denied)` and `refused (unsupported)`: final. The line
      gives the text to add to the issue by hand.
 
@@ -241,7 +249,7 @@ names a source with no `backend`, STOP and report the key —
    `filed.toml`; the gate is `push_mr` or `--yes`, asked only when a link is left
    to write, and not at all for the plugin's own `disk.sh`. Its exits: `0` every
    link is written, or none was left · `2` usage · `3` no `filed.toml`, one that
-   cannot be read, no disk folder in the config, or a link that failed again ·
+   cannot be read, no disk folder to be found in the config, or a link that failed again ·
    `4` the gate is closed (the plan names the issue and its links) · `9` any trust
    policy on the host. A `refused` link is never retried: relay its line, which
    names the text to add to the issue by hand.
