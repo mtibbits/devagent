@@ -302,10 +302,11 @@ _art660() {
 # newest artifact's platform: line when there is one: on a host whose chmod is a no-op, a
 # real run-suite artifact makes that line mandatory (#697).
 _mr660() {
-    local art; art="$(_art 2>/dev/null | sort | tail -1)"
+    . "$DEVAGENT_ROOT/scripts/lib/evidence.sh"
+    local art; art="$(evidence_newest_artifact "$DEVDOC_DIR/Issue-1")"
     { echo '## Summary'; echo x; echo '## Evidence'
       echo "suite: 1/1 bats @ ${1:-$(git -C "$SOURCE_DIR" rev-parse HEAD)}"; echo "files: 1 changed"
-      [ -z "$art" ] || sed -n '/^platform:/{p;q;}' "$art"; } \
+      [ -z "$art" ] || evidence_platform_line "$art"; } \
       > "$DEVDOC_DIR/Issue-1/mr.md"
 }
 # The cross-environment shape (#655): the artifact names a tree that does not exist

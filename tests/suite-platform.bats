@@ -873,6 +873,12 @@ WARN149="preship-evidence: WARN $D mr.md has no '## Evidence' block; skipping ev
 # _art697 <text after "file_modes:"> <platform body>: _art654 plus one file_modes: line. The
 # caller supplies the padding after the colon.
 _art697() { _art654 "$2"; printf 'file_modes:%s\n' "$1" >> "$(_art)"; }
+# _git_bash697: the GIT_BASH platform, with the #565 no-op chmod/stat pair behind its modes=.
+_git_bash697() {
+    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
+    _shim chmod 'exit 0'
+    _shim stat 'echo 644; exit 0'
+}
 _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC_DIR/Issue-1/mr.md"; }
 
 @test "#697 lib: evidence_modes_unexercised reads the first token of the first file_modes: line" {
@@ -953,9 +959,7 @@ _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC
 }
 
 @test "#697 end to end: a suite-less run needs no platform: line (pin)" {
-    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
-    _shim chmod 'exit 0'
-    _shim stat 'echo 644; exit 0'
+    _git_bash697
     git -C "$SOURCE_DIR" rm -q -r tests
     git -C "$SOURCE_DIR" commit -q -m "no tests"
     _rs
@@ -1005,9 +1009,7 @@ _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC
     [[ "$output" == *"'file_modes: no-op'"* ]]
     [[ "$output" == *"re-run run-suite with this plugin's scripts"* ]]
     [[ "$output" == *"add this line to the block: the platform: line of an artifact re-run by run-suite"* ]]
-    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
-    _shim chmod 'exit 0'
-    _shim stat 'echo 644; exit 0'
+    _git_bash697
     DEVAGENT_DATE_OVERRIDE=2099-01-01 _rs
     [ "$status" -eq 0 ]
     _mr654 "$(_line platform)"
@@ -1029,9 +1031,7 @@ _mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC
 }
 
 @test "#697 end to end: a no-op run fails without the platform: line and passes with it" {
-    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
-    _shim chmod 'exit 0'
-    _shim stat 'echo 644; exit 0'
+    _git_bash697
     _rs
     [ "$status" -eq 0 ]
     [ "$(_line file_modes)" = "$NOOP697" ]                           # the fixtures' body is the producer's

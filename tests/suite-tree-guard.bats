@@ -298,10 +298,7 @@ _lit_clone() {
     art="$(ls "$DEVDOC_DIR/Issue-1/analysis/"*-suite-count.txt)"
     grep -q "^head: $WT_HEAD" "$art"          # measured the WORKTREE, not source_dir
     grep -q "^tree: $(cd "$WT" && pwd -P)$" "$art"
-    { echo '## Summary'; echo x; echo '## Evidence'
-      echo "suite: 1/1 bats @ $WT_HEAD"; echo "files: 1 changed"
-      sed -n '/^platform:/{p;q;}' "$art"; } \
-      > "$DEVDOC_DIR/Issue-1/mr.md"
+    _mk_mr "$WT_HEAD"
     run "$DEVAGENT_ROOT/scripts/preship-evidence.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ]
     [[ "$output" == *"PASS"* ]]
@@ -331,10 +328,11 @@ FOREIGN_TREE="/nonexistent/other-env/devagent"
 # the newest artifact's platform: line when there is one: on a host whose chmod is a no-op,
 # a real run-suite artifact makes that line mandatory (#697).
 _mk_mr() {
-    local art; art="$(ls "$DEVDOC_DIR/Issue-1/analysis/"*-suite-count.txt 2>/dev/null | sort | tail -1)"
+    . "$DEVAGENT_ROOT/scripts/lib/evidence.sh"
+    local art; art="$(evidence_newest_artifact "$DEVDOC_DIR/Issue-1")"
     { echo '## Summary'; echo x; echo '## Evidence'
       echo "suite: 1/1 bats @ ${1:-$SRC_HEAD}"; echo "files: 1 changed"
-      [ -z "$art" ] || sed -n '/^platform:/{p;q;}' "$art"; } \
+      [ -z "$art" ] || evidence_platform_line "$art"; } \
       > "$DEVDOC_DIR/Issue-1/mr.md"
 }
 _foreign_fixture() {

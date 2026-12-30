@@ -341,6 +341,10 @@ _platform_rung() {   # <artifact file> <its head: sha> [no-block]
 }
 # _qjoin <item...> - stdout: 'a', 'b', ... (the quoted list the failure messages name).
 _qjoin() { local o="" x; for x; do o+="${o:+, }'$x'"; done; printf '%s' "$o"; }
+# _modes_trigger <artifact> - stdout: the file_modes: token that makes the platform: line
+# mandatory while nothing is declared (#697); nothing under a declaration, which requires the
+# line by itself.
+_modes_trigger() { $PLATFORM_DECLARED_SET || evidence_modes_unexercised "$1"; }
 # _modes_clause <token> - stdout: why a run whose file modes were not exercised needs its
 # platform: line, the text both exits share (#697). Reads a_platform_line, so call it only
 # after _platform_rung.
@@ -534,10 +538,11 @@ if ! grep -q '^## Evidence' "$mr"; then
   # blind spot: a TRAILING blank ('(error) ') is not '(error)' on either path. It is an
   # unparseable line, and this back-compat path deliberately lets unparseable lines
   # through (#149).
-  _early_pytest_body=""
+  _early_pytest_body=""; _modes_tok=""
   if [ -n "$_early_artifact" ]; then
     evidence_suite_resolve "$_early_artifact"
     _early_pytest_body="$EVIDENCE_PYTEST_BODY"
+    _modes_tok="$(_modes_trigger "$_early_artifact")"
   fi
   if [ "$_early_pytest_body" = "(error)" ]; then
     die "preship-evidence: artifact records 'pytest: (error)' — tests/test_*.py exist in the measured tree but pytest did not measure them (missing interpreter, a venv without pytest, an import/collection error, or a pytest that printed no summary line naming a test outcome: run-suite's warning gives the remedy, #709). The suite was NOT measured, so nothing can honestly describe it, and removing the '## Evidence' block does not make it shippable (#466). Point DEVAGENT_PYTEST_PYTHON at an interpreter that can run the suite, then re-run run-suite."
@@ -549,11 +554,9 @@ if ! grep -q '^## Evidence' "$mr"; then
   # own failures (PLATFORM UNATTESTED, a missing or malformed line) follow, and the rung is
   # told no-block, so it offers no acknowledgment: one cannot clear this exit. The main
   # path's Evidence arm never runs on this exit, so the fact is reported once.
-  # #697: with nothing declared it fails the same way when the artifact says its run did
-  # not exercise file modes, the case the main path's last platform: arm refuses; only the
-  # reason differs. Neither, or no artifact: byte-identical to #149.
-  fails=(); _modes_tok=""
-  [ -z "$_early_artifact" ] || _modes_tok="$(evidence_modes_unexercised "$_early_artifact")"
+  # #697: undeclared, a set _modes_tok fails it the same way, with its own reason. Neither,
+  # or no artifact: byte-identical to #149.
+  fails=()
   if [ -n "$_early_artifact" ] && { $PLATFORM_DECLARED_SET || [ -n "$_modes_tok" ]; }; then
     _platform_rung "$_early_artifact" "$(evidence_art_head "$_early_artifact")" no-block
     _platform_attest_warn
@@ -789,13 +792,13 @@ fi
 #                          paste; else FAIL when the run did not exercise file modes
 #                          (#697, _modes_tok), naming the same line; else passes (AC3)
 # An mr.md with NO Evidence block never gets here: the #149 exit above owns it (D10).
-_modes_tok="$(evidence_modes_unexercised "$artifact")"
+_modes_tok="$(_modes_trigger "$artifact")"
 if [ "${#ev_platforms[@]}" -gt 1 ]; then
   fails+=("Evidence platform line duplicated: mr.md's Evidence block has ${#ev_platforms[@]} platform: lines ($(_qjoin "${ev_platforms[@]}")), and exactly one may stand (#654). Keep only this line: $_plat_line_hint")
 elif [ -n "$ev_platform" ]; then
   if [ -z "$a_platform_line" ]; then
     _del_remedy="; with no evidence_platforms declared, deleting the Evidence line also clears this"
-    if ! $PLATFORM_DECLARED_SET && [ -n "$_modes_tok" ]; then _del_remedy=""; fi   # #697 would refuse next
+    [ -z "$_modes_tok" ] || _del_remedy=""                          # #697 would refuse next
     fails+=("Evidence platform line without an artifact line: mr.md has '$ev_platform', but the artifact has no platform: line to back it (#654). Re-run run-suite with this plugin's scripts and copy the platform: line it writes$_del_remedy")
   elif [ "$ev_platform" != "$a_platform_line" ]; then
     fails+=("Evidence platform line mismatch: mr.md='$ev_platform' vs artifact='$a_platform_line' — copy the artifact's line whole, byte for byte (#654)")
