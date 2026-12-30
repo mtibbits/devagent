@@ -318,9 +318,7 @@ _suite_jobs_within_bound "$suite_jobs" \
 # not a config key: how long an origin may take to answer is a fact about the session's
 # network, not the tree. Tests set it tiny. Validated here, before any network call or
 # suite, like suite_jobs above; scrubbed from both suite children below.
-fetch_timeout="${DEVAGENT_FETCH_TIMEOUT:-30}"
-[[ "$fetch_timeout" =~ ^[1-9][0-9]*$ ]] \
-  || die "run-suite: DEVAGENT_FETCH_TIMEOUT must be a positive integer (seconds), got '$fetch_timeout' — it bounds the fetch that decides whether the measured tree is behind origin (#660). Unset it for the default, 30."
+fetch_timeout_resolve     # lib/upstream.sh: setter-global FETCH_TIMEOUT_SECS, or dies
 
 # #1278 THE ONE EXIT HANDLER (header "SUITE SLOT"). Its state starts here, before the
 # slot can arm it: a die between the acquisition and the start mark runs it too.
@@ -481,7 +479,7 @@ case "$_ref_rc:$_head_ref" in
   1:*) die "run-suite: $head_detached — $work_dir is not on a branch (HEAD is detached at $head), so its artifact could not say which branch it measured, and a detached SHA is exactly what a stale clone presents (#660; the #570 incident). Nothing was run or written. Check out the branch being shipped and re-run: git -C '$work_dir' checkout <branch> — fetch origin first if the branch is new to this tree; run-suite then fetches origin itself and refuses again, naming both SHAs, if the branch is behind it." ;;
   *)   die "run-suite: could not read which branch HEAD is on in $work_dir (git symbolic-ref exited $_ref_rc) — refusing rather than record a branch it cannot name (#660). Nothing was run or written." ;;
 esac
-upstream_branch_tip "$work_dir" "$head_branch" "$fetch_timeout" \
+upstream_branch_tip "$work_dir" "$head_branch" "$FETCH_TIMEOUT_SECS" \
   || die "run-suite: $work_dir has an origin, but timeout(1) is not on PATH, so the call that decides whether this tree is behind origin/$head_branch cannot be bounded, and an unbounded one can hang an unattended chain (#660). Nothing was run or written. Put coreutils' timeout on PATH (Linux, WSL and Git Bash ship it)."
 case "$UPSTREAM_TIP" in
   "(no-origin)")

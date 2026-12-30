@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/checklist.sh — parse/mark the per-issue checklist.md.
 # Format defined in spec §5.2. Requires paths.sh + io.sh sourced.
-# #1279: hooks/lib/rehydrate.sh re-spells where.sh's readers from here; change both
-# together (tests/session-rehydrate-equiv.bats compares them).
+# #1290: the readers' cores (`_checklist_*_in`, `_stuck_*`) are called by the functions
+# here and by the SessionStart renderer, hooks/lib/rehydrate.sh: one reader for both.
 #
 # Lines look like:
 #   - [ ]  0. pull
@@ -66,19 +66,237 @@ checklist_filter_mergetoall() {
   fi
 }
 
+# ---- the readers (#1290) ------------------------------------------------------
+# Every reader of a checklist, a STUCK and a question record is bash builtins: no
+# awk, sed or $( … ), save the one awk by which Git Bash loads a long checklist
+# (_checklist_load). A core takes the file's lines as an array NAME and answers in a
+# global, and the functions below that take a file load it and print the core's
+# answer. hooks/lib/rehydrate.sh calls the same cores on lines it loaded itself.
+#
+# Git Bash's awk and sed drop the one CR before each LF as they read (text mode), and
+# bash does not. The answers that show a line's end (a header value, a heading label)
+# are kept as awk gave them: they are read from the TEXT VIEW, _lines_text_into's
+# copy, which drops that CR on Git Bash and nothing elsewhere. A CR on a last line
+# with no LF stays, as awk keeps it.
+case "${OSTYPE:-}" in cygwin*|msys*) _LINES_TEXT_MODE=1 ;; *) _LINES_TEXT_MODE=0 ;; esac
+# Git Bash's bash reads the inside of `x=( … )` again as script text and drops every CR
+# in it, so a pattern $'\r' written there is empty and strips nothing. Name this instead.
+_LN_CR=$'\r'
+
+# _lines_load <file> <array>: every line of <file>, with no LF. _LN_OPEN is 1 when the
+# last line has none and the text view must know it (text mode only), else 0. Returns
+# 1, with an empty array and nothing printed, when the file cannot be read. A
+# directory reads as empty, as gawk has it. (Copy lines with `x=("${y[@]}")` on its own,
+# never as an argument of `local -a` or `declare -a`: there Git Bash's bash drops each
+# element's trailing CR.)
+_lines_load() {
+  local -n _ln_dst="$2"
+  _ln_dst=()
+  _LN_OPEN=0
+  [[ ! -d "$1" ]] || return 0
+  if (( ! _LINES_TEXT_MODE )); then
+    mapfile -t "$2" 2>/dev/null < "$1" || return 1
+    return 0
+  fi
+  mapfile "$2" 2>/dev/null < "$1" || return 1
+  (( ${#_ln_dst[@]} == 0 )) || [[ "${_ln_dst[${#_ln_dst[@]}-1]}" == *$'\n' ]] || _LN_OPEN=1
+  _ln_dst=("${_ln_dst[@]%$'\n'}")
+}
+
+# _lines_text_into <src> <dst> [<unterminated>]: <dst> = the text view of the lines in
+# <src>; <unterminated> is 1 when the last of them had no LF. Text mode only: elsewhere
+# the lines are their own text view.
+_lines_text_into() {
+  local -n _ln_src="$1" _ln_out="$2"
+  local _ln_n=${#_ln_src[@]}
+  _ln_out=("${_ln_src[@]%"$_LN_CR"}")
+  if (( ${3:-0} && _ln_n > 0 )); then _ln_out[_ln_n-1]="${_ln_src[_ln_n-1]}"; fi
+}
+
+# _lines_loader <file>: the default LOADER, a function that sets _LN_RAW and _LN_TEXT
+# to the names of the arrays holding the file's lines and their text view, and returns
+# 0, 1 (unreadable) or 2 (it refuses the file; never this one). Both arrays are good
+# only until the next loader call.
+_lines_loader() {
+  _LN_RAW=_LN_A _LN_TEXT=_LN_A
+  _lines_load "$1" _LN_A || return 1
+  if (( _LINES_TEXT_MODE )); then
+    _LN_TEXT=_LN_B
+    _lines_text_into _LN_A _LN_B "$_LN_OPEN"
+  fi
+}
+
+# _checklist_load <file>: _CL_L = the checklist's lines that can matter; 1 when it
+# cannot be read. A long checklist is mostly log, and an array of 10,000 lines costs
+# more than the awk it replaced. So the first _CL_WINDOW lines are taken as lines and
+# the rest as one string: with no line in it that starts `## Revision ` or `- [`, it
+# holds no heading and no row, and is dropped. Else, or when a NUL cuts the string, the
+# whole file is read again. What is no regular file cannot be, so it is read whole.
+# On Git Bash bash reads a file one byte per system call, a second for 10,000 lines, so
+# there _checklist_load_long takes over after the window. A NUL cuts a mapfile element, so
+# a file with one is read by _checklist_load_nul, which drops it as `read` always has.
+# It also sets _CL_FILE, the file (empty when it cannot be read, and once
+# _checklist_find_loaded has used the lines); _CL_OPEN, 1 when the
+# last line of _CL_L is the file's last and has no LF; and _CL_TEXT, 1 when awk has
+# already made the lines their own text view.
+# Call it with 2>/dev/null: when LC_ALL names a locale that is not installed, bash warns
+# as the function returns and the caller's value comes back.
+_CL_WINDOW=128
+_CL_PRIMED=""   # the file whose lines _CL_L holds for the next loads (_checklist_prime)
+_CL_LONG=""     # the file last seen to be longer than the window (Git Bash only)
+_CL_FILE=""
+_checklist_load() {
+  local LC_ALL=C _cl_n _cl_l _cl_nul=0 _cl_look=$_CL_WINDOW
+  local -a _ln_rest=()
+  [[ -z "$_CL_PRIMED" || "$_CL_PRIMED" != "$1" ]] || return 0
+  _CL_PRIMED="" _CL_FILE="" _CL_OPEN=0 _CL_TEXT=0
+  _CL_L=()
+  if [[ -d "$1" ]]; then
+    _CL_FILE="$1"
+    return 0
+  elif [[ ! -f "$1" ]]; then
+    mapfile _CL_L 2>/dev/null < "$1" || return 1
+    _cl_look=0   # a pipe cannot be read twice, so here a NUL cuts its line
+  elif (( _LINES_TEXT_MODE )); then
+    if [[ "$_CL_LONG" != "$1" ]]; then
+      mapfile -n "$_CL_WINDOW" _CL_L 2>/dev/null < "$1" || return 1
+      (( ${#_CL_L[@]} < _CL_WINDOW )) || _CL_LONG="$1"
+    fi
+    if [[ "$_CL_LONG" == "$1" ]]; then
+      if _checklist_load_long "$1"; then
+        _CL_FILE="$1"
+        return 0
+      fi
+      mapfile _CL_L 2>/dev/null < "$1" || return 1
+      _cl_look=${#_CL_L[@]}
+    fi
+  else
+    { mapfile -n "$_CL_WINDOW" _CL_L && mapfile -d '' _ln_rest; } 2>/dev/null < "$1" || return 1
+    # `case` on the bare variable: [[ == ]], ${v//…}, quotes and a $'\n' put before it
+    # are all slow on a long string. The first two patterns are its first line.
+    case ${#_ln_rest[@]} in
+      0) ;;
+      1) case ${_ln_rest[0]} in
+           '## Revision '* | '- ['* | *$'\n## Revision '* | *$'\n- ['*) mapfile _CL_L 2>/dev/null < "$1" ;;
+         esac ;;
+      *) _cl_nul=1 ;;
+    esac
+  fi
+  # A line with no LF is the file's last, or a NUL cut it.
+  _cl_n=${#_CL_L[@]}
+  if (( _cl_n > 0 )); then
+    for _cl_l in "${_CL_L[@]:0:_cl_look}"; do
+      [[ "$_cl_l" == *$'\n' ]] || { _cl_nul=1; break; }
+    done
+    [[ "${_CL_L[_cl_n-1]}" == *$'\n' ]] || _CL_OPEN=1
+  fi
+  if (( _cl_nul )); then
+    _checklist_load_nul "$1" || return 1
+  else
+    _CL_L=("${_CL_L[@]%$'\n'}")
+  fi
+  _CL_FILE="$1"
+}
+
+# _checklist_load_long <file>: _checklist_load by one awk, which reads in blocks. Headings
+# and rows are kept at their line numbers and every line between them is empty; the last
+# line awk prints says how the file ended. 1, and the caller loads the file itself, when
+# awk failed, the file is empty by now, or awk has no RT (only gawk has it, and not under
+# POSIXLY_CORRECT), without which it cannot tell whether the last line has its LF.
+_checklist_load_long() {
+  local _cl_n
+  mapfile -t _CL_L < <(LC_ALL=C awk '
+    NR == 1 && RT != "\n" { bad = 1; exit }
+    { gsub(/\000/, "") }
+    /^(## Revision |- \[)/ { while (++n < NR) print ""; print }
+    END { if (NR && !bad) print (RT == "" && n == NR ? "open" : "end") }
+  ' "$1" 2>/dev/null)
+  _cl_n=${#_CL_L[@]}
+  (( _cl_n > 0 )) || return 1
+  case "${_CL_L[_cl_n-1]}" in open) _CL_OPEN=1 ;; end) ;; *) return 1 ;; esac
+  unset "_CL_L[_cl_n-1]"
+  _CL_TEXT=1
+}
+
+# _checklist_load_nul <file>: _checklist_load for a file that holds a NUL, or is short and
+# has no final LF, which looks the same.
+_checklist_load_nul() {
+  local _cl_l
+  _CL_L=() _CL_OPEN=0
+  while IFS= read -r _cl_l; do _CL_L+=("$_cl_l"); done 2>/dev/null < "$1" || return 1
+  [[ -z "$_cl_l" ]] || { _CL_L+=("$_cl_l"); _CL_OPEN=1; }
+}
+
+# _checklist_prime <file>: load <file> once for the lookups that follow, subshells
+# included, until _checklist_unprime or a load of another file. Only for a stretch in
+# which nothing writes the file: the writers below unprime, but a write by another
+# process is not seen.
+_checklist_prime() {
+  _CL_PRIMED=""
+  _checklist_load "$1" 2>/dev/null || return 0
+  _CL_PRIMED="$1"
+}
+_checklist_unprime() { _CL_PRIMED="" _CL_FILE=""; }
+
+# _checklist_load_or_say <file>: _checklist_load for a reader that prints; 2, naming
+# the file on stderr, when it cannot be read.
+_checklist_load_or_say() {
+  _checklist_load "$1" 2>/dev/null && return 0
+  printf 'checklist.sh: cannot read %s\n' "$1" >&2
+  return 2
+}
+
 # Matches valid step lines into BASH_REMATCH: glyph=1 num=2 name=3
 _checklist_line_re='^- \[(.)\][[:space:]]+([0-9]+)\.[[:space:]]+([A-Za-z][A-Za-z0-9_-]*)'
+# The looser rows the scope, glyph and next-actionable lookups take: a number with no
+# name still counts, and the blanks are the ones awk's programs allowed.
+_checklist_num_re=$'^- \\[.\\][ \t]+([0-9]+)\\.'
+_checklist_name_re=$'^- \\[.\\][ \t]+[0-9]+\\.[ \t]+([A-Za-z][A-Za-z0-9_-]*)'
+_checklist_next_re='^- \[.\] +([0-9]+)\.'
+
+# _checklist_row <line>: 0 iff a step row; sets _CL_GLYPH, _CL_NUM and _CL_NAME.
+_checklist_row() {
+  [[ "$1" =~ $_checklist_line_re ]] || return 1
+  _CL_GLYPH="${BASH_REMATCH[1]}" _CL_NUM="${BASH_REMATCH[2]}" _CL_NAME="${BASH_REMATCH[3]}"
+}
 
 # #74: revision blocks (templates/revision_block.md, appended by revise.sh) reuse
 # step numbers 2,4..24 (#558). The ACTIVE revision is the LAST `## Revision N` block in the
 # file; mark/read must be scoped to it or revision-2 work corrupts revision-1's
 # recorded glyphs (and status/where/next read the stale block).
 #
-# _checklist_active_start: line number of the last `## Revision` heading, or 0
-# when the checklist has no revision headings (legacy/none → operate file-wide).
-# The same program as _checklist_active_into's (#1199): change both together.
+# _checklist_active_in <array> [<n>]: _CL_ACTIVE = the line number of the last
+# `## Revision ` heading (at or above line <n>, when given), or 0 when there is none
+# (legacy → operate file-wide). It scans back from the end, so a long log above the last
+# block costs nothing.
+_checklist_active_in() {
+  local -n _cl_a="$1"
+  local _cl_i
+  _CL_ACTIVE=0
+  for ((_cl_i = ${2:-${#_cl_a[@]}} - 1; _cl_i >= 0; _cl_i--)); do
+    [[ "${_cl_a[_cl_i]}" == '## Revision '* ]] || continue
+    _CL_ACTIVE=$((_cl_i + 1))
+    return 0
+  done
+}
+
+# _checklist_trim_in <array>: drops the lines below the last heading or row, which no
+# lookup needs (_checklist_load's rule). For a caller that loads the lines itself and
+# looks up several times: each lookup would walk a long log at the end again.
+_checklist_trim_in() {
+  local -n _cl_a="$1"
+  local _cl_i
+  for ((_cl_i = ${#_cl_a[@]}; _cl_i > 0; _cl_i--)); do
+    case ${_cl_a[_cl_i-1]} in '## Revision '* | '- ['*) break ;; esac
+  done
+  _cl_a=("${_cl_a[@]:0:_cl_i}")
+}
+
+# _checklist_active_start <file>: prints _checklist_active_in's answer.
 _checklist_active_start() {
-  awk '/^## Revision / { last = NR } END { print last + 0 }' "$1"
+  _checklist_load_or_say "$1" || return 2
+  _checklist_active_in _CL_L
+  printf '%s\n' "$_CL_ACTIVE"
 }
 
 # checklist_revision_number <file>: N, the number of the last `## Revision N`
@@ -86,8 +304,14 @@ _checklist_active_start() {
 # file has none (#953: the current revision of the in-work release, which
 # the state's `revision` key cannot be: an operator-parked re-pull resets it).
 checklist_revision_number() {
-  awk '/^## Revision [0-9]+([^0-9]|$)/ { n = $3; sub(/[^0-9].*$/, "", n); last = n + 0 }
-       END { print (last > 0 ? last : 1) }' "$1"
+  _checklist_load_or_say "$1" || return 2
+  local i rev=1
+  for ((i = ${#_CL_L[@]} - 1; i >= 0; i--)); do
+    [[ "${_CL_L[i]}" =~ ^'## Revision '([0-9]+) ]] || continue
+    (( 10#${BASH_REMATCH[1]} <= 0 )) || rev=$((10#${BASH_REMATCH[1]}))   # 010 is not octal
+    break
+  done
+  printf '%s\n' "$rev"
 }
 
 # _checklist_scope_start: the active-block start line IF the target step NUMBER
@@ -104,64 +328,38 @@ _checklist_scope_start() {
   printf '%s\n' "$_CL_START"
 }
 
-# #1199: the SETTERS every reader and writer below calls bare (each lookup was
-# a nested $( … ) and two awk runs: 4 forks; now 1). Copy the globals into
-# locals on the next line: a nested lookup overwrites them. Both always return
-# 0; when awk fails (an unreadable or missing file) they set 0, which is what
-# the callers read of the wrapper's empty output. Unlike `x="$(wrapper)"`, a
-# set -e caller therefore does not exit at the lookup: the next read of the
-# file reports it (a second awk message). Every caller today captures in
-# $( … ) or adds || true, so none relied on the exit.
+# #1199: the SETTERS every reader and writer below calls bare, so a lookup forks
+# nothing. Copy the globals into locals on the next line: a nested lookup overwrites
+# them. Both always return 0, and answer 0 for a file they cannot read, silently: the
+# next read of the file reports it. So a set -e caller does not exit at the lookup.
 #
-# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer,
-# by the same program (change both together). Its own heading-only run, not a
-# scope pass: the scope pass's row match
-# warns on invalid multibyte data under gawk and a UTF-8 locale, where today's
-# active lookup is silent.
+# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer.
 _checklist_active_into() {
-  _CL_ACTIVE="$(awk '/^## Revision / { last = NR } END { print last + 0 }' "$1")" || _CL_ACTIVE=0
-  [ -n "$_CL_ACTIVE" ] || _CL_ACTIVE=0
-  return 0
+  _checklist_load "$1" 2>/dev/null || true
+  _checklist_active_in _CL_L
 }
 
-# _checklist_scope_into <file> <target> num|name: in ONE awk run,
-# _CL_ACTIVE = _checklist_active_start's answer and _CL_START =
-# _checklist_scope_start's (num) or _checklist_scope_start_by_name's (name):
-# the active-block start when <target> is a row of the active block, else 0.
-# The same regexes and -v passing as those programs. The file is read twice
-# in the one run: the first read (NR == FNR) finds the last `## Revision `
-# heading, the second row-matches only the lines after it, and only when one
-# exists, stopping at the first hit: the exact lines the two-program form
-# matched, at their own FNR. Matching every row in one read instead warns on
-# invalid multibyte data (gawk, UTF-8 locale) in rows the old form never read:
-# an older revision block, or a file with no heading (#1199 review). An
-# unreadable or missing file fails at the first open, before any rule runs, so
-# gawk's message is the old form's, once.
+# _checklist_scope_in <array> <target> num|name: _CL_ACTIVE = _checklist_active_in's
+# answer, and _CL_START = the same line when <target> is the number (compared as text)
+# or the name of a row below it, else 0.
+_checklist_scope_in() {
+  local -n _cl_a="$1"
+  local _cl_i _cl_n=${#_cl_a[@]} _cl_re="$_checklist_num_re"
+  _checklist_active_in "$1"
+  _CL_START=0
+  (( _CL_ACTIVE > 0 )) || return 0
+  [[ "$3" != name ]] || _cl_re="$_checklist_name_re"
+  for ((_cl_i = _CL_ACTIVE; _cl_i < _cl_n; _cl_i++)); do
+    [[ "${_cl_a[_cl_i]}" == '- ['* && "${_cl_a[_cl_i]}" =~ $_cl_re && "${BASH_REMATCH[1]}" == "$2" ]] || continue
+    _CL_START=$_CL_ACTIVE
+    return 0
+  done
+}
+
+# _checklist_scope_into <file> <target> num|name: _checklist_scope_in over a file.
 _checklist_scope_into() {
-  local out
-  out="$(awk -v t="$2" -v mode="$3" '
-    NR == FNR { if (/^## Revision /) last = FNR; next }
-    found || last == 0 || FNR <= last { next }
-    mode == "name" {
-      if (match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/)) {
-        seg = substr($0, RSTART, RLENGTH)
-        sub(/^- \[.\][ \t]+[0-9]+\.[ \t]+/, "", seg)
-        if (seg == t) found = 1
-      }
-      next
-    }
-    match($0, /^- \[.\][ \t]+[0-9]+\./) {
-      num = substr($0, RSTART, RLENGTH)
-      sub(/^- \[.\][ \t]+/, "", num); sub(/\.$/, "", num)
-      if (num == t) found = 1
-    }
-    END { a = last + 0; print a, ((a > 0 && found) ? a : 0) }
-  ' "$1" "$1")" || out=""
-  case "$out" in
-    *' '*) _CL_ACTIVE="${out%% *}" _CL_START="${out#* }" ;;
-    *)     _CL_ACTIVE=0 _CL_START=0 ;;
-  esac
-  return 0
+  _checklist_load "$1" 2>/dev/null || true
+  _checklist_scope_in _CL_L "$2" "$3"
 }
 
 # _checklist_scope_start_by_name: the active-block start line IF the target step
@@ -170,52 +368,96 @@ _checklist_scope_into() {
 # names 19-24, so the by-name gates (#149 preship, #242 closeout) must scope to
 # the active revision like the number-keyed reads do — else they read revision
 # 1's stale glyph and a revised cleanup sticks (gate reads rev1's pending copy;
-# marks land in rev2; no CLI escape). Uses match+substr (not gawk match(s,r,arr))
-# to stay mawk-safe (#73). start=0 (no revision headings, or the name is absent
-# from the active block) preserves the legacy file-wide first-match.
+# marks land in rev2; no CLI escape). start=0 (no revision headings, or the name is
+# absent from the active block) preserves the legacy file-wide first-match.
 _checklist_scope_start_by_name() {
   _checklist_scope_into "$1" "$2" name
   printf '%s\n' "$_CL_START"
 }
 
-checklist_current_step() {
-  local file="$1" line glyph num found="" start ln=0
-  [[ -f "$file" ]] || die "checklist_current_step: no such file '$file'"
-  _checklist_active_into "$file"; start="$_CL_ACTIVE"
-  while IFS= read -r line; do
-    ln=$((ln + 1))
-    (( ln > start )) || continue
-    if [[ "$line" =~ $_checklist_line_re ]]; then
-      glyph="${BASH_REMATCH[1]}"
-      num="${BASH_REMATCH[2]}"
-      if [[ "$glyph" != "x" && "$glyph" != "-" ]]; then
-        echo "$num"
-        return 0
-      fi
-      found=1
-    fi
-  done < "$file"
-  if [[ -n "$found" ]]; then
-    echo "done"
-    return 0
+# _checklist_find_loaded <file> <start> open|num|name [<target>]: the first step row after
+# line <start> that is not [x] or [-] (open), or whose number or name is <target>. 0 with
+# _checklist_row's globals set, or 1; _CL_ROWS is 1 when any row was seen. A last line with
+# no LF is not a row here. For a caller that has just asked one of the setters above about
+# <file>: it searches the lines they loaded, once. Asked again, or with no lines of <file>
+# there, it loads: a write may have come between.
+_checklist_find_loaded() {
+  _CL_ROWS=0
+  [[ -n "$_CL_FILE" && "$_CL_FILE" == "$1" ]] || _checklist_load_or_say "$1" || return 1
+  _CL_FILE=""
+  _checklist_find_in _CL_L "$2" "$3" "${4:-}" $(( ${#_CL_L[@]} - _CL_OPEN ))
+}
+
+# _checklist_find <file> <start> open|num|name [<target>]: the same over the file as it is
+# now. Below a small <start> it reads line by line and stops at the row, which is cheaper
+# than a load; a row far down a long file is not worth that.
+_checklist_find() {
+  local file="$1" start="$2" mode="$3" target="${4:-}" line
+  local -a MAPFILE
+  if (( start >= _CL_WINDOW )); then
+    _checklist_load "$file" 2>/dev/null || true
+    _checklist_find_loaded "$file" "$start" "$mode" "$target"
+    return
   fi
-  die "checklist_current_step: no step lines found in '$file'"
+  _CL_ROWS=0
+  {
+    (( start <= 0 )) || mapfile -n "$start"
+    # In the C locale: bash 5.1's `read` takes the LF after a cut-off UTF-8 character as
+    # part of it, and the next line is lost.
+    while LC_ALL=C IFS= read -r line; do
+      [[ "$line" == '- ['* ]] || continue
+      _checklist_row "$line" || continue
+      _CL_ROWS=1
+      _checklist_row_is "$mode" "$target" || continue
+      return 0
+    done
+  } < "$file" 2>/dev/null
+  return 1
+}
+
+# _checklist_find_in <array> <start> open|num|name [<target> [<end>]]: that search over the
+# lines in <array>, up to line <end>.
+_checklist_find_in() {
+  local -n _cl_a="$1"
+  local _cl_i _cl_n="${5:-${#_cl_a[@]}}"
+  _CL_ROWS=0
+  for ((_cl_i = $2; _cl_i < _cl_n; _cl_i++)); do
+    [[ "${_cl_a[_cl_i]}" == '- ['* ]] || continue
+    _checklist_row "${_cl_a[_cl_i]}" || continue
+    _CL_ROWS=1
+    _checklist_row_is "$3" "${4:-}" || continue
+    return 0
+  done
+  return 1
+}
+
+# _checklist_row_is open|num|name [<target>]: the test _checklist_find makes on the row
+# in _checklist_row's globals.
+_checklist_row_is() {
+  case "$1" in
+    open) [[ "$_CL_GLYPH" != x && "$_CL_GLYPH" != - ]] ;;
+    num)  [[ "$_CL_NUM" == "$2" ]] ;;
+    name) [[ "$_CL_NAME" == "$2" ]] ;;
+  esac
+}
+
+checklist_current_step() {
+  local file="$1"
+  [[ -f "$file" ]] || die "checklist_current_step: no such file '$file'"
+  _checklist_active_into "$file"
+  if _checklist_find_loaded "$file" "$_CL_ACTIVE" open; then
+    echo "$_CL_NUM"
+  elif (( _CL_ROWS )); then
+    echo "done"
+  else
+    die "checklist_current_step: no step lines found in '$file'"
+  fi
 }
 
 checklist_step_state() {
-  local file="$1" target="$2" line start ln=0
-  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
-  while IFS= read -r line; do
-    ln=$((ln + 1))
-    (( ln > start )) || continue
-    if [[ "$line" =~ $_checklist_line_re ]]; then
-      if [[ "${BASH_REMATCH[2]}" == "$target" ]]; then
-        echo "${BASH_REMATCH[1]}"
-        return 0
-      fi
-    fi
-  done < "$file"
-  return 1
+  _checklist_scope_into "$1" "$2" num
+  _checklist_find_loaded "$1" "$_CL_START" num "$2" || return 1
+  echo "$_CL_GLYPH"
 }
 
 # checklist_step_state_by_name <file> <name>
@@ -243,20 +485,11 @@ checklist_active_step_state_by_name() {
 }
 
 # _checklist_state_by_name_after <file> <start> <name>: the glyph of the first
-# row after line <start> named <name> (returns 0), else returns 1.
+# row after line <start> named <name> (returns 0), else returns 1. The caller has just
+# loaded <file>.
 _checklist_state_by_name_after() {
-  local file="$1" start="$2" target="$3" line ln=0
-  while IFS= read -r line; do
-    ln=$((ln + 1))
-    (( ln > start )) || continue
-    if [[ "$line" =~ $_checklist_line_re ]]; then
-      if [[ "${BASH_REMATCH[3]}" == "$target" ]]; then
-        echo "${BASH_REMATCH[1]}"
-        return 0
-      fi
-    fi
-  done < "$file"
-  return 1
+  _checklist_find_loaded "$1" "$2" name "$3" || return 1
+  echo "$_CL_GLYPH"
 }
 
 # checklist_step_num_by_name <file> <name>
@@ -267,20 +500,10 @@ _checklist_state_by_name_after() {
 # #885: a script that needs its own row number (last_step, a STUCK file) asks
 # here instead of hard-coding it, so a renumber moves no script.
 checklist_step_num_by_name() {
-  local file="$1" target="$2" line ln=0 start
-  [[ -f "$file" ]] || return 1
-  _checklist_scope_into "$file" "$target" name; start="$_CL_START"
-  while IFS= read -r line; do
-    ln=$((ln + 1))
-    (( ln > start )) || continue
-    if [[ "$line" =~ $_checklist_line_re ]]; then
-      if [[ "${BASH_REMATCH[3]}" == "$target" ]]; then
-        echo "${BASH_REMATCH[2]}"
-        return 0
-      fi
-    fi
-  done < "$file"
-  return 1
+  [[ -f "$1" ]] || return 1
+  _checklist_scope_into "$1" "$2" name
+  _checklist_find_loaded "$1" "$_CL_START" name "$2" || return 1
+  echo "$_CL_NUM"
 }
 
 # checklist_nonterminal_by_names <file> [name ...]
@@ -304,19 +527,9 @@ checklist_nonterminal_by_names() {
 }
 
 checklist_step_name() {
-  local file="$1" target="$2" line start ln=0
-  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
-  while IFS= read -r line; do
-    ln=$((ln + 1))
-    (( ln > start )) || continue
-    if [[ "$line" =~ $_checklist_line_re ]]; then
-      if [[ "${BASH_REMATCH[2]}" == "$target" ]]; then
-        echo "${BASH_REMATCH[3]}"
-        return 0
-      fi
-    fi
-  done < "$file"
-  return 1
+  _checklist_scope_into "$1" "$2" num
+  _checklist_find_loaded "$1" "$_CL_START" num "$2" || return 1
+  echo "$_CL_NAME"
 }
 
 # checklist_next_command <file> [<project> <issue>]
@@ -399,28 +612,35 @@ _checklist_valid_glyph() {
 # _checklist_scope_start is NOT the bug and is deliberately unchanged: its
 # active-block re-scoping is correct for callers that mean the active block.
 #
-# mawk-safe: POSIX 2-arg match() + substr()/sub(), not gawk match(s,r,arr)
-# (#73/#313). The glyph is compared as the COLUMN-4 character of "- [G]" and is
-# never interpolated into a regex: '?' and '.' are legal glyphs and would be
-# metacharacters. checklist_mark_line and checklist_next_actionable read the box
-# the same way, on purpose: one question, one matcher (Issue-585).
+# The glyph is compared as the COLUMN-4 character of "- [G]" and is never part of a
+# pattern: '?' and '.' are legal glyphs and would be metacharacters.
+# checklist_mark_line and checklist_next_actionable read the box the same way, on
+# purpose: one question, one matcher (Issue-585).
 checklist_find_glyph_line() {
-  local file="$1" glyph="$2"
-  [[ -f "$file" ]] || die "checklist_find_glyph_line: no such file '$file'"
-  awk -v glyph="$glyph" '
-    /^## Revision / { blk = NR }
-    match($0, /^- \[.\][ \t]+[0-9]+\./) {
-      if (substr($0, 4, 1) != glyph) next    # box char is column 4: "- [G]"
-      num = substr($0, RSTART, RLENGTH)
-      sub(/^- \[.\][ \t]+/, "", num)
-      sub(/\.$/, "", num)
-      n++; ln[n] = NR; sn[n] = num + 0
-    }
-    END {
-      for (i = 1; i <= n; i++) if (ln[i] > blk) { print ln[i] ":" sn[i]; exit }
-      if (n) print ln[1] ":" sn[1]
-    }
-  ' "$file"
+  [[ -f "$1" ]] || die "checklist_find_glyph_line: no such file '$1'"
+  _checklist_load_or_say "$1" || return 2
+  _checklist_glyph_in _CL_L "$2"
+  [[ -z "$_CL_FOUND" ]] || printf '%s\n' "$_CL_FOUND"
+}
+
+# _checklist_glyph_in <array> <glyph>: _CL_FOUND = checklist_find_glyph_line's answer,
+# or empty.
+_checklist_glyph_in() {
+  local -n _cl_a="$1"
+  local _cl_i _cl_from _cl_end=${#_cl_a[@]} _cl_l
+  _checklist_active_in "$1"
+  _CL_FOUND=""
+  # The active block first: its row wins, and a long log above it is then not walked.
+  # Then the older blocks, from the top.
+  for _cl_from in "$_CL_ACTIVE" 0; do
+    for ((_cl_i = _cl_from; _cl_i < _cl_end; _cl_i++)); do
+      _cl_l="${_cl_a[_cl_i]}"
+      [[ "$_cl_l" == '- ['* && "${_cl_l:3:1}" == "$2" && "$_cl_l" =~ $_checklist_num_re ]] || continue
+      _CL_FOUND="$((_cl_i + 1)):$((10#${BASH_REMATCH[1]}))"
+      return 0
+    done
+    _cl_end=$_CL_ACTIVE
+  done
 }
 
 # checklist_step_name_at_line <file> <line>
@@ -435,12 +655,12 @@ checklist_find_glyph_line() {
 # this file's single source of what a step row looks like — so a future grammar
 # change cannot silently miss this reader.
 checklist_step_name_at_line() {
-  local file="$1" line="$2" content
+  local file="$1" line="$2"
   [[ -f "$file" ]] || die "checklist_step_name_at_line: no such file '$file'"
   [[ "$line" =~ ^[0-9]+$ ]] || die "checklist_step_name_at_line: bad line '$line'"
-  content="$(sed -n "${line}{p;q}" "$file")"
-  if [[ "$content" =~ $_checklist_line_re ]]; then
-    printf '%s\n' "${BASH_REMATCH[3]}"
+  _checklist_load_or_say "$file" || return 2
+  if (( 10#$line > 0 )) && _checklist_row "${_CL_L[10#$line-1]:-}"; then
+    printf '%s\n' "$_CL_NAME"
     return 0
   fi
   printf '%s\n' \
@@ -458,40 +678,58 @@ checklist_step_name_at_line() {
 # block is the last one (_checklist_active_start's rule). Returns 1 with
 # checklist_step_name_at_line's stderr when <line> is not a step row. Read-only.
 checklist_describe_row() {
-  local file="$1" line="$2" content="" num name labels in_active own active
-  [[ "$line" =~ ^[0-9]+$ ]] && content="$(sed -n "${line}{p;q}" "$file" 2>/dev/null)"
-  if ! [[ "$content" =~ $_checklist_line_re ]]; then
-    checklist_step_name_at_line "$file" "$line" >/dev/null   # its die / stderr
-    return 1
+  local text=_CL_L
+  if [[ "$2" =~ ^[0-9]+$ ]] && _checklist_load "$1" 2>/dev/null; then
+    if (( _LINES_TEXT_MODE && ! _CL_TEXT )); then
+      text=_LN_B
+      _lines_text_into _CL_L _LN_B "$_CL_OPEN"
+    fi
+    if _checklist_describe_in _CL_L "$text" "$2"; then
+      printf '%s\n' "$_CL_ROW"
+      return 0
+    fi
   fi
-  name="${BASH_REMATCH[3]}"
-  num="$((10#${BASH_REMATCH[2]}))"
-  # "<in_active>\t<own>\t<active>": the heading at-or-above <line>, the last
-  # heading, and 1 when they are the same heading.
-  labels="$(awk -v target="$line" '
-    { sub(/\r$/, "") }
-    /^## Revision / {
-      h = $0; sub(/^## /, "", h); sub(/[ \t]+$/, "", h)
-      if (NR <= target) { own = h; own_nr = NR }
-      active = h; active_nr = NR
-    }
-    END { printf "%d\t%s\t%s\n", (own_nr == active_nr), own, active }
-  ' "$file")"
-  in_active="${labels%%$'\t'*}"
-  labels="${labels#*$'\t'}"
-  own="${labels%%$'\t'*}"
-  active="${labels#*$'\t'}"
-  if [[ -z "$active" ]]; then
-    printf 'step %s (%s) at line %s\n' "$num" "$name" "$line"
-  elif [[ -z "$own" ]]; then
-    printf 'step %s (%s) at line %s, above the first revision heading (the active block is %s)\n' \
-      "$num" "$name" "$line" "$active"
-  elif (( in_active )); then
-    printf 'step %s (%s) at line %s, %s (the active block)\n' "$num" "$name" "$line" "$own"
+  checklist_step_name_at_line "$1" "$2" >/dev/null   # its die / stderr
+  return 1
+}
+
+# _checklist_describe_in <array> <text-array> <line>: _CL_ROW = checklist_describe_row's
+# answer for the lines in <array>, the labels taken from their text view; 1 when <line>
+# (decimal, a leading 0 allowed) is not a step row.
+_checklist_describe_in() {
+  local -n _cl_a="$1" _cl_t="$2"
+  local _cl_n="$((10#$3))" _cl_h _cl_own="" _cl_active="" _cl_ownnr _cl_num _cl_name
+  (( _cl_n > 0 )) && _checklist_row "${_cl_a[_cl_n-1]:-}" || return 1
+  _cl_num="$((10#$_CL_NUM))" _cl_name="$_CL_NAME"
+  _checklist_active_in "$1" "$_cl_n"
+  _cl_ownnr=$_CL_ACTIVE
+  _checklist_active_in "$1"
+  if (( _cl_ownnr > 0 )); then _checklist_label_into "${_cl_t[_cl_ownnr-1]}"; _cl_own="$_CL_LABEL"; fi
+  if (( _CL_ACTIVE > 0 )); then _checklist_label_into "${_cl_t[_CL_ACTIVE-1]}"; _cl_active="$_CL_LABEL"; fi
+  # The two labels were one TAB-separated record: a TAB inside the first ends it there,
+  # and the rest reads as the start of the second.
+  _cl_h="$_cl_own"$'\t'"$_cl_active"
+  _cl_own="${_cl_h%%$'\t'*}" _cl_active="${_cl_h#*$'\t'}"
+  # The record came through $( … ), where Git Bash's bash drops a CR at the end too.
+  (( ! _LINES_TEXT_MODE )) || _cl_active="${_cl_active%$'\r'}"
+  _CL_ROW="step $_cl_num ($_cl_name) at line $3"
+  if [[ -z "$_cl_active" ]]; then
+    :
+  elif [[ -z "$_cl_own" ]]; then
+    _CL_ROW+=", above the first revision heading (the active block is $_cl_active)"
+  elif (( _cl_ownnr == _CL_ACTIVE )); then
+    _CL_ROW+=", $_cl_own (the active block)"
   else
-    printf 'step %s (%s) at line %s, %s (an older block; the active block is %s)\n' \
-      "$num" "$name" "$line" "$own" "$active"
+    _CL_ROW+=", $_cl_own (an older block; the active block is $_cl_active)"
   fi
+}
+
+# _checklist_label_into <heading line>: _CL_LABEL = the heading without its `## `, one
+# trailing CR and the blanks before that.
+_checklist_label_into() {
+  _CL_LABEL="${1#'## '}"
+  _CL_LABEL="${_CL_LABEL%$'\r'}"
+  _CL_LABEL="${_CL_LABEL%"${_CL_LABEL##*[!$' \t']}"}"
 }
 
 # checklist_sentinel_stall <issue-dir> — #880: the ONE predicate for "a stall
@@ -526,6 +764,7 @@ checklist_sentinel_stall() {
 # (lawFirm Issue-14). Same-dir atomic write + mode preserve (#329).
 checklist_mark_line() {
   local file="$1" line="$2" glyph="$3" tmp now
+  _checklist_unprime
   [[ -f "$file" ]] || die "checklist_mark_line: no such file '$file'"
   [[ "$line" =~ ^[0-9]+$ ]] || die "checklist_mark_line: bad line '$line'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark_line: bad glyph '$glyph'"
@@ -566,8 +805,10 @@ checklist_mark_line() {
 # active-block scoped by construction.
 checklist_mark() {
   local file="$1" target="$2" glyph="$3" expect_name="${4:-}"
+  _checklist_unprime
   [[ -f "$file" ]] || die "checklist_mark: no such file '$file'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark: bad glyph '$glyph'"
+  _checklist_prime "$file"   # one load for the lookups before the write
   if [[ -n "$expect_name" ]]; then
     # Resolved through the SAME scope logic that the write below uses, so this
     # names precisely the row that would be marked.
@@ -585,7 +826,7 @@ checklist_mark() {
   # `not found` die below (a diagnostic must not assert a row that does not exist).
   # The resolver keeps its 0=file-wide return (readers depend on it); a
   # name-passing caller was already row-confirmed by the #558 guard above.
-  # The setter returns 0 even when its awk fails, so under an errexit caller the
+  # The setter returns 0 even when it cannot read the file, so under an errexit caller the
   # failure falls through to the write's own `awk failed` die below, not a bare rc.
   if [[ -z "$expect_name" && "$start" == "0" ]]; then
     _checklist_active_into "$file"; active="$_CL_ACTIVE"
@@ -593,6 +834,7 @@ checklist_mark() {
       die "checklist_mark: refusing a name-less mark of step $target in '$file': that number is absent from the active revision block, so the write would flip an OLDER revision's row (#589). Pass the step name as the 4th argument, or use scripts/checklist-mark.sh --by-name <issue-dir> <name> '$glyph'."
     fi
   fi
+  _checklist_unprime
   # #329: same-dir temp → mv is an atomic rename on one filesystem (a bare
   # tmpfs mktemp + cross-fs mv can leave a TRUNCATED checklist on a mid-mv crash).
   devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
@@ -620,9 +862,13 @@ checklist_mark() {
     rm -f "$tmp"
     die "checklist_mark: awk failed processing '$file' (file left intact)"
   fi
-  # Sanity: did we actually find the step?
-  checklist_step_state "$file" "$target" >/dev/null \
+  # Sanity: did we actually find the step? The write moved no line, so the row is looked
+  # for from the same start.
+  _checklist_find "$file" "$start" num "$target" \
     || die "checklist_mark: step $target not found in '$file'"
+  # The readers drop a NUL and the awk above does not, so it can miss a row they see.
+  [[ "$_CL_GLYPH" == "$glyph" ]] \
+    || die "checklist_mark: step $target in '$file' did not take the glyph '$glyph'"
 }
 
 # checklist_mark_by_name <file> <name> <glyph> — set the glyph of the step whose
@@ -637,6 +883,7 @@ checklist_mark() {
 # when it does not carry the glyph. Same-dir atomic write + mode-preserve (#329).
 checklist_mark_by_name() {
   local file="$1" target="$2" glyph="$3" tmp start now
+  _checklist_unprime
   [[ -f "$file" ]] || die "checklist_mark_by_name: no such file '$file'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark_by_name: bad glyph '$glyph'"
   _checklist_scope_into "$file" "$target" name; start="$_CL_START"
@@ -685,23 +932,33 @@ checklist_advance() {
 # both still live in checklists cut before those reorders).
 # `after=0` (default) returns the first pending step.
 checklist_next_actionable() {
-  local file="$1"
-  local after="${2:-0}"
-  local start
-  _checklist_active_into "$file"; start="$_CL_ACTIVE"
-  awk -v after="$after" -v start="$start" '
-    NR > start && match($0, /^- \[.\] +[0-9]+\./) {
-      # POSIX 2-arg match() + substr() (mawk has no 3-arg capture array).
-      g = substr($0, 4, 1)
-      num = substr($0, RSTART, RLENGTH)
-      sub(/^- \[.\] +/, "", num)
-      sub(/\.$/, "", num)
-      n = num + 0
-      # Skip every line up to and including the `after` step (file order).
-      if (after > 0 && !seen) { if (n == after) seen = 1; next }
-      if (g == " " || g == "~") { print n; exit }
-    }
-  ' "$file"
+  _checklist_load_or_say "$1" || return 2
+  _checklist_next_in _CL_L "${2:-0}"
+  [[ -z "$_CL_NEXT" ]] || printf '%s\n' "$_CL_NEXT"
+}
+
+# _checklist_next_in <array> <after>: _CL_NEXT = checklist_next_actionable's answer, or
+# empty. An <after> that is no number matches no row, so nothing follows it.
+_checklist_next_in() {
+  local -n _cl_a="$1"
+  local _cl_i _cl_n=${#_cl_a[@]} _cl_l _cl_num _cl_after=0
+  _CL_NEXT=""
+  [[ "$2" =~ ^-?[0-9]+$ ]] || return 0
+  [[ "$2" == -* ]] || _cl_after=$((10#$2))
+  _checklist_active_in "$1"
+  for ((_cl_i = _CL_ACTIVE; _cl_i < _cl_n; _cl_i++)); do
+    _cl_l="${_cl_a[_cl_i]}"
+    [[ "$_cl_l" == '- ['* && "$_cl_l" =~ $_checklist_next_re ]] || continue
+    _cl_num=$((10#${BASH_REMATCH[1]}))
+    # Skip every row up to and including the `after` step (file order).
+    if (( _cl_after > 0 )); then
+      (( _cl_num != _cl_after )) || _cl_after=0
+      continue
+    fi
+    [[ "${_cl_l:3:1}" == [' ~'] ]] || continue
+    _CL_NEXT=$_cl_num
+    return 0
+  done
 }
 
 # #595: the ONE reader of a checklist's `Template:` header. revise.sh held the
@@ -733,31 +990,53 @@ checklist_template_name() {
 # `stuck`, never `none`: "cannot tell" is not "absent" (register S:243).
 # Always returns 0, so it is safe inside `$( ... )` under errexit.
 stuck_kind() {
-  local f="$1/STUCK" kind=""
-  if [[ ! -e "$f" && ! -L "$f" ]]; then
-    printf 'none\n'
-    return 0
-  fi
-  if [[ -f "$f" && -r "$f" ]]; then
-    kind="$(stuck_header_value "$f" Kind)" || kind=""
-  fi
-  printf '%s\n' "${kind:-stuck}"
-  return 0
+  _stuck_kind_into "$1"
+  printf '%s\n' "$_CL_KIND"
+}
+
+# _stuck_kind_into <issue-dir> [<loader>]: _CL_KIND = stuck_kind's answer; 2 when the
+# loader refused the file.
+_stuck_kind_into() {
+  local _cl_f="$1/STUCK" _cl_rc=0
+  _CL_KIND=none
+  [[ -e "$_cl_f" || -L "$_cl_f" ]] || return 0
+  _CL_KIND=stuck
+  [[ -f "$_cl_f" && -r "$_cl_f" ]] || return 0
+  "${2:-_lines_loader}" "$_cl_f" || _cl_rc=$?
+  (( _cl_rc != 2 )) || return 2
+  (( _cl_rc == 0 )) || return 0
+  _stuck_header_in "$_LN_TEXT" Kind
+  _CL_KIND="${_CL_VALUE:-stuck}"
 }
 
 # stuck_header_value <file> <key> — #962: the shared reader of a STUCK-shaped
 # header (a STUCK or a question record; preship-verified-head.sh and
 # portfolio.py still read theirs by hand): the first non-empty `<key>:` value in
 # the lines before the first blank line or `## ` heading, CR and surrounding
-# blanks stripped. Prints nothing when there is none or the file is unreadable.
+# blanks stripped. Prints nothing when there is none; 2, silently, when the
+# file cannot be read.
 stuck_header_value() {
-  awk -v key="$2:" '
-    { sub(/\r$/, "") }
-    /^[ \t]*$/ || /^## / { exit }
-    index($0, key) == 1 {
-      v = substr($0, length(key) + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
-      if (v != "") { print v; exit }
-    }' "$1" 2>/dev/null
+  _lines_loader "$1" || return 2
+  _stuck_header_in "$_LN_TEXT" "$2"
+  [[ -z "$_CL_VALUE" ]] || printf '%s\n' "$_CL_VALUE"
+}
+
+# _stuck_header_in <text-array> <key>: _CL_VALUE = stuck_header_value's answer, or empty.
+_stuck_header_in() {
+  local -n _cl_t="$1"
+  local _cl_l _cl_v
+  _CL_VALUE=""
+  for _cl_l in "${_cl_t[@]}"; do
+    _cl_l="${_cl_l%$'\r'}"
+    [[ "$_cl_l" == *[!$' \t']* && "$_cl_l" != '## '* ]] || return 0
+    [[ "$_cl_l" == "$2:"* ]] || continue
+    _cl_v="${_cl_l#"$2:"}"
+    _cl_v="${_cl_v#"${_cl_v%%[!$' \t']*}"}"
+    _cl_v="${_cl_v%"${_cl_v##*[!$' \t']}"}"
+    [[ -n "$_cl_v" ]] || continue
+    _CL_VALUE="$_cl_v"
+    return 0
+  done
 }
 
 # ---- the STUCK writer (#909, #972) -------------------------------------------

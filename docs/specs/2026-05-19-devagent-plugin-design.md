@@ -105,7 +105,11 @@ devAgent/
 │                            #   #1221: + plan-drafter, the step-2 planner the draft dispatch
 │                            #   contract names: a WRITING agent (`tools:` = the checkers' list
 │                            #   + Write, Edit), with no model, effort or disallowedTools line.
-├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352); hooks.json
+│                            #   #1358: + pothole-matcher (`tools:` Read and SubagentHandback),
+│                            #   which plan-improver and plan-drafter start with the Agent tool
+│                            #   that only those two have (§5.2; limited by §8.1's matcher-only-guard.sh).
+├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352),
+│                            #   matcher-only-guard.sh (always on, #1358); hooks.json (§8.1)
 ├── libexec/                 # #932: long-run.sh, the long-run wrapper (§7.3). Outside scripts/ on purpose:
 │                            #   the `scripts/*` grants of every command and skill must not reach a
 │                            #   script that runs any command
@@ -126,6 +130,7 @@ devAgent/
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1365 merge by entry + #1055 best-effort folder commit,
 │   │                        #   worktree.sh — #944 an issue's recorded worktree: recorded, live, same path, default path, dead-path remedy,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
+│   │                        #   deps-block.py — #1105 the reader of a capture draft's Dependencies block (§6.5),
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
 │   │                        #   issue-resolve.sh — #1098 a bare issue number names the one existing full id (§6.1),
 │   │                        #   prereqs.sh — #986 doctor's dependency-free prerequisite rows (bash 3.2-safe),
@@ -156,6 +161,8 @@ devAgent/
 │   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
 │   │                        #     denylist-status, denylist-paths (§9.1 "Leak gate"))
+│   ├── capture/             # capture.sh, reap.sh, file.sh, stamp-review.sh (#968); deps.sh — #1105
+│   │                        #   `check --slug <slug>`: file.sh's block check without the filing, for the capture skill and the red-team
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
@@ -193,6 +200,7 @@ devAgent/
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
+│   │   pothole-pages.sh (#1358; lib/pothole_pages.py) — cuts the pothole register into coded pages for the matcher and checks its reply (§5.2),
 │   │   issue-context.sh (#751) — one issue's tree, branch, baseline and pending comments, for every model-run step (§7.5), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
@@ -1619,25 +1627,54 @@ its class: `--class improve`, `--class review` (the `<B> blocking` count line)
 or `--class redmr` (the Summary count line and its tagged headings), each with
 `--kind full|recheck` and, on a re-check, `--prev` and its ledger.
 
-**The register line** (#1355). The improver and the planner read the pothole
-register whole and say so in one line, at the start of its line: the improver
+**The register line** (#1355, #1358). The improver and the planner say how the
+pothole register was checked in one line, at the start of its line: the improver
 right after the count line under `## Summary`, the planner first in the plan's
-`## Potholes considered`. Its two forms are
+`## Potholes considered`. Its three forms are
 
+    Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>
     Pothole register: read whole, <N> entries
     Pothole register: not read whole: <reason>
 
-`<N>` counts the register's lines that start `- `. The second form also covers a
-register that could not be resolved. The line is the agent's statement, not proof.
-A planner that could not read it all marks its matches incomplete and finishes the
-plan. An improver that could not stops the pothole tripwire. The lint requires
+`<N>` counts the register's lines that start `- `.
+
+*Matched* is the normal form (#1358). `pothole-pages.sh write` takes a snapshot of
+the resolved register, cuts it into pages of at most 28,000 characters, whole
+entries only, gives each entry an id and ends each page with a random code. Beside
+them it puts `issue.md` and, for improve, the plan without its
+`## Potholes considered`, `## Scope evaluation` and `## Improvements` sections,
+where earlier steps wrote down their own matches. The caller starts
+`devagent:pothole-matcher` on them, on the caller's own model. The matcher reads
+every page and replies with the ids that fit and every page's code.
+`pothole-pages.sh check` refuses a reply with a missing or wrong code, an unknown
+or repeated id or a wrong count. One slip is not refused: an id that pairs
+the place of one entry with the hash of another on the same page returns both, so
+the entry that was meant is never lost. For an accepted reply `check` writes the
+matched entries, whole, to files that the caller reads and judges, and prints the
+line. After a refusal, or a matcher that did not return, the caller starts again
+once. A second failure gives the third form, `the matcher failed twice: <reason>`.
+A file of matched entries that the caller cannot read whole gives it too, with no
+new start. `check` removes the pages; the matched entries, and a run that was never
+checked, stay under `$(devagent_home)/state/pothole-pages/` until the first `write`
+after 24 hours. Limits: a code shows that a page was opened, not that it was judged
+well; the codes cover the register only, so a long `issue.md` or `plan.md` that the
+matcher read in part goes unnoticed; the lint does not look up the run behind a
+line; the matcher can miss an entry that fits, as a reader of the whole register
+can (measured on #1358).
+
+*Read whole* is the fallback where no agent can be started (no Agent tool, or
+nested agents not available): the caller reads the register itself. *Not read
+whole* also covers a register that could not be resolved. Those two are the
+agent's statement, not proof. A planner whose matcher failed twice lists no
+matches, one that read only part marks its matches incomplete, and both finish
+the plan. An improver in either case stops the pothole tripwire. The lint requires
 exactly one such line, inside `## Summary`, in an improve report of `--kind full`;
 a re-check reads no register and needs none. A report adopted before the line
 existed has none either, so improve passes `--adopted` whenever it lints an
 adopted report again (on a resume, for an at-once answer, and for the cap
 question's counts), and the flag drops only this requirement; a first adoption
 never passes it, and a `--prev` report is never checked for the line. For the
-second form the lint passes and prints `bugs=<B> register=partial`. Improve
+`not read whole` form the lint passes and prints `bugs=<B> register=partial`. Improve
 then stops before the run is recorded: it runs `--retire improve`, leaves a STUCK
 with the reason when unattended, and stops. No round was recorded, so
 `checklist-round.sh status` still says `kind=full` and the next start dispatches
@@ -2201,9 +2238,9 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:capture <text>` | script + skill | Model decides issue vs epic; may propose "this is 7 epics" with scaffolds |
 | `/devagent:capture issue <text>` | script + skill | Force-type to issue |
 | `/devagent:capture epic <text>` | script + skill | Force-type to epic |
-| `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts |
-| `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968) |
-| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), or that the leak gate holds (#968, §6.5) |
+| `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts, each with its Dependencies block filled (#1105) |
+| `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968); on every tier it checks the draft's Dependencies block, and from Standard up each `Blocked by` entry on its tracker (#1105) |
+| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
 | `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
@@ -2213,13 +2250,13 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 |---|---|---|---|
 | 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716). Last, the screen (#717): one isolated, tool-less `claude -p` call on the policy's `screen_model`, which can only add a quarantine (`screen`, `screen-failed`) and leaves `screen.md` |
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
-| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
-| 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
+| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; the entries of the pothole register that fit come from `devagent:pothole-matcher` (#1358, §5.2); writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541); the rederive prober's base fetch is bounded by `DEVAGENT_FETCH_TIMEOUT` (#843) |
+| 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). The baseline fetch is row 8's: same bound, refusal and warning (#843). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan; then the split rules (§13.9, #1318), which can hold the issue on a question or, on the answer `split-by-hand`, mark the step `[!]` |
-| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; a first run that did not read the whole register stops the step before it is recorded (#1355, §5.2); the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
+| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register through `devagent:pothole-matcher` (#1358, §5.2). A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; a first run whose register line says `not read whole` stops the step before it is recorded (#1355, §5.2); the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
-| 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); an issue with a recorded worktree is branched in that tree, never in `source_dir`, and a dead, dirty or other-branch one is refused (#944); `superpowers:using-git-worktrees` |
+| 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); an issue with a recorded worktree is branched in that tree, never in `source_dir`, and a dead, dirty or other-branch one is refused (#944); the baseline fetch is bounded by `DEVAGENT_FETCH_TIMEOUT` and never prompts, a configured remote without `timeout(1)` is refused, and a failed fetch refuses when the clone lacks the ref, else cuts at the last-known commit and warns unless the remote confirms it as current (#843); `superpowers:using-git-worktrees` |
 | 9 | `/devagent:implement` | skill | `superpowers:executing-plans` (superpowers absent ⇒ direct imPlan execution fallback + nudge, #541) |
 | 10 | `/devagent:quality` | skill | `simplify` + project's `coding_standards.md` |
 | 11 | `/devagent:document` | skill | `core-document-actual-work` — terse when no deviation |
@@ -2229,8 +2266,8 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); while redmr is pending its findings wait for redmr's joint pass (#669, `review-wave.sh mode` and `wait`: no commit, suite run or stamp at step 15 save before a cap hold); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL) + **owed checks gated** (#911, verification 6: an operator check still owed with no line under `## Merge gates` FAILs, as an unreadable gate does; an open gate passes; `record` does not ask for the section, so a report without it is still recorded as a pass); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**); #1062: `record` refuses unless this run left a `preship.md` that ends with a PASS verdict |
-| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064) |
-| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI and stops on a closed, unmerged MR (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064) |
+| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064); each fork-first pre-flight fetch is bounded by `DEVAGENT_FETCH_TIMEOUT`, and a failed one warns (#843) |
+| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI and stops on a closed, unmerged MR (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064); the pre-flight base fetch is bounded by `DEVAGENT_FETCH_TIMEOUT`, and a failed one warns (#843) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); a head that lacks the default branch's current tip stops at rule 14 (#1077), as a conflict does; otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; waits `[?]` (rule `gate`, #911, between rules 7 and 8, whatever `merge_mr` says) while `mr.md` has an open or unreadable line under `## Merge gates` or an unclosed comment or fence, and turns an armed auto-merge off first when it may merge; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
@@ -2372,6 +2409,7 @@ omits.
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
 | `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps. A bare number with no local dir names the default source's issue (#1098) |
+| `/devagent:depends check <issue> [--origin\|--fork]` | Read-only (#1092): one `<dep><TAB><status><TAB><reason>` row per recorded dependency, `satisfied`, `waiting` or `unknown`, decided by the function mergemr's rule 7 uses (`depends_decide`). Exits 0 when every row is `satisfied` or there are none, else 3. The one form that runs the trust check, since it calls the tracker. Rows, reasons and the other exits: `commands/depends.md` |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
 | `/devagent:history [project] [issue [--origin\|--fork]]` | Concatenated log view |
@@ -2480,7 +2518,52 @@ one line:
 A capture with neither a `STUCK` nor a `questions` entry is checked by file
 tests alone, and one whose questions are all done goes on to the gates below.
 
-**The leak gate on a filing (#968).** After that check, the tier check, the
+**The Dependencies block of a draft (#1105).** An issue draft says what it waits
+for in a block that `scripts/lib/deps-block.py` reads:
+
+    ## Dependencies
+    Blocked by: #12, owner/repo#34
+    Not blocking: #7 (shares the parser, either order works)
+
+`Blocked by:` is required and takes `none` or references separated by commas.
+`Not blocking:` is optional, and each of its entries has a reason in
+parentheses. A reference is `#N`, `owner/repo#N`, an issue URL, a Jira key,
+`disk:<N>` or `capture:<slug>`, in the forms `wbs-import.py` reads. Keys and
+`none` are read in any case, keys at the start of a line; an indented line
+continues the value above it, whole-line comments are skipped, and the block
+ends at the next heading. The reader exits 0 (read, one row per entry), 2 (usage
+or an unreadable draft), 3 (refused, with `deps-block: line <n>: <text>`) or 4
+(no block), and never 1, which is a crash. No refusal repeats text of the draft,
+because the leak gate has not read it yet.
+
+Which heading counts follows the `## Workflow flags` reader (`flags.sh`): one in
+an HTML comment or a backtick fence, or below `## Comments (`, does not. One
+that a fence or comment hides without ever closing is refused, and the message
+names the line that opened it. Known limits: a tilde fence is not seen; only the
+exact heading `## Dependencies` is read, so `## Depends on` reads as no block; and
+a `<!--` written as plain text hides everything up to the next `-->`, so a block
+between the two reads as no block although the tracker shows it. An epic needs no
+block, but one that has the heading is checked like any draft.
+
+`file.sh` checks the block after the question and tier checks and before the
+permission gate, for every target, a disk target included, and with or without
+`--yes` or `--refile`:
+
+| Reader | `file.sh` |
+|---|---|
+| read, no `capture:` entry | goes on and prints nothing |
+| read, with a `capture:` entry (until #1391) | exit 3: `file.sh: draft.md line <n>: a capture: reference cannot be filed yet; name the sibling in prose, or its issue once it is filed`, then the last line below |
+| refused | exit 3: the reader's line, then the last line below |
+| no block | goes on, with `file.sh: warning: draft.md has no ## Dependencies block, so the issue will state no dependencies` |
+| anything else | exit 3: `file.sh: cannot check the ## Dependencies block (deps-block.py exit <rc>); nothing was filed` |
+
+    file.sh: capture <slug> was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue <slug>
+
+A refusal creates nothing and leaves no `.pending` and no `gate.log`. What is
+filed is `draft.md` as it stands. `scripts/capture/deps.sh check --slug <slug>`
+runs the same check without filing, for the capture skill and the red-team.
+
+**The leak gate on a filing (#968).** After those checks, the
 permission gate and the repo, title and backend checks, and before the label
 lookups and `.pending`, `file.sh` runs `post-gate.sh check` (§9.1) for
 `tracker`, `names` and `review` on `draft.md`, with `--draft` and the
@@ -2692,7 +2775,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   later re-reads the PR. mergetoall (19) holds on pending CI before mergemr
   runs, so an `--auto` chain reaches mergemr only with mergetoall `[-]` or
   CI green. Knobs: `DEVAGENT_MERGEMR_READ_SECS` (20 s, each PR or dependency
-  read, and rule 14's behind read, #1077) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
+  read, `depends.sh check`'s included, and rule 14's behind read, #1077) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
   `DEVAGENT_MERGEMR_FETCH_SECS` (20 s) bounds rule 14's base fetch (#1125);
   `DEVAGENT_REBASELINE_FETCH_SECS` (20 s) bounds `rebaseline.sh`'s base fetch
   and `preship-verified-head.sh forward`'s.
@@ -4124,7 +4207,9 @@ the agent, attempt a Write, and confirm the Write/Edit TOOLS are absent from the
 fork's schema (a structural refusal — measured as tool-denial, not "cannot
 write", since Bash is retained per the #529 residual below), and that under
 the agent's `tools:` allowlist (#1220) Artifact, Agent and Skill are absent too
-while Bash and Read remain. This gate is
+while Bash and Read remain. One exception (#1358): plan-improver and plan-drafter
+have Agent, to start `devagent:pothole-matcher`; §8.1's `matcher-only-guard.sh`
+refuses them every other agent. This gate is
 MECHANIZED as the `evals/smoke/` rungs (#530: `binding-honoured` +
 `disallowed-tools-enforced` + `model-routing-observable`, run every CC
 upgrade/plugin reinstall); the rung `measured` fields are the normative
@@ -4180,7 +4265,7 @@ skill files, summarized here so the mechanism is discoverable:
   `<issue-dir>/intent.md` (goals / constraints / rejected alternatives /
   answers), never pasted as conversation. Every planner dispatch uses the
   `devagent:plan-drafter` agent (#1221), whose `tools:` allowlist drops the
-  session's other tool schemas. Because a dispatched planner
+  session's other tool schemas; it keeps Agent for the pothole matcher alone (#1358). Because a dispatched planner
   cannot ask the operator, it uses the two-round **question-return
   protocol** (writes `## Open questions`, the main session answers into
   `intent.md`, bounded at two rounds then inline fallback). This protocol
@@ -4350,9 +4435,12 @@ in every measured tree: there is no exemption for a tree that is its own config'
   the SHA.
 - Otherwise run-suite asks `origin` with one bounded
   `ls-remote --exit-code origin refs/heads/<branch>` (`DEVAGENT_FETCH_TIMEOUT` seconds per
-  network call, default 30, plus a 5 s kill grace). Exit 2 means origin has no such
+  network call, default 30, plus a 5 s kill grace; `fetch_timeout_resolve` in
+  `scripts/lib/upstream.sh` is its one validator, and the same knob bounds the fetches of
+  steps 2, 3, 8, 18 and 19, #843). Exit 2 means origin has no such
   branch; any other failure, or the bound
-  expiring, means origin is unreachable. Only when HEAD lacks origin's tip is that one
+  expiring, means origin is unreachable, and the printed reason quotes git's own message
+  (#843). Only when HEAD lacks origin's tip is that one
   branch fetched (`+refs/heads/<branch>:refs/remotes/origin/<branch>`), so the printed
   remedy's `origin/<branch>` is current even under a narrowed configured refspec. A HEAD
   that does not contain origin's tip refuses with the literal
@@ -4898,18 +4986,33 @@ skip the subshell: `plugin_root_into <var>` (`_config_toml`, `_state_toml`) and
 `paths.sh` is already sourced. `ci.sh` and `devdoc-repo.sh` source
 `${BASH_SOURCE[0]%/*}/…` when their path holds a `/`, no backslash (Git Bash's
 `dirname` splits on it too) and does not end in `/`, the rule
-`devagent_parent_into` uses. `checklist.sh`'s revision-scope lookups take one awk run each
-(`_checklist_scope_into`, `_checklist_active_into`; the scope run reads the file twice,
-so it row-matches only the active block, as before), and its three
-same-directory temp files and `log_append`'s take their parent from
-`devagent_parent_into`.
+`devagent_parent_into` uses. `checklist.sh`'s three same-directory temp files and
+`log_append`'s take their parent from `devagent_parent_into`.
+
+Every reader of a checklist, a STUCK and a question record is bash builtins (#1290), with
+one exception: Git Bash's bash reads a file one byte per system call, so there a checklist
+of 128 lines or more is loaded by one awk, which keeps the headings and step rows at their
+line numbers and empties the lines between them. (The SessionStart renderer opens each file
+once and reads it itself.) When that awk
+cannot tell how the file ends, bash loads it. A NUL is dropped from a checklist's line; in a
+STUCK or a question record it cuts the line.
+A core takes the file's lines as an array name and answers in a global; the function
+that takes a path loads the file and prints the core's answer. A checklist is mostly
+log, so its first 128 lines are read as lines and the rest as one string, which is
+dropped when no line in it starts a revision heading or a step row. `where.sh`,
+`next.sh` and `checklist_mark` load the checklist once for their consecutive lookups. Git Bash's awk and
+sed drop one CR before each LF as they read; a value that shows a line's end (a header
+value, a heading label) is read from a copy of the lines with that CR dropped there, so
+the output is the awk readers'. A CR on a last line with no LF stays.
 
 Counts, measured by `tests/bench/command-starts.sh` on Linux with strace, at 2
 and 10 projects and no trust policy: `next.sh`'s skill-backed hand-off makes 4
-python3 starts and 54 forks (10 and 98 before); `checklist-advance.sh` 13 forks
-(22), `checklist-log.sh` 9 (14), `checklist-mark.sh` 9 (18) and
-`checklist-stuck.sh` 26 (42), still with no python3 start.
-`tests/command-counts.bats` pins the python3 counts.
+python3 starts, 39 forks and no awk (43 forks and 5 awk starts before #1290);
+`where.sh` 4, 30 and none (35 and 6); `checklist-advance.sh` 9 forks and 1 awk (13
+and 5), `checklist-log.sh` 9 and 1 (unchanged), `checklist-mark.sh` 7 and 1 (9 and 3)
+and `checklist-stuck.sh` 26 and 2 (32 and 8), still with no python3 start. The awk
+starts that are left write files. `tests/command-counts.bats` pins the python3 counts
+and holds the awk starts to ceilings.
 
 ### 7.6 Standing answers
 
@@ -5473,7 +5576,8 @@ behavior, enforce with a hook*). Adding a hook EXTENDS `hooks.json`, never repla
 - **Fail-open.** exit 0 = allow, exit 2 = deny. Every error / unreadable / timeout /
   uncertain path returns the fail-safe (allow); ONLY a confirmed match denies. No
   `set -e` in a hook.
-- **Opt-in, default-off.** Gated by a `[defaults].<key>` / `[project.<active>].<key>`
+- **Opt-in, default-off**, with one exception, `matcher-only-guard.sh` (#1358, below).
+  Gated by a `[defaults].<key>` / `[project.<active>].<key>`
   config bool (`hook_enabled`, env-pin > pointer per #433, anchored-strict per #432);
   absent/unreadable ⇒ disabled. Enabling one never changes behavior for a
   non-opted-in session. git-guard.sh's `git_guard` is the reference gate. The four
@@ -5539,6 +5643,18 @@ never string comparison); moving it is not part of #944.
   candidates and answers not under. On a POSIX host rule (1) also rewrites a `\`
   inside a directory name, so the walk can start from a different directory.
 
+**Registered hook, always on:**
+- `matcher-only-guard.sh` (no config key, #1358) — PreToolUse/Agent; when the caller
+  is `devagent:plan-improver` or `devagent:plan-drafter`, denies every agent but
+  `devagent:pothole-matcher`. It leaves every other caller alone, the main session
+  included, so it has no key, no stamp and no override. An input that names neither
+  caller is allowed before any parse. Fail-open as every hook is, and the gap is
+  accepted: when it crashes, is missing or times out, when the user turns hooks off,
+  or when `python3` is not on PATH, only the two agents' instructions hold the limit.
+  `onFailure` stays unset, because a broken hook would then refuse every Agent call of
+  the session. It matches the Agent tool only: a Bash command that starts `claude` is
+  not seen.
+
 **Registered hooks (opt-in, default-off):**
 - `git-guard.sh` (`git_guard`, #352) — PreToolUse/Bash; denies reflexive destructive
   git on a dirty tree.
@@ -5576,8 +5692,11 @@ never string comparison); moving it is not part of #944.
   fully understand makes it DEFER (the hook runs where.sh as before): its header lists
   the triggers, and a missing or unsourceable renderer defers too. Its own error
   (where-read failing, a malformed record set) is silent. Nothing is kept between
-  runs, so every input change shows at the next session start. The renderer re-spells
-  where.sh's readers; its header names each twin, and
+  runs, so every input change shows at the next session start. The readers are the
+  library's (#1290): the renderer calls the cores where.sh's functions print from, on
+  lines its own loader read, and opens each file once per render. A file that loader
+  refuses (no final LF, a NUL, a line cut inside a UTF-8 character) makes it defer.
+  Only where.sh's layout and the `devdoc_dir` expansion are repeated in it;
   `tests/session-rehydrate-equiv.bats` compares the two at run time and asserts the
   path each fixture takes.
 - `preship-dirty-tree.sh` (`preship_dirty_tree`, #457) — **PostToolUse**/Bash,
@@ -6480,10 +6599,11 @@ lowercased with `_` as a space (`completed`, `not planned`), or `-` when
 there is none. GitHub makes one `gh issue view --json
 number,state,stateReason,labels` call. Exit `0` is success; `1` a CLI
 failure or bad arguments, never `2`; `5` an unrecognised state or
-unreadable JSON; `78` and `2` mean "no state lookup". The merge step
-(`mergemr.sh`, step 20) is its only caller: a dependency whose class is
-`done` is satisfied, `open`/`in_progress` waits `open, no PR`, anything else
-waits `closed: <reason>`.
+unreadable JSON; `78` and `2` mean "no state lookup". Its one
+caller is `depends_decide` (`scripts/lib/depends.sh`), for the merge step
+(`mergemr.sh`, step 20) and `depends.sh check` (#1092): a dependency whose
+class is `done` is satisfied, `open`/`in_progress` waits `open, no PR`,
+anything else waits `closed: <reason>`.
 
 **The disk backend (#1009).** `scripts/issue/disk.sh` answers this contract
 from `<N>.md` files in one folder, with no account and no network; the file
@@ -7175,8 +7295,9 @@ lookup"; `1` is a transport or CLI failure or bad arguments (never `2`),
 `3` an authentication failure (HTTP 401/403) and `5` an unrecognised
 record, non-JSON, a repeated page cursor or a full GitLab page. Any exit
 but `0`, `2` and `78` aborts the `wbs update` MR phase (§13.2).
-Three callers read the verb: `wbs update` and `mergemr` read the `issue`
-lines, and `milestones` (§13.5) reads the `mr` lines, URL and base included.
+Four callers read the verb: `wbs update`, `mergemr` and `depends.sh check`
+(#1092) read the `issue` lines, and `milestones` (§13.5) reads the `mr`
+lines, URL and base included.
 
 `mr-checks` MAY be implemented (#782; GitHub does). It reports the MR's
 state, the head SHA as the forge reports it, and one line per check,
@@ -7879,7 +8000,7 @@ v1 artifact list:
 | `checklist-starter` | checklist-init (newcomer starter template: docs-only plus implement, #989) |
 | `revision_block` | revise (the per-revision checklist block, #76) |
 | `intent_template` | draft (dispatched-planning `intent.md`, #284) |
-| `potholes` | draft/improve read the UNION of seed + workflow + project layers (#611: `template.sh show potholes`; `## Potholes considered`, #286), lessonslearned stages per layer via `promote-potholes.sh --add --layer`, cleanup drains each devdoc-resident layer with its own path-scoped commit (#586/#611); step 23 also stages `--retire` (line → `## Retired (mechanised)`, excluded from the READ union, included in the CHECK union) and `--amend` ops under one multi-token citation grammar `(<tok>[; <tok>]*).`, drained validate-all-then-write, `--drop <op>` for a stale op (#612); #613: the plugin seed is a curated public EXCERPT (≤ 100 bullets, ≤ 25 per section, line 1 `<!-- curated: ledger <devDoc sha> -->`, bare `(Issue-N)` devagent citations only; it keeps EVERY section heading, empty or not, because `--add` validates a section against the union of headings and the seed is the one file every project has), the private layers hold the full register, and `<devDoc>/templates/potholes-migration-ledger.tsv` records where every pre-#613 seed line went (`kept | merged-into F<n> | retired <mechanism>`; a retired line also carries `(devagent Issue-613)` as the retiring actor, the `_retire_result` shape); the seed changes only by PR — `--retire`/`--amend` refuse a seed line, naming its devdoc body-twin when one exists (a register distributed from this seed carries each seed line's twin in a private layer, differing only by citation form, and the union read shows the seed's spelling and hides it — the twin is the op target; an install with no private layers has no twins and gets the file-a-lesson remedy); the citation grammar `POTHOLES_ISSUE_RE` admits `Issue-N` and `Issue-Fork-N` only, so a tracker's `dir_prefix` must be `Issue-` or `Issue-Fork-`; `--apply` runs `potholes_file_check` over the whole temp copy, so a pre-existing contract violation in a layer file DEFERs the drain naming `<file>:<line>` |
+| `potholes` | draft/improve match the UNION of seed + workflow + project layers through `devagent:pothole-matcher` (#1358, §5.2) and read it whole only where no agent can be started (#611: `template.sh show potholes`; `## Potholes considered`, #286), lessonslearned stages per layer via `promote-potholes.sh --add --layer`, cleanup drains each devdoc-resident layer with its own path-scoped commit (#586/#611); step 23 also stages `--retire` (line → `## Retired (mechanised)`, excluded from the READ union, included in the CHECK union) and `--amend` ops under one multi-token citation grammar `(<tok>[; <tok>]*).`, drained validate-all-then-write, `--drop <op>` for a stale op (#612); #613: the plugin seed is a curated public EXCERPT (≤ 100 bullets, ≤ 25 per section, line 1 `<!-- curated: ledger <devDoc sha> -->`, bare `(Issue-N)` devagent citations only; it keeps EVERY section heading, empty or not, because `--add` validates a section against the union of headings and the seed is the one file every project has), the private layers hold the full register, and `<devDoc>/templates/potholes-migration-ledger.tsv` records where every pre-#613 seed line went (`kept | merged-into F<n> | retired <mechanism>`; a retired line also carries `(devagent Issue-613)` as the retiring actor, the `_retire_result` shape); the seed changes only by PR — `--retire`/`--amend` refuse a seed line, naming its devdoc body-twin when one exists (a register distributed from this seed carries each seed line's twin in a private layer, differing only by citation form, and the union read shows the seed's spelling and hides it — the twin is the op target; an install with no private layers has no twins and gets the file-a-lesson remedy); the citation grammar `POTHOLES_ISSUE_RE` admits `Issue-N` and `Issue-Fork-N` only, so a tracker's `dir_prefix` must be `Issue-` or `Issue-Fork-`; `--apply` runs `potholes_file_check` over the whole temp copy, so a pre-existing contract violation in a layer file DEFERs the drain naming `<file>:<line>` |
 | `potholes_workflow` | the shared workflow layer — `[project.<p>.paths]` then global `[paths]`; no devdoc or plugin rung, so not a registry key (its own `template list` row; #611) |
 
 Migration on first install: existing files at

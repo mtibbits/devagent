@@ -42,10 +42,10 @@ TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor
 # Keep in step with WRITE in tests/helpers/smoke_rung_record.py.
 WRITE_TOOL_ERE='^tools:.*\b(Write|Edit|NotebookEdit)\b'
 DRAFTER="$REPO/agents/plan-drafter.md"
+MATCHER="$REPO/agents/pothole-matcher.md"
 DRAFT_CONTRACT="$REPO/docs/draft-dispatch-contract.md"
 # #1221: one predicate for the self-check and the real check (register Issue-585).
-# \bAgent\b cannot match inside SubagentHandback: its `agent` is lowercase.
-DRAFTER_BANNED_ERE='^tools:.*\b(NotebookEdit|Agent)\b'
+DRAFTER_BANNED_ERE='^tools:.*\bNotebookEdit\b'   # #1358: Agent is allowed, for the pothole matcher
 
 # Read each frontmatter ONCE per test rather than re-awking per assertion.
 setup() {
@@ -103,16 +103,30 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 }
 
 @test "#1220 every checker agent carries the probe-verified tools: allowlist beside its deny line" {
-  local fm
+  local fm want
   for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
     run grep -c '^tools:' <<<"$fm"
     [ "$output" -eq 1 ] || { echo "want exactly one tools: line in: $fm" >&2; false; }
-    [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE" ] || { echo "tools: line drifted from the probe-verified form in: $fm" >&2; false; }
+    # #1358: the improver starts the pothole matcher; matcher-only-guard.sh
+    # refuses it every other agent.
+    want="$TOOLS_LINE"
+    if [ "$fm" = "$FM_IMPROVE" ]; then want="$TOOLS_LINE, Agent"; fi
+    [ "$(grep '^tools:' <<<"$fm")" = "$want" ] || { echo "tools: line drifted from the probe-verified form in: $fm" >&2; false; }
     # A skill spelling is silently ignored on an agent, and allowed-tools would
     # also enrol the file as a #531 carrier.
     run grep -cE '^(allowed-tools|allowedTools|allowed_tools):' <<<"$fm"
     [ "$output" -eq 0 ] || { echo "skill-style allowlist spelling in: $fm" >&2; false; }
   done
+}
+
+@test "#1358 only the improver and the planner have the Agent tool" {
+  local f n=0 have=''
+  for f in "$REPO"/agents/*.md; do
+    n=$((n + 1))
+    if skill_frontmatter "$f" | grep -qE '^tools:.*\bAgent\b'; then have+="$(basename "$f" .md) "; fi
+  done
+  [ "$n" -eq 6 ] || { echo "agents: $n" >&2; false; }
+  [ "$have" = 'plan-drafter plan-improver ' ] || { echo "with Agent: $have" >&2; false; }
 }
 
 @test "#1220 the allowlist names no write tool and keeps Bash and Read (#529)" {
@@ -286,18 +300,18 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   [ "$output" -eq 1 ]
 }
 
-@test "#1221 plan-drafter's tools: line is the checkers' probe-verified form plus Write and Edit" {
-  # Self-check: the shared predicate catches Agent and NotebookEdit, and does not
-  # match the wanted line (SubagentHandback is not Agent).
-  grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, Agent'
+@test "#1221 plan-drafter's tools: line is the checkers' probe-verified form plus Write, Edit and Agent" {
+  # Self-check: the shared predicate catches NotebookEdit, and does not match the
+  # wanted line. Agent starts the pothole matcher (#1358); matcher-only-guard.sh
+  # refuses the planner every other agent.
   grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, NotebookEdit'
-  run grep -E "$DRAFTER_BANNED_ERE" <<<"$TOOLS_LINE, Write, Edit"
+  run grep -E "$DRAFTER_BANNED_ERE" <<<"$TOOLS_LINE, Write, Edit, Agent"
   [ "$status" -eq 1 ]
   local fm; fm="$(skill_frontmatter "$DRAFTER")"
   run grep -c '^tools:' <<<"$fm"
   [ "$output" -eq 1 ]
   # Derived from the #1220 constant, so a re-probed checker line moves both.
-  [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE, Write, Edit" ]
+  [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE, Write, Edit, Agent" ]
   grep -qE '^tools:.*\bWrite\b' <<<"$fm"
   grep -qE '^tools:.*\bEdit\b' <<<"$fm"
   run grep -E "$DRAFTER_BANNED_ERE" <<<"$fm"
@@ -339,7 +353,7 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   # It names which rules bind the planner and which are the main session's.
   grep -qiE 'rules 3 and 5' <<<"$flat"
   grep -qiE 'rules 2, 4 and 6' <<<"$flat"
-  grep -qF 'So does rule 8, the whole register read.' <<<"$flat"   # #1355
+  grep -qF 'So does rule 8: you start the pothole matcher yourself.' <<<"$flat"   # #1358
   # The deliverable is a file (a plugin agent's harness notes lean toward
   # returning text), and the planner numbers its question round per rule 4.
   grep -qi 'write the plan to the output path' <<<"$flat"
@@ -350,7 +364,7 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   grep -qE '^4\. \*\*Round overwrite exemption' "$DRAFT_CONTRACT"
   grep -qE '^5\. \*\*Provenance header' "$DRAFT_CONTRACT"
   grep -qE "^6\. \*\*Finalization is the MAIN session's" "$DRAFT_CONTRACT"
-  grep -qE '^8\. \*\*The whole register\.\*\*' "$DRAFT_CONTRACT"
+  grep -qE '^8\. \*\*The pothole register\.\*\*' "$DRAFT_CONTRACT"
   grep -qi 'intent.md' <<<"$flat"
   local t
   for t in 'context: subagent' 'Open questions' 'Plan budget'; do
@@ -374,14 +388,22 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
   printf '%s\n' 'use `subagent_type: devagent:plan-draftr` here' >"$planted"
   [ "$(_bound_agents "$planted")" = "plan-draftr" ]
   [ "$(_bound_agents "$planted")" != "$name" ]
-  # Real: the contract binds exactly this agent, says so once, and it exists.
-  [ "$(_bound_agents "$DRAFT_CONTRACT")" = "$name" ]
-  run grep -c 'subagent_type: devagent:' "$DRAFT_CONTRACT"
-  [ "$output" -eq 1 ]
+  # Real: the contract binds this agent once, outside rule 8, and the pothole
+  # matcher once, inside it (#1358); it binds no other, and both exist.
+  local rule8="$BATS_TEST_TMPDIR/rule8.md" rest="$BATS_TEST_TMPDIR/rest.md" f
+  awk '/^8\. /{on=1} /^9\. /{on=0} on' "$DRAFT_CONTRACT" >"$rule8"
+  awk '/^8\. /{on=1} /^9\. /{on=0} !on' "$DRAFT_CONTRACT" >"$rest"
+  [ "$(_bound_agents "$rest")" = "$name" ]
+  [ "$(_bound_agents "$rule8")" = pothole-matcher ]
+  for f in "$rest" "$rule8"; do
+    run grep -c 'subagent_type: devagent:' "$f"
+    [ "$output" -eq 1 ]
+  done
   [ -s "$REPO/agents/$name.md" ]
+  [ -s "$MATCHER" ]
   # The claim, not one phrasing (register Issue-561): the binding paragraph covers
   # the three dispatch shapes.
-  para="$(awk -v RS= '/subagent_type: devagent:/' "$DRAFT_CONTRACT" | tr -s '[:space:]' ' ')"
+  para="$(awk -v RS= -v n="subagent_type: devagent:$name" 'index($0, n)' "$DRAFT_CONTRACT" | tr -s '[:space:]' ' ')"
   grep -qi 'every planner dispatch' <<<"$para"
   grep -qi 'operator' <<<"$para"
   grep -qi 'retry' <<<"$para"
@@ -396,6 +418,13 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
   grep -qF "devagent:$name" "$REPO/commands/draft.md"
 }
 
+@test "#1358 the draft command may start an agent" {
+  # An inline draft starts the matcher itself, and a dispatched one the planner.
+  local fm; fm="$(skill_frontmatter "$REPO/commands/draft.md")"
+  grep -qE '^allowed-tools:.*, Agent(,|$)' <<<"$fm"
+  grep -qE '^allowed-tools:.*, SendMessage(,|$)' <<<"$fm"
+}
+
 @test "#1221 the spec names the planner agent in its layout tree, step table and thinking-steps bullet" {
   local spec="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" name
   name="$(_drafter_name)"
@@ -404,6 +433,11 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
   awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF "$name"
   # shellcheck disable=SC2016  # literal backticks: the spec table's code span
   grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF "devagent:$name"
+  # #1358: the matcher and its hook joined the tree; steps 2 and 5 name the matcher.
+  awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF 'pothole-matcher'
+  awk '/^├── hooks\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF 'matcher-only-guard.sh'
+  grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF 'devagent:pothole-matcher'
+  grep -E '^\| 5 \| `/devagent:improve` ' "$spec" | grep -qF 'devagent:pothole-matcher'
   # The step table and the thinking-steps bullet.
   run grep -c "devagent:$name" "$spec"
   [ "$output" -ge 2 ]
@@ -888,4 +922,23 @@ _v6() { awk '/^6[.] [*][*]Owed checks gated/{f=1} /^## Delta mode$/{f=0} f' "$PR
   CLAUDE_PLUGIN_ROOT="$REPO" run bash -c "${cmd//<issue-dir>/$d}"
   [ "$status" -eq 0 ]
   [ "$output" = $'2\topen\ta' ]
+}
+
+# ---- #1358: the pothole matcher -------------------------------------------------
+
+@test "#1358 the matcher can read and hand back, and nothing else" {
+  local fm; fm="$(skill_frontmatter "$MATCHER")"
+  [ "$(grep -c '^name: pothole-matcher$' <<<"$fm")" -eq 1 ]
+  [ "$(grep '^tools:' <<<"$fm")" = "tools: Read, SubagentHandback" ]
+  # an allowlist needs no deny line, and the #529 sweep selects by that string
+  run grep -c 'disallowedTools' "$MATCHER"
+  [ "$output" -eq 0 ]
+}
+
+@test "#1358 the matcher pins no model, so it runs on its caller's" {
+  local fm; fm="$(skill_frontmatter "$MATCHER")"
+  [ -n "$fm" ]
+  run grep -c '^model:' <<<"$fm"
+  [ "$output" -eq 0 ]
+  [ "$(grep -c '^effort: high$' <<<"$fm")" -eq 1 ]
 }

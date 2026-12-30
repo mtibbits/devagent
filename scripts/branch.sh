@@ -22,6 +22,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/log.sh"
 # shellcheck source=lib/conn-diag.sh
 . "$DEVAGENT_ROOT/scripts/lib/conn-diag.sh"
+# shellcheck source=lib/upstream.sh
+. "$DEVAGENT_ROOT/scripts/lib/upstream.sh"
 # shellcheck source=lib/baseline.sh
 . "$DEVAGENT_ROOT/scripts/lib/baseline.sh"
 . "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
@@ -205,7 +207,7 @@ branch_issue="$(printf '%s' "${issue_arg#Issue-}" | tr '[:upper:]' '[:lower:]')"
 branch="$prefix/$branch_issue-$slug"
 [ -z "$recorded_wt" ] || _wt_decide "$branch"
 # #536: baseline resolution now lives in scripts/lib/baseline.sh (shared with
-# spike.sh). Setter-globals, not `$(...)`: the resolver dies/warns and returns four
+# spike.sh). Setter-globals, not `$(...)`: the resolver dies/warns and returns five
 # values. Assign back into the historical lowercase names so every downstream
 # reference below is untouched (behavior-preserving extraction).
 baseline_resolve "$project" "$issue_dir" ${recorded_wt:+no-fallback}
@@ -236,7 +238,20 @@ else
         || checkout_refused $?
 fi
 
-_finish "$branch" "created $branch from $baseline$([ "$baseline_override" -eq 1 ] && printf ' (per-issue override)') ($baseline_sha)" \
+# #843: the baseline may be behind (baseline_resolve said why). The remedy is printed here
+# because it needs the new branch's tree; rebaseline.sh reads only default_baseline. In a
+# separate clone '$baseline' can be another branch (cloned from source_dir by path, it is
+# source_dir's own main): nothing is merged there (#72).
+if [ -n "$BASELINE_NOT_REFRESHED" ]; then
+    base_remote="${baseline%%/*}"
+    if [ "$baseline_override" -eq 1 ] || { [ -n "$recorded_wt" ] && [ "$WORKTREE_KIND" = clone ]; }; then
+        warn "once '$base_remote' can be fetched: git -C '$source_dir' fetch $base_remote, then compare '$baseline' there with the commit used, ${baseline_sha:0:7}"
+    else
+        warn "to pick up newer commits once '$base_remote' can be fetched, before the first commit: git -C '${worktree_dir:-$source_dir}' fetch $base_remote && git -C '${worktree_dir:-$source_dir}' merge --ff-only $baseline, then bash '$DEVAGENT_ROOT/scripts/rebaseline.sh' $project $issue_arg"
+    fi
+fi
+
+_finish "$branch" "created $branch from $baseline$([ "$baseline_override" -eq 1 ] && printf ' (per-issue override)') ($baseline_sha)${BASELINE_NOT_REFRESHED:+; baseline not refreshed: $BASELINE_NOT_REFRESHED}" \
   str branch         "$branch" \
   str baseline_sha   "$baseline_sha" \
   str worktree_path  "$worktree_dir"

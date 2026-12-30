@@ -1288,3 +1288,17 @@ EOF
     grep -qE '^timeout -k 5 420 [^ ]+ push-branch ' "$DEVAGENT_STUB_LOG"
     grep -qE '^timeout -k 5 120 [^ ]+ create-mr ' "$DEVAGENT_STUB_LOG"
 }
+
+@test "#843 a bad DEVAGENT_FETCH_TIMEOUT stops a fork-first ship before any forge call" {
+    _stacked_fixture
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.fork_first" true
+    export DEVAGENT_FETCH_TIMEOUT=abc
+    _guarded_ship
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"DEVAGENT_FETCH_TIMEOUT must be a positive integer (seconds), got 'abc'"* ]]
+    devagent_refute_logged "gh "
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    unset DEVAGENT_FETCH_TIMEOUT                                    # control: this ship does ask the forge
+    _guarded_ship
+    devagent_assert_logged "gh "
+}

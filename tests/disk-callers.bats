@@ -263,6 +263,29 @@ _file_disk() {
   _no_mark_in "$DEVDOC/Captures/idea"
 }
 
+# #1105: the block is checked where the permission and leak gates are skipped too.
+@test "disk: a refused block writes no issue file" {
+  _file_disk
+  unset DEVAGENT_ISSUE_BACKEND_DIR
+  local cap="$DEVDOC/Captures/idea" before
+  cp "$cap/draft.md" "$BATS_TEST_TMPDIR/draft.md"
+  before="$(_folder_snap)"
+  printf '\n## Dependencies\nBlocked by: #5, disk:5\n' >> "$cap/draft.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
+  [ "$status" -eq 3 ] || { echo "$status $stderr" >&2; false; }
+  [ -z "$output" ]
+  [[ "$stderr" == *'Blocked by: entry 2 repeats entry 1'* ]]
+  [ "$(_folder_snap)" = "$before" ]
+  [ ! -e "$cap/.pending" ]
+  [ ! -e "$cap/filed.toml" ]
+  # Control: the same capture files once the block is good.
+  cp "$BATS_TEST_TMPDIR/draft.md" "$cap/draft.md"
+  printf '\n## Dependencies\nBlocked by: disk:5\n' >> "$cap/draft.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
+  grep -qx 'Blocked by: disk:5' "$FOLDER/1.md"
+}
+
 # #968: the leak gate is skipped where push_mr is: this plugin's own disk.sh.
 @test "callers: the plugin's own disk.sh files with no leak gate run" {
   _file_disk

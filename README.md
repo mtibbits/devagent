@@ -65,7 +65,13 @@ sync needs `timeout` too: without it every close skips the sync (`no-timeout`) a
 devDoc is no longer pushed (#1148); step 21's sync before the WBS reconcile skips
 the same way (#1149). `/devagent:ship` refuses to run without `timeout`, on every code
 backend, and `/devagent:mergetoall` skips its opt-in `all_prs_auto_push` push with a
-warning (#1064). A project with
+warning (#1064). The spike and branch steps refuse without `timeout` when the baseline's
+remote is configured, and draft and mergetoall then count their base-branch fetch as
+failed (#843). `DEVAGENT_FETCH_TIMEOUT` (seconds per fetch, default 30) bounds the fetches
+of all these steps, ship's fork-first check included, and none of them prompts: load the
+credential helper or the ssh key first. A healthy fetch that needs longer than the limit
+fails on every run until you raise it. On Windows, `/usr/bin` must come before `System32`
+on PATH, whose `timeout.exe` is another program. A project with
 `analyze = "shellcheck"` also needs `shellcheck` on PATH (step 13 stops without it);
 devAgent is tested against `shellcheck` 0.9.0 or newer, and nothing checks the version
 at run time — `commands/analyze.md` says where it is recorded. The backend and auth
@@ -172,7 +178,7 @@ All commands live under the `/devagent:` namespace.
 | `status` | Multi-project dashboard of active issues, STUCK, and parked |
 | `launch` | One table of every Claude session on this machine and the `[hosts]` machines, waiting ones first (`--list`; `--watch [SECS]` in a terminal), or start a pinned background session for an issue on the machine that has it, or on a named one, unless the issue's WBS `platform` excludes it (`<project> <issue> [<host>]`) |
 | `history` / `grep` | Chronological log / search across per-issue artifacts |
-| `depends` | Record or list issue dependencies |
+| `depends` | Record or list issue dependencies, or check whether an issue's are satisfied (`check <issue>`, read-only) |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
 | `answer` | Record the operator's answer to an operator question and put the held step back in line (`--finish` completes one that stopped part-way); operator-only |
 | `questions` | Answer every held operator question of every project in one session, one at a time, oldest first, from the terminal or a phone; run only when the operator asks |
@@ -216,6 +222,36 @@ which prints one issue's tree, branch, baseline and pending review comments
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
 > section, are the full set of 66 slash commands (63 commands + 3 user-invocable
 > skills — `next`, `capture`, `ship`; #452).
+
+## The pothole matcher
+
+`/devagent:draft` and `/devagent:improve` check a plan against the pothole register,
+the list of lessons from finished issues. A separate agent,
+`devagent:pothole-matcher`, reads the whole register and returns the entries that
+fit, so the planner and the plan checker carry only those (#1358). Each plan and
+each first improve report says so in one line,
+`Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>`.
+There is nothing to configure.
+
+- **Permission prompts.** In the default permission mode a newer Claude Code than
+  the version this README names asks you to approve the commands and the file reads
+  that the planner or the checker makes after the matcher has replied. When a refused
+  reply makes them start the matcher a second time, it asks about that matcher's page
+  reads too, one for each page. Approve them, or use auto mode, which does not ask;
+  `claude -p` does not either. When you decline the read of a matched-entries file,
+  improve stops, and a draft lists no matches; that read is not tried again.
+- **What stays on disk.** The matched entries stay in
+  `~/.claude/devagent/state/pothole-pages/` for 24 hours; the next run after that
+  removes them. The register's pages and the copies of the issue and the plan go
+  when the reply is checked, or the same way when it never is.
+- **Cost.** One more agent for each draft and each first improve run, on the model
+  of the agent that starts it. With a small register that saves little.
+- **When it fails.** The match is tried twice, except after a declined read. Then
+  improve stops with the reason, and a draft finishes with no matches listed and
+  says so. Where no agent can be
+  started, the planner or the checker reads the whole register itself.
+- **One hook is always on.** It refuses the planner and the checker every other
+  agent and does nothing for any other caller.
 
 ## Concurrent sessions
 
@@ -439,6 +475,10 @@ closed `push_mr` gate the printed plan lists the causes.
   leak gate, because nothing leaves the machine. So
   an issue published from there later was never checked at filing.
 
+Before those checks, `/devagent:file` reads the draft's `## Dependencies` block and refuses one
+that still holds the template's placeholder or is malformed; a draft with no block is filed with a
+warning (#1105).
+
 ## Trust policy
 
 On a shared queue, a trust policy (`policy.toml`, #711) names the trusted
@@ -578,7 +618,7 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (
 | `state-list`   | `<repo>`                                        | `<id>\t<class>` lines (optional; read by `wbs update`; absent = exit 78, or 2 for an unknown verb) |
 | `issue-list`   | `<repo>`                                        | one JSON record per issue (optional; read by `wbs init --from-tracker` and `--merge`; absent = exit 78, or 2) |
 | `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`, and by `pull` under a trust policy, which refuses with exit 9 without it; absent = exit 78, or 2) |
-| `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` for a dependency; absent = exit 78, or 2) |
+| `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` and `depends check` for a dependency; absent = exit 78, or 2) |
 | `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`, which exit 10 when no record is a `created` one; absent = exit 78, or 2; spec §9.3.1) |
 | `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |
 | `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
@@ -599,7 +639,7 @@ Every code backend MUST implement `push-branch`, `create-mr`, `mr-state`,
 | `mr-state`    | `<mr-url>`                                                    | `open|merged|closed|draft` |
 | `mr-comments` | `<mr-url>`                                                    | markdown to stdout     |
 | `merge-mr`    | `<mr-url> [--method squash|merge|rebase] [--match-head-commit <sha>] [--subject <s>] [--body <b>]`, or `<mr-url> --disable-auto` | exit 0 |
-| `issue-mrs`   | `<repo> <id>...`                                              | `issue`/`mr` lines per id (optional; read by `wbs update`; absent = exit 78, or 2 for an unknown verb) |
+| `issue-mrs`   | `<repo> <id>...`                                              | `issue`/`mr` lines per id (optional; read by `wbs update`, `milestones`, `mergemr` and `depends check`; absent = exit 78, or 2 for an unknown verb) |
 | `mr-checks`   | `<mr-url>`                                                    | `state`, `head` and one line per CI check, a `pass` line ending in its conclusion (optional; read by `next` and `mergetoall`, #782; conclusion #1097) |
 | `mr-view`     | `<mr-url>`                                                    | the `mr-checks` lines plus the merge facts (optional; read by `mergemr`, #885) |
 | `mr-behind`   | `<mr-url> <base-branch> <head-sha>`                           | `behind`, how many base commits the head lacks, and the base's tip (optional; GitHub only; read by `mergemr`, #1077) |
@@ -654,7 +694,7 @@ With neither it refuses with `ISSUE UNSTATED` and writes nothing, rather than ta
 the issue from shared state another session can move (#659). It also refuses,
 writing nothing, a checkout that is not on a branch (`DETACHED HEAD`). It refuses a
 checkout that does not contain its origin's tip of that branch, asked under a
-per-call bound of `DEVAGENT_FETCH_TIMEOUT` seconds (default 30) (`BEHIND ORIGIN`). The
+per-call bound of `DEVAGENT_FETCH_TIMEOUT` seconds (see [Prerequisites](#install)) (`BEHIND ORIGIN`). The
 artifact records the `branch:` it measured and what `origin` said (`upstream:`)
 (#660). It also records where it ran, in a `platform:` line: the OS (`uname -s`), the
 kernel release (`uname -r`), the measured tree's filesystem type, and whether the

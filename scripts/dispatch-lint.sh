@@ -27,9 +27,10 @@
 # recheck, the ## Previous bugs ledger against the --prev report's count. On
 # PASS it prints bugs=<B> on stdout. A --kind full report also needs exactly one
 # pothole register line, inside ## Summary (#1355):
+#   Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>
 #   Pothole register: read whole, <N> entries
 #   Pothole register: not read whole: <reason>
-# The second form passes too, and stdout is then "bugs=<B> register=partial":
+# The third form passes too, and stdout is then "bugs=<B> register=partial":
 # improve stops on that token before it records the run. --adopted says that the
 # report was adopted earlier, maybe before this line existed, and drops the
 # requirement; every other check stays. A re-check reads no register and needs
@@ -199,6 +200,7 @@ ITEM_RE='^([-*]|[0-9]+\.) '
 # The pothole register line (#1355). REG_CLAIM_RE is matched against the
 # lowercased line: a claim is recognised loosely and accepted strictly.
 REG_WHOLE_RE='^Pothole register: read whole, [1-9][0-9]{0,5} entries[[:blank:]]*$'
+REG_MATCH_RE='^Pothole register: matched, (0|[1-9][0-9]{0,5}) of ([1-9][0-9]{0,5}) entries, every page returned, sha256 [0-9a-f]{12}[[:blank:]]*$'
 REG_PART_RE='^Pothole register: not read whole: ([^[:space:]]|[^[:space:]].*[^[:space:]])[[:blank:]]*$'
 REG_CLAIM_RE='^[[:space:]]*([-*>][[:space:]]+)?[*_`]*pothole register:'
 REVIEW_COUNT_RE='^([0-9]{1,4}) blocking(, .*)?$'
@@ -230,9 +232,9 @@ _unfenced() {
 #   IMP_AFTER   the heading that ends the ## Summary section
 #   LEDGER      the non-blank lines of ## Previous bugs, one per element
 #   IMP_REG_CLAIMS   lines of that ## Summary that claim to be the register line
-#   IMP_REG_VALID    those of them in one of its two forms
+#   IMP_REG_VALID    those of them in one of its three forms
 #   IMP_REG_PART     those of them in the "not read whole" form
-#   IMP_REG_OUTSIDE  lines in one of the two forms anywhere else
+#   IMP_REG_OUTSIDE  lines in one of the three forms anywhere else
 # A section ends at the next "## " or "### " heading.
 _improve_scan() {
   local LC_ALL=C line sec="" summary_seen=0 form
@@ -259,7 +261,8 @@ _improve_scan() {
     fi
     form=""
     if [[ "$line" =~ $REG_WHOLE_RE ]]; then form=whole
-    elif [[ "$line" =~ $REG_PART_RE && "${BASH_REMATCH[1]}" != '<reason>' ]]; then form=part
+    elif [[ "$line" =~ $REG_MATCH_RE ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )); then form=matched
+    elif [[ "$line" =~ $REG_PART_RE && "${BASH_REMATCH[1]}" != *'<reason>'* ]]; then form=part
     fi
     if [[ "$sec" == summary ]]; then
       if [[ "${line,,}" =~ $REG_CLAIM_RE ]]; then IMP_REG_CLAIMS=$(( IMP_REG_CLAIMS + 1 )); fi
@@ -432,7 +435,7 @@ case "$class" in
     if [ "$kind" = full ]; then
       [ "$adopted" = 1 ] \
         || { [ "$IMP_REG_CLAIMS" -eq 1 ] && [ "$IMP_REG_VALID" -eq 1 ] && [ "$IMP_REG_OUTSIDE" -eq 0 ]; } \
-        || _reject "--class improve --kind full needs exactly one pothole register line inside ## Summary and none elsewhere, at the start of its line and outside any code fence: 'Pothole register: read whole, <N> entries' or 'Pothole register: not read whole: <reason>' (found $IMP_REG_CLAIMS inside, $IMP_REG_VALID in one of the two forms, $IMP_REG_OUTSIDE outside)"
+        || _reject "--class improve --kind full needs exactly one pothole register line inside ## Summary and none elsewhere, at the start of its line and outside any code fence: 'Pothole register: matched, <M> of <N> entries, every page returned, sha256 <12 hex>', 'Pothole register: read whole, <N> entries' or 'Pothole register: not read whole: <reason>' (found $IMP_REG_CLAIMS inside, $IMP_REG_VALID in one of the three forms, $IMP_REG_OUTSIDE outside)"
       if [ "$IMP_REG_PART" -ge 1 ]; then register=" register=partial"; fi
     fi
     if [ "$kind" = recheck ]; then

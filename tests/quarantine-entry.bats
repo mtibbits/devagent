@@ -172,6 +172,7 @@ _matrix() {
     "checklist-advance $D" "checklist-init --project wid $D" "checklist-stuck $D a-reason"
     "checklist-log $D draft a-message" "stuck wid a-reason" "branch wid" "spike create wid"
     "mergemr wid" "comments wid" "analyze wid" "rebaseline wid" "depends --project wid Issue-7 on Issue-8"
+    "depends --project wid check Issue-7"
     "hold wid Issue-7 --step draft --reason r --question-file $BATS_TEST_TMPDIR/q.md"
     "wbs-estimate confirm wid Issue-7"
     "answer wid Issue-7 01 a"

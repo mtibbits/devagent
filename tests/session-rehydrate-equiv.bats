@@ -42,7 +42,7 @@ W1_FX=(e1a e1b e2 e2p e3 e4 e5 e6 e6a e7 e8 e9 b6 pinbad
   d6_nofinal d6_nul d6_stuck d6_rec d6_heldck d7_qfile d7_stuckdir
   d9 d10 x110 x140pad x140noname)
 E10_CASES=(crlf tab vt lz ooo headnorows utf8lead crlfstuck tab2 tabbang stucktab headtab bst glyph crcrq crcrhead)
-E10_NATIVE=" crlf tab lz ooo crlfstuck tab2 tabbang stucktab headtab bst crcrq crcrhead "
+E10_NATIVE=" crlf tab lz ooo crlfstuck tab2 tabbang stucktab headtab bst crcrq crcrhead glyph "
 
 setup() {
   ORIG_HOME="$HOME"
@@ -546,7 +546,7 @@ fx_gen() {
   P=acme WITS=("Active issue: Issue-1")
 }
 
-# ---- fixtures: defer triggers (D1-D10) and where.sh's exit sites (B9) ------
+# ---- fixtures: defer triggers (D1-D8), D9 and D10 (native since #1290) and where.sh's exit sites (B9) ------
 
 fx_d1() { fx_e2; DEVAGENT_TEST_DEVDOC="$(_dd acme)"; export DEVAGENT_TEST_DEVDOC; }
 # where.sh dies inside $(active_resolve_issue …) (exit is not caught by || true): rc 1.
@@ -579,7 +579,7 @@ _d4() {
 fx_d4_absent() { _d4 --no-devdoc; }
 fx_d4_empty() { _d4 'devdoc_dir = ""'; }
 fx_d4_user() { _d4 'devdoc_dir = "~nosuchuser1279/dd"'; }
-# D5 and B9's where.sh:103 / :105.
+# D5 and B9's no issue dir / no checklist.md.
 fx_d5_noissuedir() {
   _cfg; _mk_issue "$(_dd acme)" Issue-1 8 '~'; _mk_state acme Issue-1 -
   P=acme WIT_RC=nz; WITS=("Active issue: Issue-1")
@@ -623,6 +623,30 @@ fx_d6_heldck() {
   _mk_state acme Issue-1 "$dd/Issue-1" Issue-6
   P=acme WIT_RC=0; WITS=("held: Issue-6 question 03 at improve")
 }
+# E14: a parked question STUCK with no final LF. The loader refuses it, and a list that
+# took the refusal for "no question" would drop the held: lines.
+fx_d6_heldstuck() {
+  local dd; dd="$(_dd acme)"
+  _cfg; _mk_issue "$dd" Issue-1 8 '~'
+  _mk_issue "$dd" Issue-6 4 '!'; _qstuck acme "$dd/Issue-6" 03 improve 5; _strip_final_lf "$dd/Issue-6/STUCK"
+  _mk_state acme Issue-1 "$dd/Issue-1" Issue-6
+  P=acme WIT_RC=0; WITS=("held: Issue-6 question 03 at improve [!]" "Answer: /devagent:answer acme Issue-6 03 a")
+}
+# E12: `Step:` headers of one word (no step: the file's name, or `-`) and of three (the
+# second word), in records and in a question STUCK.
+fx_e12() {
+  local dd; dd="$(_dd acme)"
+  _cfg
+  _mk_issue "$dd" Issue-1 8 '~'
+  _mk_issue "$dd" Issue-2 4 '~'
+  _qrec acme "$dd/Issue-2" 01 improve open; sed -i 's/^Step: .*/Step:        implement/' "$REC"
+  _qrec acme "$dd/Issue-2" 02 scope open; sed -i 's/^Step: .*/Step:        4 scope again/' "$REC"
+  _mk_issue "$dd" Issue-3 4 '~'; _qstuck acme "$dd/Issue-3" 03 improve 5
+  sed -i 's/^Step: .*/Step:        improve/' "$dd/Issue-3/STUCK"
+  _mk_state acme Issue-1 "$dd/Issue-1" Issue-2 Issue-3
+  P=acme WIT_RC=0
+  WITS=("open question: Issue-2 01 at improve:" "open question: Issue-2 02 at scope:" "held: Issue-3 question 03 at - [no row]")
+}
 # D7.
 fx_d7_qfile() {
   local dd; dd="$(_dd acme)"
@@ -641,7 +665,7 @@ fx_d9() {
 }
 # D10 (B5): a byte >= 0x80 in a `- [` line.
 fx_d10() { _e10_base; sed -i 's/^- \[x\]  8\. branch$/- [✓]  8. branch/' "$CK"; WITS=("Active issue: Issue-1"); }
-# B9 where.sh:110 (no step rows) and :140 (the next row's name cannot be read).
+# B9 no step rows, and the next row's name cannot be read.
 fx_x110() {
   local dd; dd="$(_dd acme)"
   _cfg; mkdir -p "$dd/Issue-1"
@@ -733,6 +757,8 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
     for c in "${E10_CASES[@]}"; do
       want=-
       case $E10_NATIVE in *" $c "*) want=native ;; esac
+      # A line that ends inside a UTF-8 character defers, where the locale has them (D6).
+      case $lc:$c in C:utf8lead) want=native ;; *:utf8lead) want=defer ;; esac
       v="$(E10_LC=$lc _one "e10_$c" "$want" -)"
       n=$((n + 1))
       case $v in ok) ;; path:*) red+=("$lc $c: $v") ;; *) bad+=("$lc $c: $v") ;; esac
@@ -764,6 +790,36 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   [ "$count" -eq 168 ]
 }
 
+# _need_strace <syscall>: skip the test where strace cannot trace <syscall>
+_need_strace() {
+  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
+  command -v strace >/dev/null || skip "strace not installed"
+  strace -qq -e trace="$1" -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+}
+
+@test "E12 a Step: header of one word or of three words names the same step as where.sh" {
+  _leg e12 native -
+}
+
+@test "E13 each devdoc file is opened at most once per render" {
+  _need_strace openat
+  local fx got n=0
+  local -a bad=()
+  for fx in e2:2 e6:7 e6a:2 e4:2; do
+    got="$(
+      _reset; "fx_${fx%%:*}" > /dev/null
+      printf '{}' | strace -f -qq -e trace=openat -o "$T/st" "$ROOT/hooks/session-rehydrate.sh" > "$T/out" 2>/dev/null
+      [ -s "$T/out" ] || { echo "no output"; exit 0; }
+      grep -oE "\"$T/dd-[^\"]*(\.md|/STUCK)\".*= [0-9]+\$" "$T/st" | sed -E 's/^"([^"]*)".*/\1/' | sort | uniq -c \
+        | awk -v t="$T/" '{ n++; sub(t, "", $2); if ($1 > 1) twice = twice " " $2 "x" $1 } END { print n + 0 ":" twice }'
+    )"
+    n=$((n + 1))
+    [ "$got" = "${fx#*:}:" ] || bad+=("${fx%%:*}: files:opened twice $got, want ${fx#*:} and none")
+  done
+  if (( ${#bad[@]} )); then printf 'FAIL %s\n' "${bad[@]}" >&2; false; fi
+  [ "$n" -eq 4 ]
+}
+
 # B10: the hook's process ceilings in each benchmark state, counted as
 # tests/bench/command-starts.sh counts them (strace -ff, one file per process:
 # forks = files - 1, programs = execve lines returning 0). The ceilings are the
@@ -771,9 +827,7 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
 # Run through its shebang, the hook's programs are env, bash, the gate awk, the
 # pointer awk (unpinned only) and the one python3.
 @test "B10 the hook's fork and program ceilings in each benchmark state (Linux strace)" {
-  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
-  command -v strace >/dev/null || skip "strace not installed"
-  strace -qq -e trace=execve -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+  _need_strace execve
   local fx want got n=0
   local -a bad=()
   for fx in e2:5:5 e2p:3:4 e1a:5:5; do
@@ -823,7 +877,7 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   _cases defer 1 d4_absent d4_empty d4_user
 }
 
-@test "D5 issue dir empty (where.sh:103), pinned without devdoc_dir, checklist.md not a regular file (:105): defer" {
+@test "D5 issue dir empty, pinned without devdoc_dir, checklist.md not a regular file: defer" {
   _cases defer 1 d5_noissuedir d5_pinnodevdoc d5_ckdir
 }
 
@@ -831,19 +885,23 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   _cases defer 1 d6_nofinal d6_nul d6_stuck d6_rec d6_heldck
 }
 
+@test "E14 a parked question STUCK with no final LF defers and prints where.sh's held lines" {
+  _leg d6_heldstuck defer 1
+}
+
 @test "D7 (E11) questions not a directory, STUCK a directory: defer" {
   _cases defer 1 d7_qfile d7_stuckdir
 }
 
-@test "D9 a step number of 10 or more digits: defer" {
-  _leg d9 defer 1
+@test "D9 a step number of 10 or more digits: native, by where.sh's own reader" {
+  _leg d9 native 1
 }
 
-@test "D10 (B5) a non-ASCII glyph in a step row: defer" {
-  _leg d10 defer 1
+@test "D10 (B5) a non-ASCII glyph in a step row: native, by where.sh's own reader" {
+  _leg d10 native 1
 }
 
-@test "B9 where.sh's exit sites :110 (no rows) and :140 (padded or nameless next row): defer" {
+@test "B9 where.sh's exit sites, no rows and a padded or nameless next row: defer" {
   _cases defer 1 x110 x140pad x140noname
 }
 
@@ -861,7 +919,7 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
 
 # B4: the renderer checks every borrowed name before it starts python3. Called
 # directly (a sabotaged library would break where.sh too), against a copied root
-# whose question-actions.sh drops _question_scan; an intact copy is the control.
+# whose question-actions.sh drops _question_report_into; an intact copy is the control.
 _rh_direct() {
   (
     PATH="$EQ_DIR/bin:$PATH"
@@ -881,7 +939,7 @@ _rh_direct() {
   [ "$got" = rc=0 ] || { echo "control: $got, want rc=0" >&2; false; }
   [ "$(wc -l < "$EQ_DIR/py.log")" -eq 1 ] || { echo "control: want one python3 start" >&2; false; }
   : > "$EQ_DIR/py.log"
-  printf '\nunset -f _question_scan\n' >> "$ROOT/scripts/lib/question-actions.sh"
+  printf '\nunset -f _question_report_into\n' >> "$ROOT/scripts/lib/question-actions.sh"
   got="$(_rh_direct)"
   [ "$got" = rc=1 ] || { echo "B4: $got, want rc=1" >&2; false; }
   [ ! -s "$EQ_DIR/py.log" ] || { echo "B4: python3 started:" >&2; cat "$EQ_DIR/py.log" >&2; false; }
@@ -1019,6 +1077,9 @@ _w1_one() {
     (cd "$WHERE_BASE_TREE" && bash scripts/where.sh "$P") > "$a/b.out" 2> "$a/b.err" || ra=$?
     (cd "$ROOT" && bash scripts/where.sh "$P") > "$a/h.out" 2> "$a/h.err" || rb=$?
     [ "$ra" = "$rb" ] || { echo "rc base $ra, head $rb"; exit 0; }
+    # A base before #1290 read with awk, and gawk warns on invalid bytes in a UTF-8
+    # locale. The builtin readers have no such line, and nothing replaces it.
+    sed -i '/^g*awk: .*warning: Invalid multibyte data detected/d' "$a/b.err"
     cmp -s "$a/b.out" "$a/h.out" || { diff "$a/b.out" "$a/h.out" >&2; echo "stdout differs"; exit 0; }
     cmp -s "$a/b.err" "$a/h.err" || { diff "$a/b.err" "$a/h.err" >&2; echo "stderr differs"; exit 0; }
     echo ok

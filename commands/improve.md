@@ -1,6 +1,6 @@
 ---
 description: Surface latent bugs, side effects, ambiguities in the active issue's plan.
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill, Agent
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill, Agent, SendMessage
 argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 ---
 
@@ -67,7 +67,9 @@ from step 8 on it is the `run=` that `record` printed.
 5. **Dispatch** the kind `status` named, per the contract below. A re-check adds
    two paths, the previous run's report `analysis/*-improve-run<run>.md` and its
    saved plan `analysis/*-imPlan-run<run>.md`, and the line `mode: recheck`;
-   with no saved plan on disk, stop and report.
+   with no saved plan on disk, stop and report. When a first run's checker stops
+   with no report, send it one message, `The matcher did not return.` (#1358). A
+   second stop with no report is a crash.
 6. **Adopt.** Write the body verbatim to
    `analysis/<date>-improve-run<next_run>.candidate.md` (create `analysis/` if
    missing). Lint it in the context it ran in:
@@ -80,9 +82,9 @@ from step 8 on it is the `run=` that `record` printed.
    to 7. A first adoption never passes `--adopted`. Lint exit 2 is a stop:
    show stderr; no archive, no re-dispatch, no `[!]`. A reject follows rung 6,
    its nudge naming the rule the lint rejected and, for a missing register line,
-   telling the checker to read the whole register first, as
+   telling the checker to do the register step first, as
    `agents/plan-improver.md` rule 2 says; an inline report is rewritten once
-   against that rule, after the same read, and a second reject marks `[!]`. A
+   against that rule, after the same step, and a second reject marks `[!]`. A
    reject, a crash and a failed tier dispatch before its retry record nothing.
    Never rewrite the checker's findings in place.
 7. **At once.** A finding that only an AC or scope change can resolve: hold now
@@ -238,10 +240,10 @@ verbatim, substituting this step's per-step deltas:
   packaged EXPLICITLY because the step-5 checklist carries a tripwire over them, and a
   checklist item the checker never RECEIVES is a dead tripwire (#286). A re-check adds the previous run's report and its saved plan (step 5), as paths.
 - **`<TEMPLATE-RES>`** (rung-3 self-resolution) — the checker resolves the
-  pothole register itself via `template.sh --project <project> show potholes`
-  (#286: self-resolution is what makes the tripwire un-droppable; #611: the
-  output is the union of seed + workflow + project layers). It reads all of it
-  and writes the register line (`agents/plan-improver.md` rule 2); so does an
+  pothole register itself (#286: self-resolution is what makes the tripwire
+  un-droppable): it starts `devagent:pothole-matcher` and judges the entries
+  that come back (#1358), or, when it can start no agent, reads all of it. It
+  writes the register line (`agents/plan-improver.md` rule 2); so does an
   inline run.
 - **`<CLASS>`** (rung-6 dispatch-lint class) — `--class improve --kind <kind>`
   (and `--prev` for a re-check; `--adopted` only for a report adopted earlier), in the context the report ran in: improve's
@@ -255,7 +257,8 @@ verbatim, substituting this step's per-step deltas:
   report with no register line, a register that could not be resolved) —
   resolve it with the operator, then re-dispatch or run inline.
 - Stop: the lint printed `register=partial` for a report just adopted (step 6)
-  or resumed (step 4): the pothole register was not read whole. Do this before
+  or resumed (step 4): the pothole register was not read whole, or the matcher
+  failed twice. Do this before
   7 and 8: record nothing, triage nothing, mark nothing yourself, and never
   follow `CHAIN:`. First run `redraft.sh <project> <issue> --retire improve`, so that
   the next start dispatches a new first run and never a re-check. Then print
