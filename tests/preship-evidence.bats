@@ -1517,3 +1517,31 @@ _warnings692() { grep -c 'WARNING' <<<"$output" || true; }
     [ "$status" -eq 0 ]
     [[ "$output" == *"2026-07-13-shellcheck.txt is not a completed scan"*"set aside"* ]]
 }
+
+@test "a real unreadable shellcheck scan is refused at preship (#695 e2e)" {
+    command -v shellcheck >/dev/null 2>&1 || skip "shellcheck not on PATH: no real producer"
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" an="$DEVDOC_DIR/Issue-1/analysis" head real
+    _set_analyze shellcheck
+    printf '#!/usr/bin/env bash\ncd /new\n' > clean.sh
+    git add clean.sh; git commit -q -m clean
+    head="$(git rev-parse HEAD)"
+    _artifact "$head" no 100 100 0 20 0
+    _mr "100/100 bats, 20 pytest @ $head" 2
+    # Shellcheck dies while writing: half its output, a message on stderr, exit 1.
+    real="$(command -v shellcheck)"
+    cat > "$DEVAGENT_STUB_BIN/shellcheck" <<STUB
+#!/usr/bin/env bash
+[ "\${1:-}" != --version ] || exec "$real" "\$@"
+"$real" "\$@" | head -c 40
+echo "hPutChar: invalid argument" >&2
+exit 1
+STUB
+    chmod +x "$DEVAGENT_STUB_BIN/shellcheck"
+    DEVAGENT_DATE_OVERRIDE=2026-07-10 run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -ne 0 ]
+    assert_step "$cl" 13 ' ' analyze
+    _ev "$(grep '^analyzer: ' "$an/2026-07-10-shellcheck.txt")"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"step-13 artifact 2026-07-10-shellcheck.txt is not a completed scan: it records 'shellcheck: exit=1, output unreadable'"* ]]
+}

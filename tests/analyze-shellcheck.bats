@@ -1097,3 +1097,13 @@ _baseline_tool() {
     grep -qxF '  :(top)m.sh' "$(_artifact)"
     grep -q '^NEW findings: 1 ' "$(_artifact)"
 }
+
+@test "the analyzer's docs state the attribution, range and unreadable rules (#695)" {
+    local f text phrase
+    for f in commands/analyze.md scripts/analyze-shellcheck.sh; do
+        text="$(sed 's/^#//' "$DEVAGENT_ROOT/$f" | tr -s '[:space:]' ' ')"
+        for phrase in 'output unreadable' 'output names a missing file' 'code page' 'line-ending conversion'; do
+            [[ "$text" == *"$phrase"* ]] || { echo "$f lacks: $phrase"; return 1; }
+        done
+    done
+}

@@ -14,6 +14,15 @@
 # stderr (#675); every other death records `shellcheck: aborted (<stage>)` from one
 # EXIT trap, and the die line names the artifact (#692). A death before the header
 # writes no artifact.
+#
+# Names and settings (#695): findings are attributed to files whatever the host's
+# locale or code page, because names are read as bytes from JSON. A scan whose output
+# is not a list of findings is recorded as `shellcheck: exit=<rc>, output unreadable`,
+# one that names a file that is not there as `shellcheck: exit=<rc>, output names a
+# missing file`; both are failed scans. A name with a line break is shown in $'...'
+# form. The changed-line ranges ignore the user's diff display settings and any `diff`
+# attribute; line-ending conversion still applies, as in any git diff.
+#
 # Every git call is anchored to the measured tree, never the cwd (cwd resets are a
 # known hazard and the origin of this issue's sibling CWD bug).
 #

@@ -391,9 +391,12 @@ tracker.
 - FR-31: The analyze step runs the project's analyzer family over the
   changed lines against the baseline and over new untracked source files
   whole, writes the output under the issue's analysis directory, and reports
-  new findings without failing on them. {refines: SR-3}
+  new findings without failing on them. The shellcheck analyzer attributes
+  findings to files whatever the host's locale or the file's name, and takes
+  the changed lines from a diff that ignores the user's diff display
+  settings. {refines: SR-3}
 - FR-32: The analyze step fails, and stays unmarked, when an analyzer or a
-  sanitizer leg fails, is truncated or overruns its time budget; it never
+  sanitizer leg fails, is truncated or unreadable, or overruns its time budget; it never
   records such a run as zero findings. A failed re-run clears an earlier
   completion mark, and preship refuses an unfinished shellcheck scan while
   that family is configured. It names each tool's version in its
