@@ -421,19 +421,26 @@ _depends_graph_render() {
 # ship.sh calls this in an `if`, which turns errexit off in depends_decide too. That is
 # wanted: an unexpected failure must not end a ship that was only to be warned. It cannot
 # pass for satisfied either: only that word satisfies, so a status that was never set is
-# reported, and a dependency list that came out empty differs from what
-# depends_graph_problem read.
+# reported, and so is a decision on another list than the one read here (a depends_list
+# that failed inside depends_decide leaves it an empty one).
 depends_ship_preflight() {
-  local project="$1" issue="$2" strict="${3:-0}" what dep
+  local project="$1" issue="$2" strict="${3:-0}" what dep list rc=0
+  local -a want=()
   what="$(depends_graph_problem "$project" "$issue")"
   if [ -z "$what" ]; then
+    list="$(depends_list "$project" "$issue")" || rc=$?
+    read -ra want <<<"$list"
     depends_decide "$project" "$issue"
-    for dep in "${DEPS_ORDER[@]}"; do
-      [ "${DEPS_STATUS[$dep]:-}" != satisfied ] || continue
-      what+="${what:+; }$dep (${DEPS_REASON[$dep]:-undecided})"
-    done
-    [ -n "$what" ] || return 0
-    what="unsatisfied dependencies: $what"
+    if [ "$rc" -ne 0 ] || [ "${want[*]-}" != "${DEPS_ORDER[*]-}" ]; then
+      what="cannot read the dependencies of $issue in $(depends_state_file "$project")"
+    else
+      for dep in "${DEPS_ORDER[@]}"; do
+        [ "${DEPS_STATUS[$dep]:-}" != satisfied ] || continue
+        what+="${what:+; }$dep (${DEPS_REASON[$dep]:-undecided})"
+      done
+      [ -n "$what" ] || return 0
+      what="unsatisfied dependencies: $what"
+    fi
   fi
   if [ "$strict" = 1 ]; then
     printf 'depends: blocking ship of %s — %s\n' "$issue" "$what" >&2

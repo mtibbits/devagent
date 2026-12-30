@@ -280,6 +280,36 @@ _preflight() {   # <strict>
   [ ! -s "${PF}/calls" ]
 }
 
+# The file is read three times: by the check of the file, by the preflight and by the
+# decision. An awk that starts to fail after <n> runs breaks a later read.
+@test "depends_ship_preflight: #828 a dependency list that is lost between reads never passes" {
+  _preflight_fixture
+  _pf_deps Issue-101
+  _pf_pr 101 MERGED
+  local real n
+  real="$(command -v awk)"
+  mkdir "${TEST_TMP}/bin"
+  cat > "${TEST_TMP}/bin/awk" <<EOF
+#!/usr/bin/env bash
+echo run >> "${TEST_TMP}/awk.runs"
+[ "\$(wc -l < "${TEST_TMP}/awk.runs")" -le "\${AWK_OK_RUNS}" ] || exit 2
+exec "${real}" "\$@"
+EOF
+  chmod +x "${TEST_TMP}/bin/awk"
+  PATH="${TEST_TMP}/bin:${PATH}"
+  for n in 1 2; do
+    echo "row: ${n}"
+    rm -f "${TEST_TMP}/awk.runs"
+    AWK_OK_RUNS="${n}" _preflight 1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"depends: blocking ship of Issue-100 — cannot read the dependencies of Issue-100 in "* ]]
+  done
+  rm -f "${TEST_TMP}/awk.runs"
+  AWK_OK_RUNS=3 _preflight 1    # control: three good reads pass
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 # Unreachable while depends_decide keeps its contract, so the decision is replaced.
 @test "depends_ship_preflight: #828 a dependency with no status is not satisfied (forced state)" {
   _preflight_fixture
