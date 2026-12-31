@@ -13,7 +13,11 @@
 set -uo pipefail
 # The caller's stdin can be a program (ssh), and no git call here may ask a question.
 exec </dev/null
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CEILING_DIRECTORIES CDPATH
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CEILING_DIRECTORIES CDPATH \
+  GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+# A reader that went away: status 1, not death by signal. A handler, since children keep an
+# ignored signal and drop a handler.
+trap 'exit 1' PIPE
 # devdoc_commit_paths asks git status what there is to commit: a user's
 # status.showUntrackedFiles=no would hide every new file from it. The caller's entries stay.
 [[ "${GIT_CONFIG_COUNT:-}" =~ ^[0-9]{1,4}$ ]] || GIT_CONFIG_COUNT=0
@@ -85,8 +89,8 @@ config_prime_all
 D="$(mktemp -d)" || exit 1
 _rules() { local word="$1"; shift; python3 -I "$PLUGIN_ROOT/scripts/lib/devdoc_commit.py" "$word" "$D" "$@"; }
 _words() { (( $# == 0 )) || printf '%s\0' "$@"; }
-_words ${items[@]+"${items[@]}"} > "$D/items"
-_words ${holds[@]+"${holds[@]}"} > "$D/holds"
+_words ${items[@]+"${items[@]}"} > "$D/items" || exit 1
+_words ${holds[@]+"${holds[@]}"} > "$D/holds" || exit 1
 : > "$D/log"
 # An answer nobody can read commits nothing: every record's status is tested.
 printf '{"v":1,"type":"begin","action":"devdoc-commit","mode":"%s","quiet":%d}\n' "$mode" "$quiet" || exit 1
@@ -116,11 +120,13 @@ _place() {
   TOP="$d" REL="" GIT_AT=""
   return 2
 }
-while IFS= read -r p; do
+# Lists are read whole before a loop starts, so no child in it can read the rest of one.
+mapfile -t projects < <(config_list_projects)
+for p in ${projects[@]+"${projects[@]}"}; do
   [[ -n "$p" ]] || continue
   if src="$(config_get_project_field "$p" source_dir 2>/dev/null)" && src="$(devdoc_in_git "$src")"; then
-    base="$(config_get_project_field "$p" default_baseline 2>/dev/null)"; base="${base#*/}"
-    SRC[$src]+=" ${base:-main} "
+    base="$(config_get_project_field "$p" default_baseline 2>/dev/null)"; base="${base#*/}"; base="${base:-main}"
+    [[ "${SRC[$src]:-}" == *" $base "* ]] || SRC[$src]+=" $base "
   fi
   dd="$(config_get_project_field "$p" devdoc_dir 2>/dev/null)" && [[ -n "$dd" ]] || continue
   _place "$dd" || (( $? == 2 )) || continue
@@ -143,7 +149,7 @@ while IFS= read -r p; do
   COMMON[$TOP]="$GIT_AT"
   [[ "$why" == off ]] || OPEN[$TOP]=1
   [[ -n "$why" ]] || PASSED[$TOP]=1
-done < <(config_list_projects)
+done
 
 # _inspect <repo index> <dir> [<pathspec>...]: the state, the changes and the verdicts of
 # one repository, into <dir>. rc 1: git failed (<dir>/errors); rc 2: the rules failed.
@@ -161,7 +167,10 @@ _inspect() {
   bases="${SRC[${COMMON[$top]}]:-}"
   if [[ -n "$bases" ]]; then        # it holds a source too: only the devdoc_dirs count
     br="${br#refs/heads/}"
-    [[ -z "$br" || "$bases" == *" $br "* ]] || branch="$br is checked out, not$bases"
+    if [[ -n "$br" && "$bases" != *" $br "* ]]; then
+      bases="${bases# }"; bases="${bases% }"
+      branch="$br is checked out, not ${bases//  / or }"
+    fi
     if (( $# == 0 )); then
       while IFS=$'\x1f' read -r -d $'\x1e' rel _; do
         if [[ "$rel" == . ]]; then set -- "$@" ":(top)"; else set -- "$@" ":(top,literal)$rel"; fi
@@ -201,14 +210,23 @@ _rules names ${dirs[@]+"${dirs[@]}"} || { (( $? != 4 )) || ENDED=1; exit 1; }   
 # --- the items --------------------------------------------------------------
 # _commit_one <repo index> <i>: one due item, judged again under the lock.
 _commit_one() {
-  local k="$1" i="$2" top="${TOPS[$1]}" d="$D/$1" n="$D/$1.$2" rc=0 wait="$lock_wait" scope=()
+  local k="$1" i="$2" top="${TOPS[$1]}" d="$D/$1" n="$D/$1.$2" rc=0 wait="$lock_wait" scope=() path still
   mapfile -d '' scope < "$d/scope.$i"
   (( LEFT >= wait )) || wait="$LEFT"
   (
     trap devdoc_lock_release EXIT
-    DEVAGENT_DEVDOC_LOCK_TIMEOUT="$wait" devdoc_lock_acquire "$top" - "the devDoc commit" || exit 5
-    _inspect "$k" "$n" "${scope[@]}" || exit 6
-    [[ -s "$n/names" ]] || exit 7
+    mkdir -p "$n" || exit 9
+    DEVAGENT_DEVDOC_LOCK_TIMEOUT="$wait" devdoc_lock_acquire "$top" - "the devDoc commit" || rc=$?
+    (( rc != 1 )) || exit 5
+    (( rc == 0 )) || { echo "git cannot say where the devDoc lock is" > "$n/why"; exit 9; }
+    _inspect "$k" "$n" "${scope[@]}" || exit $(( $? == 1 ? 6 : 10 ))
+    if [[ ! -s "$n/names" ]]; then      # another session committed it, or the scope missed it
+      IFS= read -r -d '' path < "$d/path.$i"
+      still="$(devdoc_git_ro --literal-pathspecs -C "$top" status --porcelain -- "$path")" || exit 6
+      [[ -n "$still" ]] || exit 7
+      echo "it is still changed, but git did not find it under the lock" > "$n/why"
+      exit 9
+    fi
     [[ -s "$n/due" ]] || exit 8
     mapfile -d '' specs < "$n/specs.0"
     IFS= read -r -d '' subject < "$n/subject.0"
@@ -223,26 +241,28 @@ _commit_one() {
     5) lock_wait=0; _rules show "$d" "$i" held lock <<<"the devDoc lock is held by another run" ;;
     7) [[ ! -s "$D/items" ]] || _rules show "$d" "$i" held unknown <<<"no changed item has that name" ;;
     8) _rules show "$n" 0 held ;;
+    10) exit 1 ;;       # the rules failed: a crash here as in the scan
     *) { cat "$n/why" 2>/dev/null || echo "git could not read it under the lock"; } | _rules show "$d" "$i" held failed ;;
   esac || exit 1
 }
 _flight() {   # <repo dir> <i>: `flight` or `quiet`, for a listing
   local p unit
   while IFS= read -r -d '' p && IFS= read -r -d '' unit; do
-    if _devdoc_unit_in_flight "$p" "$(config_get_project_field "$p" devdoc_dir)" "$unit"; then echo flight; return; fi
+    if _devdoc_unit_in_flight "$p" "$(config_get_project_field "$p" devdoc_dir)" "$unit" </dev/null; then echo flight; return; fi
   done < "$1/units.$2"
   echo quiet
 }
 late="the time limit passed"
 for d in ${dirs[@]+"${dirs[@]}"}; do
   lock_wait=""; _devdoc_knob DEVAGENT_DEVDOC_LOCK_TIMEOUT 10 seconds lock_wait
-  todo=("$d/due")
-  if [[ "$mode" == commit ]]; then _rules held "$d" || exit 1; else todo+=("$d/held"); fi
-  while IFS= read -r -d '' i; do
+  lists=("$d/due")
+  if [[ "$mode" == commit ]]; then _rules held "$d" || exit 1; else lists+=("$d/held"); fi
+  mapfile -d '' todo < <(cat "${lists[@]}")
+  for i in ${todo[@]+"${todo[@]}"}; do
     if ! _left; then _rules show "$d" "$i" held time <<<"$late" || exit 1
     elif [[ "$mode" == commit ]]; then _commit_one "${d##*/}" "$i"
     else _rules show "$d" "$i" "$(_flight "$d" "$i")" || exit 1; fi
-  done < <(cat "${todo[@]}")
+  done
 done
 rc=0; _rules end "$mode" || rc=$?
 case "$rc" in 0|3) ENDED=1; exit "$rc" ;; *) exit 1 ;; esac

@@ -128,7 +128,8 @@ _quarantine_detail_line() {
 }
 
 # quarantine_marked <issue_dir>: 0 iff the marker exists, a dangling or
-# unreadable one included.
+# unreadable one included. quarantined() in devdoc_commit.py is the same rule in
+# Python: change them together.
 quarantine_marked() {
   [ -e "$1/QUARANTINE" ] || [ -L "$1/QUARANTINE" ]
 }

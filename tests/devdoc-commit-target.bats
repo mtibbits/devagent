@@ -116,6 +116,8 @@ _text() { [[ "$output" == *"\"why\":\"$1\",\"text\":\"$2"* ]] || { echo "no $1 t
     printf 'x\n' > "$R/product.c"; git -C "$R" add product.c; git -C "$R" commit -q -m src
     BEFORE="$(git -C "$R" rev-parse HEAD)"
     : > "$CFG"; _project a "$R/a" true "$R"
+    _project b "$R/b" true "$R"
+    printf '[project.c]\nsource_dir = "%s"\ndefault_baseline = "origin/dev"\n' "$R" >> "$CFG"
     _put product.c '2 hours'
     _put a/Issue-1/plan.md '2 hours'
     git -C "$R" checkout -q -b fix/9-x
@@ -123,7 +125,7 @@ _text() { [[ "$output" == *"\"why\":\"$1\",\"text\":\"$2"* ]] || { echo "no $1 t
     _is 0 'held|a/Issue-1|branch' 'end|done'
     _commit
     _is 3 'held|a/Issue-1|branch' 'end|incomplete'
-    _text branch 'fix/9-x is checked out, not main'
+    _text branch 'fix/9-x is checked out, not main or dev"'
     git -C "$R" checkout -q main
     _commit
     _is 0 'committed|a/Issue-1|' 'end|done'
@@ -167,6 +169,14 @@ _text() { [[ "$output" == *"\"why\":\"$1\",\"text\":\"$2"* ]] || { echo "no $1 t
         if [ -z "$name" ]; then _is 0 'held|a/Issue-1|busy' 'end|done'; [ "$(_new)" -eq 0 ]
         else _is 0 'committed|a/Issue-1|' 'end|done'; fi
     done
+}
+
+@test "#1388 a project at the top does not take over one in a one-letter folder" {
+    : > "$CFG"; _project top "$R" true; _project a "$R/a" true
+    _put a/Issue-1/plan.md '2 hours'
+    _commit
+    _is 0 'committed|a/Issue-1|' 'end|done'
+    [ "$(_files)" = a/Issue-1/plan.md ]
 }
 
 @test "#1388 each commit holds one item's paths and a staged file stays staged" {
@@ -272,6 +282,54 @@ _all_held_fixture() {
     _text failed 'git commit failed'
 }
 
+@test "#1388 the marker quarantine.sh writes holds an issue, and so does a dangling one" {
+    mkdir "$R/a/Issue-5" "$R/a/Issue-6"
+    ( . "$DEVAGENT_ROOT/scripts/lib/io.sh"; . "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
+      quarantine_marker_write "$R/a/Issue-5" k chars 2026-01-01T00:00:00Z 1 )
+    [ "$(ls "$R/a/Issue-5")" = QUARANTINE ]
+    find "$R/a/Issue-5" -type f -exec touch -d '2 hours ago' {} +
+    _commit
+    _is 3 'held|a/Issue-5|quarantined' 'end|incomplete'
+    rm -rf "$R/a/Issue-5"
+    ln -s nowhere "$R/a/Issue-6/QUARANTINE" 2>/dev/null && [ -L "$R/a/Issue-6/QUARANTINE" ] || skip "no dangling link here"
+    touch -h -d '2 hours ago' "$R/a/Issue-6/QUARANTINE"
+    _commit
+    _is 3 'held|a/Issue-6|quarantined' 'end|incomplete'
+}
+
+@test "#1388 after one wait for a held lock the later items get one attempt each" {
+    local lock
+    for i in 1 2 3; do _put "a/Issue-$i/plan.md" '2 hours'; done
+    lock="$(devdoc_lock_stub_holder "$R" Issue-9)"
+    DEVAGENT_DEVDOC_LOCK_TIMEOUT=1 _commit
+    _is 3 'held|a/Issue-1|lock' 'held|a/Issue-2|lock' 'held|a/Issue-3|lock' 'end|incomplete'
+    [ "$(grep -c 'waiting for devdoc lock' <<<"$stderr")" -eq 1 ]
+    rm -rf "$lock"
+}
+
+# _stub_git <case arms>: a git for the front of a run's PATH; what no arm ends goes to the real one.
+_stub_git() {
+    mkdir -p "$DEVAGENT_TMP/gbin"
+    printf '#!/bin/sh\ncase "$*" in\n%s\nesac\nexec "%s" "$@"\n' "$1" "$(command -v git)" > "$DEVAGENT_TMP/gbin/git"
+    chmod +x "$DEVAGENT_TMP/gbin/git"
+}
+@test "#1388 an item the second look cannot see is reported, not dropped" {
+    _put a/Issue-1/plan.md '2 hours'
+    _stub_git '*"status --porcelain -z"*":(top,literal)a/Issue-1"*) exit 0 ;;'
+    PATH="$DEVAGENT_TMP/gbin:$PATH" _commit
+    _is 3 'held|a/Issue-1|failed' 'end|incomplete'
+    _text failed 'it is still changed, but git did not find it under the lock'
+    [ "$(_new)" -eq 0 ]
+}
+
+@test "#1388 a listing past its time limit names the items it did not look at" {
+    _put a/Issue-1/plan.md '2 hours'
+    _put a/Issue-2/plan.md '1 minute'
+    _stub_git '*ls-files*) sleep 2 ;;'
+    PATH="$DEVAGENT_TMP/gbin:$PATH" _go list 90 1
+    _is 3 'held|a/Issue-1|time' 'held|a/Issue-2|busy,time' 'end|incomplete'
+}
+
 @test "#1388 a refused trust check holds its project's items" {
     local pol="$HOME/.config/devagent/trust/policy.toml"
     _put a/Issue-1/plan.md '2 hours'
@@ -360,6 +418,7 @@ _all_held_fixture() {
 
 @test "#1388 a control character is exact in the name and ? in every text" {
     local n=$'x\x1b[31m\ny'
+    case "$(uname -s)" in MINGW*|MSYS*) skip "MSYS stores a control character as another one" ;; esac
     mkdir "$R/a/$n" 2>/dev/null && [ -d "$R/a/$n" ] || skip "this filesystem takes no control character"
     _put "a/$n/id" '2 hours' '-----BEGIN PRIVATE KEY-----'
     _commit
@@ -453,7 +512,7 @@ ROWS
 }
 
 @test "#1388 at the time limit no further item starts" {
-    local limit=3
+    local limit=5
     _put a/Issue-1/plan.md '2 hours'
     _put a/Issue-2/plan.md '2 hours'
     case "$(uname -s)" in MINGW*|MSYS*) limit=20 ;; esac    # its scan alone takes seconds
@@ -463,16 +522,21 @@ ROWS
     [ ! -e "$(devdoc_lock_test_path "$R")" ]
 }
 
-@test "#1388 each item is out before the next commit starts, and TERM leaves no lock" {
-    local pid
+@test "#1388 each item is out before the next commit starts" {
     _put a/Issue-1/plan.md '2 hours'
     _put a/Issue-2/plan.md '2 hours'
-    printf '#!/bin/sh\ncat "%s" >> "%s"\n[ ! -e "%s" ] || { touch "%s"; sleep 5; }\n' "$DEVAGENT_TMP/out" "$DEVAGENT_TMP/seen" \
-        "$DEVAGENT_TMP/slow" "$DEVAGENT_TMP/in" > "$R/.git/hooks/pre-commit"; chmod +x "$R/.git/hooks/pre-commit"
+    printf '#!/bin/sh\ncat "%s" >> "%s"\n' "$DEVAGENT_TMP/out" "$DEVAGENT_TMP/seen" > "$R/.git/hooks/pre-commit"
+    chmod +x "$R/.git/hooks/pre-commit"
     bash "$T" v1 commit 90 300 > "$DEVAGENT_TMP/out"
     [ "$(grep -c '"name":"a/Issue-1","state":"committed"' "$DEVAGENT_TMP/seen")" -eq 1 ]
-    _put a/Issue-1/plan.md '2 hours' again
-    touch "$DEVAGENT_TMP/slow"
+}
+
+@test "#1388 TERM leaves no lock and no end record" {
+    local pid
+    case "$(uname -s)" in MINGW*|MSYS*) skip "a signal sent to a waiting shell is not relied on under Git Bash" ;; esac
+    _put a/Issue-1/plan.md '2 hours'
+    printf '#!/bin/sh\ntouch "%s"; sleep 5\n' "$DEVAGENT_TMP/in" > "$R/.git/hooks/pre-commit"
+    chmod +x "$R/.git/hooks/pre-commit"
     bash "$T" v1 commit 90 300 > "$DEVAGENT_TMP/out" 3>&- &
     pid=$!
     wait_for test -e "$DEVAGENT_TMP/in"
@@ -488,6 +552,20 @@ ROWS
     run bash -c 'bash "$1" v1 commit 90 300 > /dev/full 2>/dev/null' _ "$T"
     [ "$status" -eq 1 ]
     [ "$(_new)" -eq 0 ]
+}
+
+@test "#1388 a reader that goes away ends the run with status 1" {
+    _put a/Issue-1/plan.md '2 hours'
+    _put a/Issue-2/plan.md '2 hours'
+    # shellcheck disable=SC2016
+    run --separate-stderr bash -c '{ sleep 1; bash "$1" v1 commit 90 300; } | true; exit "${PIPESTATUS[0]}"' _ "$T"
+    [ "$status" -eq 1 ] || { echo "status $status"; return 1; }
+    [ "$(_new)" -eq 0 ]
+    # shellcheck disable=SC2016
+    run --separate-stderr bash -c 'bash "$1" v1 commit 90 300 | head -n 1; exit "${PIPESTATUS[0]}"' _ "$T"
+    [ "$status" -eq 1 ] || { echo "status $status"; return 1; }
+    [ "$(_new)" -eq 1 ]
+    [[ "$stderr" != *Traceback* ]]
 }
 
 @test "#1388 two repositories with the same path give two names" {
@@ -557,7 +635,7 @@ ROWS
     _is 0 'quiet|a/Issue-1|' 'quiet|a/Issue-8|' 'held|json.py|busy' 'end|done'
     # A user who hides new files from git status; the entry of the caller's own stays.
     GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=status.showUntrackedFiles GIT_CONFIG_VALUE_0=no \
-        GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=Kept _commit
+        GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=Kept GIT_LITERAL_PATHSPECS=1 _commit
     _is 0 'committed|a/Issue-1|' 'committed|a/Issue-8|' 'held|json.py|busy' 'end|done'
 }
 
@@ -568,6 +646,11 @@ ROWS
     printf '#!/bin/sh\ncase "$*" in *"devdoc_commit.py judge "*) exit 0 ;; esac\nexec "%s" "$@"\n' "$real" > "$DEVAGENT_TMP/pbin/python3"
     chmod +x "$DEVAGENT_TMP/pbin/python3"
     PATH="$DEVAGENT_TMP/pbin:$PATH" _commit
+    _is 1 'failed|crash'
+    # Under the lock too: only the scan's look gives one.
+    sed -i 's|) exit 0 ;;|) [ ! -e "$0.ran" ] \|\| exit 1; touch "$0.ran" ;;|' "$DEVAGENT_TMP/pbin/python3"
+    PATH="$DEVAGENT_TMP/pbin:$PATH" _commit
+    [ -e "$DEVAGENT_TMP/pbin/python3.ran" ]
     _is 1 'failed|crash'
     [ "$(_new)" -eq 0 ]
 }

@@ -42,6 +42,8 @@ def dc():
     ("q/Captures/x/y", ["p"], "q"),
     ("Issue-1/x", ["."], "Issue-1"),
     ("p/q/Issue-1/x", ["p", "p/q"], "p/q/Issue-1"),
+    ("a/Issue-1/x", [".", "a"], "a/Issue-1"),       # both one character long
+    ("a/Issue-1/x", ["a", "."], "a/Issue-1"),
     ("p/.devagent-wbs.lock/holder", ["p"], None),
     ("p/Issue-1/.devagent-wbs-x", ["p"], None),
     ("p/a b [1]\n\u00e9/f", ["p"], "p/a b [1]\n\u00e9"),

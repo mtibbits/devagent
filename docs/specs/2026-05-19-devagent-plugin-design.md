@@ -915,8 +915,11 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   path from the repository's top, or `<toplevel>//<path>` when the configured
   projects use two or more repositories. It is *quiet* when no file in it,
   changed or not, was modified in the last `<quiet-minutes>`; a deletion counts
-  from the nearest folder that still exists. Each item is judged again under the
-  lock, just before its commit.
+  from the nearest folder that still exists. Only file times count, so a file that
+  keeps an old time when it arrives (`mv`, `cp -p`, `rsync -a`) does not make its
+  item busy. Each item is judged again under the lock, just before its commit. One
+  that another session committed meanwhile gives no record; one that is still
+  changed but that git did not find again is held as `failed`.
 
   The answer is one JSON object per line, ASCII, each written as soon as it is
   known:
@@ -932,8 +935,10 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   `state` is `committed`, `held` or, in a listing, `quiet`; a listing adds
   `flight` (true or false), except to an item held for `time`. `age` is in
   seconds, or null when nothing could be dated. `name` is exact and is what
-  `--item` and `--hold` take; in every `text` a control character is a `?`. The
-  notes are `off` (a repository left out), `bad-repo` (git cannot read one) and
+  `--item` and `--hold` take; a byte of it that is not UTF-8 is a lone surrogate
+  (`\udc80` to `\udcff`), as Python's `surrogateescape` reads and writes it. In
+  every `text` a control character is a `?`. The notes are `off` (a repository
+  left out), `bad-repo` (git cannot read one) and
   `unseen` (git could not read a folder, so items may be missing). A run that
   cannot start or go on ends with `{"v":1,"type":"failed","why":…,"text":…}`,
   where `why` is `protocol` (another version was asked for), `usage`, `config`,
@@ -969,8 +974,13 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   An item that is `busy` was not due, so it never makes a run incomplete,
   whatever else holds it. A listing is incomplete only when it could not show
   every item. A note other than `off` makes either one incomplete. The time limit
-  starts no further item; the one in hand finishes, and waits at most 10 s for the
-  devDoc lock.
+  starts no further item; the one in hand finishes, and waits at most 10 s
+  (`DEVAGENT_DEVDOC_LOCK_TIMEOUT`, when it is set) for the devDoc lock. After one
+  wait that ran out, each later item in that repository gets a single attempt.
+
+  The script also calls itself as `devdoc-commit-target.sh gate <project>`, one
+  project's trust check and permission in a process of its own. That form is
+  internal and answers no records.
 
 `WBS.md` itself is replaced atomically under the lock (`write_document`,
 §13.2), and its replace retries a `PermissionError` for about 8 s (20
