@@ -222,8 +222,8 @@ untrue.
    counted line into the Evidence block whole, without its trailing CR, after
    `platform:`, in name order
    (shellcheck, static, asan, ubsan, tsan) and then artifact order; an exact repeat
-   goes in once. A `(version unknown)` stamp is copied as it stands, and when no
-   artifact has a counted line there is no `analyzer:` line. `platform:` describes the
+   goes in once. A `(version unknown)` stamp, or a `not run (<why>)` one (#1066), is
+   copied as it stands, and when no artifact has a counted line there is no `analyzer:` line. `platform:` describes the
    suite run; the analyzer's environment is not recorded. preship-evidence fails an
    Evidence `analyzer:` line that no counted line backs, or one standing twice, and
    warns, naming the line, about a counted line the block omits. It checks membership

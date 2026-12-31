@@ -12,8 +12,8 @@ Invokes `scripts/analyze.sh` with the parsed arguments per spec §6.1.
 
 The project's `analyze` config key picks the family (#55): `cmake` (default —
 static analysis then sanitizers), `shellcheck` (diff-scoped shellcheck for bash
-projects; new-findings-on-changed-lines gate; artifact under
-`<issue-dir>/analysis/`), or `none` (the step marks itself `[-]` with a logged
+projects, with flake8 for the Python beside it;
+new-findings-on-changed-lines gate; artifact under `<issue-dir>/analysis/`), or `none` (the step marks itself `[-]` with a logged
 reason). An unknown value fails loud naming the legal three.
 
 Both the `cmake` and `shellcheck` families also scope UNTRACKED, non-ignored source
@@ -32,7 +32,9 @@ tools act on the whole-file range; the compile-database tools and
 
 Each family's artifacts name the tools that produced them, because versions can
 disagree on the same file (#657). The `shellcheck` artifact's header carries
-`analyzer: shellcheck <version>`. Under the `cmake` family (#676),
+`analyzer: shellcheck <version>` and, when a `*.py` is in scope,
+`analyzer: flake8 <version>` or `analyzer: flake8 not run (not found on PATH)`
+(#1066). Under the `cmake` family (#676),
 `<date>-static.txt` carries one `analyzer: <row> <version>` line per table row
 whose tool ran, in a block just above `## Static Analysis Summary`, and line 2 of
 each sanitizer artifact is `analyzer: <tag> <compiler identity>`, probed from the
@@ -75,6 +77,31 @@ tool failed reads `error: <tool> exit=<rc>: <reason>` (JSON `failed: true`), nev
 `clean` or `pass` (#683).
 <!-- Pinned by test_683_docs_name_the_marker (tests/test_static_analysis_skip.py). -->
 
+The `shellcheck` family has three legs (#1066). One `NEW findings:` line counts them all:
+
+- **shellcheck** at `--severity=warning`, over `*.sh`, `*.bats`, `*.bash`, and every file
+  with no extension (no dot after the first character of its name) whose first line is a
+  `#!` for `sh`, `bash` or `bats`. A symlink with no extension is left out: its target is
+  scoped under its own name. A file with no extension that cannot be read, or one named
+  `-`, which shellcheck takes for its stdin, is named on a
+  `not read (no extension; first line unreadable, or the name is -):` line.
+- **SC2314** over the `*.bats` files: `shellcheck -S style -i SC2314`. The rule ("In Bats,
+  `!` does not cause a test failure") is an error only where the `!` is not the test's last
+  command. As the last command it is a style note, which the first leg does not report. A
+  finding that both legs report counts once.
+- **flake8** over the `*.py` files, with `--max-line-length=90`. The project's other flake8
+  settings apply, but its `exclude` works differently here, because each file is named on
+  flake8's command line. A directory name such as `vendor` excludes nothing, so changed
+  files below it are linted. A pattern that matches a file's own name or its whole path
+  (`vendor/*`) does exclude it: the file is listed under `python scope:` and yet not
+  linted, and flake8 does not say so.
+
+The last two have a section each below the counts, with a status line: `sc2314: exit=<rc>`
+and `flake8: exit=<rc>`, or `not run (<why>)`. When no `*.bats` or no `*.py` changed, that
+is all there is to say. Two other cases also pass the step, and there the `NEW findings:`
+line says what was not checked: a shellcheck that does not report SC2314 (older than the
+tested floor), and `flake8: not run (flake8 not found on PATH)`. flake8 is optional.
+
 The `shellcheck` family needs `shellcheck` on PATH: without it the step stops
 (`shellcheck not found on PATH`) before writing an artifact and is not marked done.
 Under the `shellcheck` family the step **fails loud** (#675) when shellcheck itself
@@ -83,7 +110,9 @@ fails. Every scan records its status in the artifact as
 failed `cd` into the measured tree (recorded as
 `shellcheck: not run (cd into the measured tree failed)`), writes shellcheck's findings,
 or its raw output when that cannot be read, and its stderr, with no finding counts;
-step 13 then exits nonzero, naming the status and the artifact. Any other failure once the artifact is begun, a signal
+step 13 then exits nonzero, naming the status and the artifact. A failed SC2314 or flake8
+leg is a failed scan in the same way: its own status line says so, its tool's text is
+indented below, and there are no counts. Any other failure once the artifact is begun, a signal
 that can be caught included, is recorded in it as `shellcheck: aborted (<stage>)`, and
 the error names the artifact (#692). That line makes the scan unfinished, even when the
 failure came while the finding counts were being written and some stand above it; a
@@ -102,6 +131,12 @@ is shown in `$'...'` form. When that cannot be done, the scan has failed, with a
   name it could not print, run under a UTF-8 locale (on Windows, try `chcp.com 65001`).
 - `shellcheck: exit=<rc>, output names a missing file`: a file vanished during the scan,
   or its name was not reported as it is on disk. Re-run once the tree settles.
+
+`sc2314:` and `flake8:` take the same two endings. flake8 exits 1 both for findings and for
+its own crash, so its leg is `output unreadable` when stderr holds a traceback, or when
+there is no finding to go with the 1: a bad value in the project's flake8 settings, a file
+name that is not UTF-8, or `quiet`, which hides the findings. Fix
+the setting, or take flake8 off PATH: that skips the leg, and the artifact records it.
 
 The scope and the changed-line ranges ignore the user's git config for colour, external
 diff, textconv and hunks (context, merging, algorithm, indent), the environment

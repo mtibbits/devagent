@@ -149,10 +149,10 @@
 # #692 COMPLETED SCAN (not a rung: no PASS-line verdict). The newest shellcheck artifact
 # has to be a finished scan. With a column-0 shellcheck: line, the first one is exactly
 # `shellcheck: exit=0` or `shellcheck: exit=1` and a column-0 NEW findings: line follows
-# it; with none (an empty scope, or an artifact older than #675), a NEW findings: line
-# follows the first scope: line. A later `shellcheck: aborted (` line unmakes either: the
-# analyzer died after its counts. Anything else FAILS, on BOTH exits, whatever older
-# artifact is clean, and its analyzer: line is not counted.
+# it; with none (an empty scope, only Python files changed (#1066), or an artifact older
+# than #675), a NEW findings: line follows the first scope: line. A later `shellcheck:
+# aborted (` line unmakes either: the analyzer died after its counts. Anything else FAILS,
+# on BOTH exits, whatever older artifact is clean, and its analyzer: line is not counted.
 #   Declared exit: under analyze = "none" or "cmake" (absent or empty reads as cmake) the
 #   artifact is a leftover of another family. It is set aside: one WARNING, and no other
 #   arm reads it. That is loud to the operator only; nothing in the MR says it. A value

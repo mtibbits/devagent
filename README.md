@@ -74,7 +74,8 @@ fails on every run until you raise it. On Windows, `/usr/bin` must come before `
 on PATH, whose `timeout.exe` is another program. A project with
 `analyze = "shellcheck"` also needs `shellcheck` on PATH (step 13 stops without it);
 devAgent is tested against `shellcheck` 0.9.0 or newer, and nothing checks the version
-at run time — `commands/analyze.md` says where it is recorded. The backend and auth
+at run time — `commands/analyze.md` says where it is recorded. `flake8` is optional there:
+without it on PATH, step 13 records that the changed Python was not linted. The backend and auth
 scripts additionally call `gh` (GitHub), `glab` or `curl` (GitLab), or `curl` (JIRA),
 as appropriate for your backend.
 `/devagent:doctor` checks `bash`, `git`, `python3` and `jq` and prints a remedy for
@@ -1101,8 +1102,9 @@ stub; loading the harness installs the stub, so the two cannot drift apart.
 
 CI gates `tests/*.bats` against shellcheck **SC2314** — "In bats, `!` does
 not cause a test failure", a vacuous negative assertion (`! grep -q x foo`)
-that `bats` silently passes. The failure only shows up in GitHub Actions,
-*after* a push.
+that `bats` silently passes. Workflow step 13 reports one on a changed line
+(`analyze = "shellcheck"`) but never fails on it. The failure only shows up in
+GitHub Actions, *after* a push.
 
 To catch it in the dev loop instead, enable the tracked pre-push hook:
 

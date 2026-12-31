@@ -15,6 +15,17 @@
 # EXIT trap, and the die line names the artifact (#692). A death before the header
 # writes no artifact.
 #
+# Scope and legs (#1066): the shell scope also holds a file with no extension whose first
+# line is a `#!` for sh, bash or bats. After the main scan, a second pass reports SC2314
+# over the *.bats files, and flake8 lints the *.py files. One `NEW findings:` line, written
+# when every leg has finished, counts them all; each leg's section below it has a status
+# line, `sc2314:` or `flake8:`. A leg with nothing to do, a shellcheck that does not report
+# SC2314, and a flake8 not found on PATH are `not run (<why>)`, and the step passes; the
+# last two also stand in the count line. A leg that failed is a failed scan like the main
+# one: `exit=<rc>` other than 0/1, `output unreadable` or `output names a missing file`,
+# and no count lines. flake8 exits 1 for findings and for its own crash, so its output is
+# unreadable too when stderr holds a traceback, or when an exit of 1 brings no finding.
+#
 # Names and settings (#695): findings are attributed to files whatever the host's
 # locale or code page, because names are read as bytes from JSON. A scan whose output
 # is not a list of findings is recorded as `shellcheck: exit=<rc>, output unreadable`,
@@ -99,6 +110,21 @@ sc_version_out="$("$sc_bin" --version 2>/dev/null || true)"
 sc_version="$(sed -n '/^version:/{s/^version:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}' <<< "$sc_version_out")"
 [ -n "$sc_version" ] || sc_version="(version unknown)"
 
+# _flake8_resolve - setter, called once a *.py is in scope (#1066): fl_bin is the flake8 on
+# PATH, anchored like sc_bin, or empty; fl_stamp is the artifact's line for it. A flake8
+# that is not there does not fail the step, so the stamp says that it did not run: step 14
+# copies it into the MR.
+_flake8_resolve() {
+    local version
+    fl_stamp="analyzer: flake8 not run (not found on PATH)"
+    fl_bin="$(command -v flake8 2>/dev/null)" || { fl_bin=""; return 0; }
+    case "$fl_bin" in /*) ;; */*) fl_bin="$PWD/$fl_bin" ;; esac
+    version="$("$fl_bin" --version 2>/dev/null || true)"
+    version="${version%%[[:space:]]*}"      # the real text runs on, over two lines
+    [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || version="(version unknown)"
+    fl_stamp="analyzer: flake8 $version"
+}
+
 baseline="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
 [ -n "$baseline" ] || baseline="$(config_get_project_field "$project" default_baseline 2>/dev/null || true)"
 [ -n "$baseline" ] || die "no baseline_sha in state and no default_baseline in config"
@@ -112,7 +138,43 @@ worktree_stamp "$tree_dir" \
 mkdir -p "$issue_dir/analysis"
 out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
 
-# Scope: shell files changed baseline→working tree. --diff-filter=d drops
+# _scope_kind <name> - a setter, never $( … ): scope_kind is `shell`, `python` or empty.
+# One rule for BOTH scope producers — the diff and the untracked enumeration below
+# (#591): a kind of file added to one and not the other would put a tracked file of that
+# kind in scope while an untracked one silently stayed out.
+# A file with no extension (no dot after the first character of its name) is shell when
+# its first line is a `#!` for sh, bash or bats, itself or through env (#1066). A symlink
+# is not read: git diffs a link as its target's path, so it has no lines of its own, and
+# the target is scoped under its own name. A file that cannot be opened is named in the
+# artifact. The status of `read` says nothing: it is 1 for an empty file too.
+shebang_re='^#![[:space:]]*(([^[:space:]]*/)?env[[:space:]]+((-[^[:space:]]+|[^[:space:]=/]+=[^[:space:]]*)[[:space:]]+)*)?([^[:space:]=]*/)?(sh|bash|bats)([[:space:]]|$)'
+unread_files=()
+_scope_kind() {
+    local line="" LC_ALL=C      # C: a byte that is no UTF-8 must not stop the match (#600)
+    scope_kind=""
+    case "$1" in
+        *.sh|*.bats|*.bash) scope_kind=shell; return 0 ;;
+        *.py) scope_kind=python; return 0 ;;
+    esac
+    case "${1##*/}" in ?*.*) return 0 ;; esac
+    [ ! -L "$tree_dir/$1" ] || return 0
+    if [ "$1" = - ]; then      # ShellCheck takes this name for its stdin, also after --
+        unread_files+=("$1")
+        warn "analyze-shellcheck: a file named '-' cannot be given to shellcheck; it is not scanned"
+        return 0
+    fi
+    # Not `if ! { … } < file`: bash does not invert the status of a group whose
+    # redirection failed (measured on 5.2).
+    if { IFS= read -r -n 256 line || true; } 2>/dev/null < "$tree_dir/$1"; then
+        if [[ "$line" =~ $shebang_re ]]; then scope_kind=shell; fi
+    else
+        unread_files+=("$1")
+        warn "analyze-shellcheck: cannot read '$1', so its first line cannot say whether it is a shell script; it is not scanned"
+    fi
+}
+
+# Scope: shell and Python files changed baseline→working tree, sorted by _scope_kind
+# from the full list, because no pathspec can match a first line. --diff-filter=d drops
 # deletions (shellcheck on a missing path is a hard exit-2); the -f filter is
 # belt-and-braces for rename halves and races.
 #
@@ -121,28 +183,26 @@ out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
 # in the shellcheck family devagent itself runs). `< <(...)` hides that status, so it is
 # read with `wait "$!"`. Plain `git diff` (no --exit-code) exits non-zero only on
 # ERROR, never merely because diffs exist, so `|| die` fires on exactly the
-# bad-ref case; an empty result (no shell files changed) falls through to the
+# bad-ref case; an empty result (no file of either kind changed) falls through to the
 # legitimate empty-scope path below.
-# One pathspec for BOTH scope producers — this diff and the untracked enumeration
-# below (#591): a suffix added to one call and not the other would put a tracked
-# file of that kind in scope while an untracked one silently stayed out.
 # -z on both as well (#695): without it git quotes a name that holds a non-ASCII
 # byte, a quote, a backslash or a tab, and the quoted form fails the -f test and
 # vanishes from scope.
-shell_pathspec=('*.sh' '*.bats' '*.bash')
 mapfile -d '' -t diff_list < <(worktree_git "$tree_dir" diff --name-only -z \
-                                   --diff-filter=d "$baseline" -- "${shell_pathspec[@]}")
+                                   --diff-filter=d "$baseline" --)
 wait "$!" \
     || die "git diff against baseline '$baseline' failed (unresolvable ref? — no analysis performed; step 13 left unmarked, fix the baseline and re-run)"
-files=()
+files=() py_files=()
 for f in "${diff_list[@]}"; do
-    if [ -f "$tree_dir/$f" ]; then files+=("$f"); fi
+    [ -f "$tree_dir/$f" ] || continue
+    _scope_kind "$f"
+    case "$scope_kind" in shell) files+=("$f") ;; python) py_files+=("$f") ;; esac
 done
 
 # #591: `git diff` lists TRACKED changes only, so a brand-new *.sh that was never
 # `git add`-ed produced no hunks — it never entered scope and every warning in it
 # counted as pre-existing, the vacuous pass in exactly the least-reviewed file of
-# the branch. Enumerate the untracked, non-ignored shell files too. READ-ONLY: no
+# the branch. Enumerate the untracked, non-ignored files too. READ-ONLY: no
 # `git add`, no `git add -N`, no temp commit (staging is step 12's job).
 # --exclude-standard honours .gitignore / .git/info/exclude / core.excludesFile as
 # `git status` does, so ignored build output stays out; --full-name keeps the paths
@@ -152,17 +212,29 @@ done
 # record-scope.sh:66 / io.sh:76 / born-red.sh:92 run this idiom with `|| true`,
 # deliberately NOT copied.
 mapfile -d '' -t untracked_list < <(worktree_git "$tree_dir" ls-files --others -z \
-                                        --exclude-standard --full-name -- "${shell_pathspec[@]}")
+                                        --exclude-standard --full-name --)
 wait "$!" \
     || die "git ls-files in '$tree_dir' failed (no untracked enumeration performed; step 13 left unmarked, fix the repo state and re-run)"
-untracked=()
+untracked=() py_untracked=()
 declare -A is_untracked=()
 for f in "${untracked_list[@]}"; do
     [ -f "$tree_dir/$f" ] || continue
-    untracked+=("$f")
+    _scope_kind "$f"
+    case "$scope_kind" in
+        shell) untracked+=("$f") ;;
+        python) py_untracked+=("$f") ;;
+        *) continue ;;
+    esac
     is_untracked["$f"]=1
 done
 files+=("${untracked[@]}")
+py_files+=("${py_untracked[@]}")
+bats_files=()
+for f in "${files[@]}"; do
+    case "$f" in *.bats) bats_files+=("$f") ;; esac
+done
+fl_bin="" fl_stamp=""
+[ "${#py_files[@]}" -eq 0 ] || _flake8_resolve
 
 # #692: from here on the artifact exists, so a death has to leave its mark in it. The
 # stage names what was running; it is empty when nothing is owed: a finished scan, or a
@@ -193,12 +265,22 @@ _shown() {
     shown="$1"
     case "${1//$'\t'/}" in *[[:cntrl:]]*) printf -v shown '%q' "$1" ;; esac
 }
+# _names_line <label> <name>... - one line: the label and the names as shown, space-joined.
+# Nothing when there is no name.
+_names_line() {
+    local name
+    [ "$#" -gt 1 ] || return 0
+    printf '%s' "$1"; shift
+    for name in "$@"; do _shown "$name"; printf ' %s' "$shown"; done
+    echo
+}
 
 {
     echo "=== shellcheck (diff-scoped + untracked) ==="
     echo "date: $(date_tag)"
     echo "baseline: $baseline"
     echo "analyzer: shellcheck $sc_version"
+    [ -z "$fl_stamp" ] || echo "$fl_stamp"
     printf '%s\n' "$WORKTREE_STAMP"   # #689: above scope:, out of reach of names and findings
     echo "scope: ${#files[@]} file(s)"
     for f in "${files[@]}"; do _shown "$f"; printf '  %s\n' "$shown"; done
@@ -209,15 +291,193 @@ _shown() {
     # `Untracked files (whole-file scope):` progress line) and
     # tests/analyze-shellcheck.bats pins it exactly — one line, space-joined, no
     # trailing space.
-    if [ "${#untracked[@]}" -gt 0 ]; then
-        printf 'untracked (whole-file scope):'
-        for f in "${untracked[@]}"; do _shown "$f"; printf ' %s' "$shown"; done
-        echo
-    fi
+    _names_line 'untracked (whole-file scope):' "${untracked[@]}"
+    _names_line 'not read (no extension; first line unreadable, or the name is -):' "${unread_files[@]}"
 } > "$out"
 
-if [ "${#files[@]}" -eq 0 ]; then
-    echo "NEW findings: 0 (empty scope)" >> "$out"
+# The SC2314 and Python legs (#1066) run after the main scan and before any count is
+# written. Each adds its lines to $sections, which follow the counts, and its findings to
+# the same arrays, so that one `NEW findings:` line speaks for every leg and none is
+# written over a leg that failed. No line of $sections may start like one that
+# scripts/preship-evidence.sh reads (`shellcheck:`, `analyzer:`, `scope:`, `NEW findings:`).
+sections="" not_checked=""
+
+# _run_tool <program> <arg>... - run it in the measured tree; sets run_out and run_rc, and
+# leaves its stderr in $sc_err. The reserved $cd_failed says that it never ran.
+cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
+_run_tool() {
+    run_rc=0
+    run_out="$(exec 2>"$sc_err"
+               cd "$tree_dir" || exit "$cd_failed"
+               export LC_ALL="${UTF8_LOCALE:-C}"
+               "$@")" || run_rc=$?
+}
+
+# _read_hits <python program> <arg>... - give run_out to a reader that writes NAME, LINE and
+# TEXT per finding, NUL-terminated; sets render_rc and adds the findings. A finding already
+# held is not added again: two passes may report the same one, and with `-a` in
+# SHELLCHECK_OPTS one pass repeats those of a sourced file.
+hit_line=() hit_text=()
+declare -A hits_of=()     # name -> its indexes into the two arrays above
+declare -A held=()
+_read_hits() {
+    local -a fields
+    local i key
+    render_rc=0
+    mapfile -d '' -t fields < <(cd "$tree_dir" && python3 -I -c "$@" <<< "$run_out" 2>> "$sc_err")
+    wait "$!" || render_rc=$?
+    for ((i = 0; i < ${#fields[@]}; i += 3)); do
+        _shown "${fields[i]}"
+        key="$shown:${fields[i + 1]}:${fields[i + 2]}"
+        [ -z "${held["$key"]:-}" ] || continue
+        held["$key"]=1
+        hits_of["${fields[i]}"]+=" ${#hit_line[@]}"
+        hit_line+=("${fields[i + 1]}")
+        hit_text+=("$key")
+    done
+}
+
+# _classify - what run_rc and render_rc say of a scan: sets scan_status and scan_why, which
+# is empty for a completed one. Completed is a status of 0 or 1 AND output that could be
+# read (#695). The preship reader accepts only a bare `exit=0` or `exit=1` after
+# `shellcheck:`, so the words after it refuse.
+_classify() {
+    scan_status="exit=$run_rc" scan_why=""
+    case "$run_rc:$render_rc" in
+        "$cd_failed":*) scan_status="not run (cd into the measured tree failed)"; scan_why=no-tree ;;
+        0:0|1:0) ;;
+        0:4|1:4) scan_status+=", output names a missing file"; scan_why=missing ;;
+        0:*|1:*) scan_status+=", output unreadable"; scan_why=unreadable ;;
+        *) scan_why=failed ;;
+    esac
+}
+
+# _leg_finish <tool> <status> <remedy> - the end of a leg after the main scan. Completed
+# ($scan_why is empty): pass its stderr on. Failed: write the sections so far, then its
+# output and stderr, and die with no count written. The tool's text is indented, so that no
+# line of it reads as a count or a status.
+_leg_finish() {
+    if [ -z "$scan_why" ]; then
+        [ ! -s "$sc_err" ] || cat "$sc_err" >&2
+        return 0
+    fi
+    {
+        printf '%s' "$sections"
+        { [ -z "$run_out" ] || printf '%s\n' "$run_out"; cat "$sc_err"; } \
+            | LC_ALL=C tr -d '\036' | LC_ALL=C sed 's/^/  /'
+    } >> "$out"
+    _scan_recorded
+    die "$1 scan FAILED ($2) → $out (no findings counted; step 13 left unmarked — $3)"
+}
+
+sc2314_fix="fix what its stderr in the artifact names, or re-run /devagent:analyze once the tree settles; to skip the analyzer for a project, set analyze = \"none\""
+# CI and .githooks/pre-push fail on SC2314 in tests/*.bats. The main scan reports it only
+# where the `!` is not the test's last command (an error); as the last one it is a style note.
+_sc2314_leg() {
+    sections+="=== SC2314 (*.bats, shellcheck -S style -i SC2314) ==="$'\n'
+    if [ "${#bats_files[@]}" -eq 0 ]; then
+        sections+="sc2314: not run (no *.bats changed)"$'\n'
+        return 0
+    fi
+    # Can this shellcheck report it at all? A test of the capability, not of the version, as
+    # in CI's job. --norc: a project that disables SC2314 must not read as an old shellcheck.
+    # Status 3 and 4 mean an option this one does not know.
+    scan_stage="SC2314 self-test"
+    _run_tool "$sc_bin" --norc -s bats -S style -i SC2314 -f json - <<< '@test t { ! grep -q x /dev/null; }'
+    case "$run_rc" in
+        0|1|3|4)
+            if [[ "$run_out" != *'"code":2314'* ]]; then
+                sections+="sc2314: not run (this shellcheck does not report SC2314; self-test exit=$run_rc)"$'\n'
+                not_checked+="; SC2314 not checked"
+                return 0
+            fi ;;
+        *)
+            scan_why=failed
+            sections+="sc2314: self-test exit=$run_rc"$'\n'
+            _leg_finish SC2314 "self-test exit=$run_rc" "$sc2314_fix" ;;
+    esac
+    scan_stage="SC2314 pass"
+    _run_tool "$sc_bin" -S style -i SC2314 -f json -- "${bats_files[@]}"
+    _read_hits "$scan_render" "$run_rc" 2314
+    _classify
+    sections+="sc2314: $scan_status"$'\n'
+    _leg_finish SC2314 "$scan_status" "$sc2314_fix"
+}
+
+# py_render reads flake8's output on stdin, with the measured tree as its cwd. Its arguments
+# are flake8's status and the names flake8 was given. $fl_format puts a record separator on
+# each side of the name, so a name may hold a colon or a line break, and what the project's
+# own settings add between findings (count, statistics, show-source) comes after a line
+# break in the second half, where it is passed over. It writes what scan_render writes, and
+# nothing until it has checked every record.
+#   exit 3: a record that cannot be read, or status 1 with no finding at all
+#   exit 4: a finding in a file that is not there or cannot be read (flake8's E902 at line 0,
+#           which no changed line would ever match)
+fl_format=$'\036%(path)s\036:%(row)d:%(col)d: %(code)s %(text)s'
+# shellcheck disable=SC2016  # Python text, not shell
+py_render='
+import os, re, sys
+
+def stop(code, text):
+    sys.stderr.write("flake8 output: " + text + "\n")
+    sys.exit(code)
+
+status = int(sys.argv[1])
+names = {os.fsencode(n) for n in sys.argv[2:]}
+parts = sys.stdin.buffer.read().split(b"\036")[1:]
+if status > 1:
+    sys.exit(0)
+if status == 1 and not parts:
+    stop(3, "exit 1 with no finding in it: the scan died, or a setting of the project"
+            " (quiet) hides the findings")
+out = []
+for i in range(0, len(parts), 2):
+    name, rest = parts[i], b"".join(parts[i + 1:i + 2])
+    m = re.match(rb":(\d+):(\d+: (\S+)[^\r\n]*)", rest)
+    if name not in names or not m:
+        stop(3, "not a finding in a scanned file (or a file name, or a source line that"
+                " show-source prints, holds the byte 0x1E): " + ascii(name + rest)[1:])
+    line, text, code = m.groups()
+    if (code == b"E902" and int(line) == 0) or not os.access(name, os.R_OK):
+        stop(4, "names a file that is not there or cannot be read: " + ascii(name)[1:])
+    out += [name, line, text]
+sys.stdout.buffer.write(b"".join(field + b"\0" for field in out))
+'
+fl_fix="fix what flake8's stderr in the artifact names (a bad value in the project's flake8 settings, a file name that is not UTF-8); if it names nothing, take \`quiet\` out of those settings, because it hides the findings; if a file is missing, re-run /devagent:analyze once the tree settles; or take flake8 off PATH, which skips the Python leg and is recorded as such"
+_python_leg() {
+    sections+="=== Python (flake8 --max-line-length=90) ==="$'\n'
+    if [ "${#py_files[@]}" -eq 0 ]; then
+        sections+="flake8: not run (no *.py changed)"$'\n'
+        return 0
+    fi
+    sections+="python scope: ${#py_files[@]} file(s)"$'\n'
+    for f in "${py_files[@]}"; do _shown "$f"; sections+="  $shown"$'\n'; done
+    if [ "${#py_untracked[@]}" -gt 0 ]; then
+        sections+="$(_names_line 'untracked python (whole-file scope):' "${py_untracked[@]}")"$'\n'
+    fi
+    if [ -z "$fl_bin" ]; then
+        sections+="flake8: not run (flake8 not found on PATH)"$'\n'
+        not_checked+="; Python not linted: flake8 not found on PATH"
+        return 0
+    fi
+    # The project's own flake8 settings apply, except the two given here.
+    scan_stage="flake8"
+    _run_tool "$fl_bin" --max-line-length=90 --format="$fl_format" -- "${py_files[@]}"
+    _read_hits "$py_render" "$run_rc" "${py_files[@]}"
+    # flake8 exits 1 for findings and for its own crash, after which the findings it did
+    # print are only part of them.
+    if [ -s "$sc_err" ] && [ "$render_rc" -eq 0 ] && grep -q '^Traceback (most recent call last):' "$sc_err"; then
+        render_rc=3
+    fi
+    _classify
+    sections+="flake8: $scan_status"$'\n'
+    _leg_finish flake8 "$scan_status" "$fl_fix"
+}
+
+if [ "${#files[@]}" -eq 0 ] && [ "${#py_files[@]}" -eq 0 ]; then
+    _sc2314_leg
+    _python_leg
+    printf '%s\n%s' "NEW findings: 0 (empty scope)" "$sections" >> "$out"
     _scan_recorded
     exit 0
 fi
@@ -239,7 +499,8 @@ fi
 # three parts. It writes nothing until it has checked the whole document.
 #   exit 3: not a list of findings (cut off, or another format from SHELLCHECK_OPTS)
 #   exit 4: a finding names a file that is not there, so the names cannot be trusted
-# Its argument is the scan's own status: above 1, the scan's stderr is the story.
+# Its first argument is the scan's own status: above 1, the scan's stderr is the story. A
+# second one is the only code to keep.
 # shellcheck disable=SC2016  # Python text, not shell
 scan_render='
 import json, os, sys
@@ -280,13 +541,12 @@ try:
     found = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogatepass"))
     if type(found) is not list:
         raise TypeError("not a list")
-    done, out = set(), []
+    out = []
     for c in found:
-        key = tuple(c[k] for k in ("file", "line", "column", "level", "code", "message"))
-        if key in done:
+        if len(sys.argv) > 2 and c["code"] != int(sys.argv[2]):
             continue
-        done.add(key)
-        name, line, column, level, code, message = key
+        name, line, column, level, code, message = (
+            c[k] for k in ("file", "line", "column", "level", "code", "message"))
         name = raw(name)
         if not os.path.exists(name):
             why("names a file that is not there: " + ascii(name)[1:])
@@ -302,66 +562,51 @@ except Exception as e:
 scan_stage="mktemp"
 sc_err="$(mktemp)"
 scan_stage="scan"
-sc_cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
-sc_rc=0
 utf8_locale_resolve || true
-sc_out="$(exec 2>"$sc_err"
-          cd "$tree_dir" || exit "$sc_cd_failed"
-          export LC_ALL="${UTF8_LOCALE:-C}"
-          "$sc_bin" --severity=warning -f json -- "${files[@]}")" || sc_rc=$?
-if [ "$sc_rc" -eq "$sc_cd_failed" ]; then
-    {
-        echo "shellcheck: not run (cd into the measured tree failed)"
-        cat "$sc_err"
-    } >> "$out"
-    _scan_recorded
-    die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
+if [ "${#files[@]}" -gt 0 ]; then
+    _run_tool "$sc_bin" --severity=warning -f json -- "${files[@]}"
+    if [ "$run_rc" -eq "$cd_failed" ]; then
+        {
+            echo "shellcheck: not run (cd into the measured tree failed)"
+            cat "$sc_err"
+        } >> "$out"
+        _scan_recorded
+        die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
+    fi
+    _read_hits "$scan_render" "$run_rc"
+    _classify
+    case "$scan_why" in
+        "")
+            echo "shellcheck: $scan_status" >> "$out"
+            cat "$sc_err" >&2
+            ;;
+        failed)
+            sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
+            ;;
+        missing)
+            sc_fix="a file vanished during the scan, or its name was not reported as it is on disk: re-run /devagent:analyze once the tree settles"
+            ;;
+        unreadable)
+            sc_fix="drop any -f from SHELLCHECK_OPTS; if shellcheck stopped on a file name it could not print, run under a UTF-8 locale (locale -a lists them; on Windows, try chcp.com 65001); then re-run /devagent:analyze"
+            ;;
+    esac
+    if [ -n "$scan_why" ]; then
+        {
+            echo "shellcheck: $scan_status"
+            if [ "$render_rc" -ne 0 ] && [ -n "$run_out" ]; then
+                printf '%s\n' "$run_out"
+            elif [ "${#hit_text[@]}" -gt 0 ]; then
+                printf '%s\n' "${hit_text[@]}"
+            fi
+            cat "$sc_err"
+        } >> "$out"
+        _scan_recorded
+        die "shellcheck scan FAILED ($scan_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
+    fi
 fi
 
-render_rc=0
-mapfile -d '' -t fields < <(cd "$tree_dir" && python3 -I -c "$scan_render" "$sc_rc" <<< "$sc_out" 2>> "$sc_err")
-wait "$!" || render_rc=$?
-hit_line=() hit_text=()
-declare -A hits_of=()     # name -> its indexes into the two arrays above
-for ((i = 0; i < ${#fields[@]}; i += 3)); do
-    hits_of["${fields[i]}"]+=" ${#hit_line[@]}"
-    hit_line+=("${fields[i + 1]}")
-    _shown "${fields[i]}"
-    hit_text+=("$shown:${fields[i + 1]}:${fields[i + 2]}")
-done
-
-# A completed scan is a status of 0 or 1 AND output that could be read (#695). The
-# preship reader accepts only a bare `exit=0` or `exit=1`, so the words after it refuse.
-sc_status="exit=$sc_rc"
-sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
-case "$sc_rc:$render_rc" in
-    0:0|1:0)
-        echo "shellcheck: $sc_status" >> "$out"
-        cat "$sc_err" >&2
-        sc_fix=""
-        ;;
-    0:4|1:4)
-        sc_status+=", output names a missing file"
-        sc_fix="a file vanished during the scan, or its name was not reported as it is on disk: re-run /devagent:analyze once the tree settles"
-        ;;
-    0:*|1:*)
-        sc_status+=", output unreadable"
-        sc_fix="drop any -f from SHELLCHECK_OPTS; if shellcheck stopped on a file name it could not print, run under a UTF-8 locale (locale -a lists them; on Windows, try chcp.com 65001); then re-run /devagent:analyze"
-        ;;
-esac
-if [ -n "$sc_fix" ]; then
-    {
-        echo "shellcheck: $sc_status"
-        if [ "$render_rc" -ne 0 ] && [ -n "$sc_out" ]; then
-            printf '%s\n' "$sc_out"
-        elif [ "${#hit_text[@]}" -gt 0 ]; then
-            printf '%s\n' "${hit_text[@]}"
-        fi
-        cat "$sc_err"
-    } >> "$out"
-    _scan_recorded
-    die "shellcheck scan FAILED ($sc_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
-fi
+_sc2314_leg
+_python_leg
 
 scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
@@ -371,7 +616,7 @@ scan_stage="git diff -U0"
 # (--text), diff.indentHeuristic, and the algorithm of a `diff=<driver>` attribute.
 # :(literal) stops a name from being read as a pattern that matches other files.
 new_hits=()
-for f in "${files[@]}"; do
+for f in "${files[@]}" "${py_files[@]}"; do
     file_hits="${hits_of["$f"]:-}"     # indexes, unquoted below on purpose
     [ -n "$file_hits" ] || continue
     if [[ -n "${is_untracked[$f]:-}" ]]; then
@@ -416,11 +661,12 @@ new_count="${#new_hits[@]}"
 # in the artifact without the findings under it.
 counts="$(
     echo "total findings in scoped files: $total_count"
-    echo "NEW findings: $new_count (on changed lines vs baseline, or anywhere in an untracked file)"
+    echo "NEW findings: $new_count (on changed lines vs baseline, or anywhere in an untracked file$not_checked)"
     if [ "$new_count" -gt 0 ]; then
         printf '%s\n' "${new_hits[@]}"
         echo "-- review before the commit gate"
     fi
+    printf '%s' "$sections"
 )"
 printf '%s\n' "$counts" >> "$out"
 _scan_recorded
