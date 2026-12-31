@@ -409,7 +409,7 @@ print(sorted(x["name"][2:] for x in r if x["flight"]), all(60 <= x["age"] < 7300
 }
 
 @test "#1388 a bad argument or version is refused and nothing is committed" {
-    local row args why
+    local args why
     _put a/Issue-1/plan.md '2 hours'
     while IFS='|' read -r why args; do
         read -ra args <<<"$args"
