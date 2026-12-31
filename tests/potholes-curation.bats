@@ -103,6 +103,11 @@ retire_with_the_ops() {
     [ "$status" -eq 1 ]
     [ "$(findings)" = 'lost seed twin: - seed beta (Issue-8).
 LAYER:5: retired-shaped line outside the Retired section' ]
+    printf '%s\n' '# WF' '' "$line" '' "$H" "$T1" "$O1" "$O2" "$O3" "$O4" > "$TO"
+    check
+    [ "$status" -eq 1 ]
+    [ "$(findings)" = 'lost seed twin: - seed beta (Issue-8).
+LAYER:3: retired-shaped line outside the Retired section' ]
 }
 
 @test "a bullet directly before a heading fails through the file contract" {
