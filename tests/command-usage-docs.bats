@@ -918,14 +918,14 @@ _tier_calls() {
 }
 
 # _refute_words <file> <ERE>...: no text of <file> matches, a phrase wrapped over
-# two lines included: the file is read whole, and between two words the pattern has
-# [[:space:]]+. A grep that could not run is not "no match".
+# two lines included. A grep that could not run is not "no match".
 _refute_words() {
-  local f="$1" re rc
+  local f="$1" flat re rc
   shift
+  flat="$(_flat < "$f")" || return 1
   for re in "$@"; do
     rc=0
-    grep -qzE -- "$re" "$f" || rc=$?
+    grep -qE -- "$re" <<<"$flat" || rc=$?
     [ "$rc" -eq 1 ] || { echo "$f (rc $rc): $re" >&2; return 1; }
   done
 }
@@ -961,13 +961,13 @@ _refute_words() {
 @test "#1374 no home still asks before a body edit" {
   local f
   local -a gone=(
-    'until[[:space:]#]+1374'
-    'still[[:space:]]+asked[[:space:]]+about[[:space:]]+first'
-    'not[[:space:]]+yet[[:space:]]+for[[:space:]]+edits'
-    'body[[:space:]]+by[[:space:]]+itself[[:space:]]+yet'
-    '#1374[[:space:]]+does[[:space:]]+both'
-    '#1374[[:space:]]+for[[:space:]]+an[[:space:]]+edit'
-    'acted[[:space:]]+on[[:space:]]+\(#1374\)'
+    'until[ #]+1374'
+    'still asked about first'
+    'not yet for edits'
+    'body by itself yet'
+    '#1374 does both'
+    '#1374 for an edit'
+    'acted on \(#1374\)'
   )
   for f in "$REPO/skills/next/references/tracker-posts.md" "$REPO/skills/next/SKILL.md" \
            "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" "$REPO/README.md" "$REPO/docs/requirements.md" \

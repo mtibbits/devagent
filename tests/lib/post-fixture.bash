@@ -176,16 +176,16 @@ _refused() {
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
 }
 
-# _seed <NN> <state> [<sha256> [<target>]]: a sidecar for the fixture post (its
-# hash unless one is given), and its staged copies.
+# _seed <NN> <state> [<sha256> [<target> [<kind>]]]: a sidecar for the fixture post
+# (its hash unless one is given; a comment unless a kind is), and its staged copies.
 _seed() {
-  local sha="${3:-}"
+  local sha="${3:-}" kind="${5:-comment}"
   [ -n "$sha" ] || sha="$("$PG" hash "$POST")"
   mkdir -p "$D/posts"
-  printf '%-13s%s\n' State: "$2" Step: improve Kind: comment Target: "${4:-$POST_TARGET}" \
-    Sha256: "$sha" > "$D/posts/$1-comment.state"
-  cp "$POST" "$D/posts/$1-comment.md"
-  cp "$RECORD" "$D/posts/$1-comment.review.md"
+  printf '%-13s%s\n' State: "$2" Step: improve Kind: "$kind" Target: "${4:-$POST_TARGET}" \
+    Sha256: "$sha" > "$D/posts/$1-$kind.state"
+  cp "$POST" "$D/posts/$1-$kind.md"
+  cp "$RECORD" "$D/posts/$1-$kind.review.md"
 }
 
 # _backend <name>: alpha's issue_source.backend.
@@ -290,9 +290,9 @@ _held() {
   [ -z "${3:-}" ] || printf '%-13s%s\n' Question: "$3" >> "$D/posts/$1-comment.state"
 }
 
-# _pq <QQ> <NN> [<option> [<text>]]: improve's record <QQ> about comment <NN>,
-# with every option a post's question can have; answered and done when an option
-# is given ((none) for a text alone).
+# _pq <QQ> <NN> [<option> [<text> [<kind>]]]: improve's record <QQ> about post <NN>,
+# a comment unless a kind is given, with every option a post's question can have;
+# answered and done when an option is given ((none) for a text alone).
 _pq() {
   local q="$D/questions/$1-improve.md"
   mkdir -p "$D/questions"
@@ -300,7 +300,7 @@ _pq() {
     # shellcheck disable=SC2016  # the backticks are the question's markdown
     printf '%s\n' '## Question' '' "Post $2: what now?" '' '## Impediment' '' 'It was held.' '' '## Options' '' \
       '- `recompose` (recommended) Rewrite it.' '- `release` Send it.' '- `resend` Send it once more.' \
-      '- `posted-by-hand` It is there.' '- `drop` Do not send it.' '' '## Evidence' '' "posts/$2-comment.md" \
+      '- `posted-by-hand` It is there.' '- `drop` Do not send it.' '' '## Evidence' '' "posts/$2-${5:-comment}.md" \
       > "$BATS_TEST_TMPDIR/pq.md"
     question_render "$BATS_TEST_TMPDIR/pq.md" alpha Issue-7 improve 5 r "4 scope" "$1" t > "$q" )
   [ -z "${3:-}" ] || _done "$q" "$3" "${4:-(none)}"

@@ -170,6 +170,8 @@ _POST_TMPD="$(mktemp -d "${TMPDIR:-/tmp}/post.XXXXXX")" \
 # The send form's text, copied once: the bytes hashed are the bytes staged. The
 # body an edit was made from is copied once like it; nothing for a comment.
 text_copy="$_POST_TMPD/text" sha="" base_copy="" base_sha=""
+# Header values that only --resume sets (_sidecar_lines).
+acted="" unconfirmed=""
 if (( ! resume )); then
   cp -- "$file" "$text_copy" || die "cannot copy $file"
   sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$text_copy")" \
@@ -193,6 +195,9 @@ _paths() {
   pending="$posts_dir/$nn-$kind.pending"
 }
 
+# _hash_is <file> <sha256>: 0 iff the staged <file> is there and has that hash.
+_hash_is() { [[ "$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$1" 2>/dev/null)" == "$2" ]]; }
+
 # _marked: 0 iff the post has a marker, a dangling link included.
 _marked() { [[ -e "$pending" || -L "$pending" ]]; }
 
@@ -208,8 +213,8 @@ _sc() { stuck_header_value "$sidecar" "$1"; }
 # post-unconfirmed: every later write keeps both.
 _sidecar_lines() {
   set -- State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha" \
-    Base-sha256 "$base_sha" Cause "$2" Question "$3" Acted "${acted:-}" \
-    Unconfirmed "${unconfirmed:-}" Url "$4"
+    Base-sha256 "$base_sha" Cause "$2" Question "$3" Acted "$acted" \
+    Unconfirmed "$unconfirmed" Url "$4"
   _SC_TEXT="$(
     while (( $# )); do
       if [[ -n "$2" ]]; then question_kv "$1" "$2"; printf '\n'; fi
@@ -401,7 +406,7 @@ _question_text() {
   local token="${1%% *}" id rec=" (recommended)" what
   what="was not sent: $token"
   [[ "$token" != post-unconfirmed ]] || what="may already be on the tracker, and no URL was recorded"
-  [[ "$token" != body-changed || -z "${unconfirmed:-}" ]] \
+  [[ "$token" != body-changed || -z "$unconfirmed" ]] \
     || what="was not sent again: $token; an earlier attempt was never confirmed, so the edit may already have been made"
   printf '## Question\n\nPost %s, %s, %s. What should be done with it?\n\n' \
     "$nn" "$a_post" "$what"
@@ -804,7 +809,7 @@ _act() {
     _say "$nn closed $st"
     exit 0
   fi
-  if [[ "$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$staged_text" 2>/dev/null)" != "$sha" ]]; then
+  if ! _hash_is "$staged_text" "$sha"; then
     question_unlock
     echo "post.sh: $staged_text is not the text that was reviewed; $noun $nn is not sent" >&2
     [[ "$cause" == post-unconfirmed ]] || cause="review-stale"
@@ -813,8 +818,7 @@ _act() {
   # The verb writes over a body that equals the base it is given, so that base
   # must be the one the edit was made from. The marker goes with this hold, so
   # that recompose can close the edit; unconfirmed keeps what it said.
-  if [[ -n "$staged_base" \
-        && "$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$staged_base" 2>/dev/null)" != "$base_sha" ]]; then
+  if [[ -n "$staged_base" ]] && ! _hash_is "$staged_base" "$base_sha"; then
     question_unlock
     echo "post.sh: $staged_base is not the base this edit was made from; edit $nn is not sent" >&2
     _hold_post base-damaged

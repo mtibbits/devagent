@@ -48,23 +48,15 @@ $(_ask_block 01)"
   [ "$(pg_patches)" -eq 1 ]
 }
 
-# _held_edit <NN> <cause> [<QQ>]: a held edit made by hand, with its staged copies.
+# _held_edit <NN> [<QQ>]: an edit held on names-hit, made by hand, with its staged
+# copies.
 _held_edit() {
   local p="$D/posts/$1-edit-body"
   post_edit_texts
-  mkdir -p "$D/posts"
-  printf '%-13s%s\n' State: held Step: improve Kind: edit-body Target: "$POST_TARGET" \
-    Sha256: "$("$PG" hash "$POST")" Base-sha256: "$("$PG" hash "$BASE")" Cause: "$2" > "$p.state"
-  [ -z "${3:-}" ] || printf '%-13s%s\n' Question: "$3" >> "$p.state"
-  cp "$POST" "$p.md"
-  cp "$RECORD" "$p.review.md"
+  _seed "$1" held "" "" edit-body
+  printf '%-13s%s\n' Base-sha256: "$("$PG" hash "$BASE")" Cause: names-hit >> "$p.state"
+  [ -z "${2:-}" ] || printf '%-13s%s\n' Question: "$2" >> "$p.state"
   cp "$BASE" "$p.base.md"
-}
-
-# _peq <the arguments of _pq>: _pq's record, about an edit.
-_peq() {
-  _pq "$@"
-  sed -i "s|^posts/$2-comment.md\$|posts/$2-edit-body.md|" "$(_eq "$1")"
 }
 
 @test "edit: a release over a changed body asks again and writes nothing" {
@@ -120,9 +112,9 @@ $(_ask_block 02)"
   local leg
   for leg in release recompose text; do
     post_reset
-    _named_held
+    _held_edit 01 01
+    if [ "$leg" = text ]; then _pq 01 01 "(none)" "I am not sure." edit-body; else _pq 01 01 "$leg" "" edit-body; fi
     _dead_marker 01 edit-body
-    if [ "$leg" = text ]; then _done "$(_eq 01)" "(none)" "I am not sure."; else _reply 01 "$leg"; fi
     _no_calls
     _resume
     _is 3 "01 held post-unconfirmed
@@ -201,8 +193,8 @@ $(_ask_block 01)"
   q="$(_eq 03)"
   for leg in deleted changed; do
     post_reset
-    _named_held
-    _reply 01 release
+    _held_edit 01 01
+    _pq 01 01 release "" edit-body
     _held 02 names-hit 02
     _pq 02 02 drop
     if [ "$leg" = deleted ]; then rm "$base"; else sed -i 's/old line/odd line/' "$base"; fi
@@ -266,8 +258,8 @@ $(_ask_block 02)"
   _seed 01 held
   printf '%-13s%s\n' Cause: 'names-hit hits=1 lines=3' Question: 01 >> "$D/posts/01-comment.state"
   _pq 01 01 release
-  _held_edit 02 names-hit 02
-  _peq 02 02
+  _held_edit 02 02
+  _pq 02 02 "" "" edit-body
   _resume
   _is 3 "01 held names-hit
 02 held names-hit
@@ -312,7 +304,7 @@ $D/posts/01-edit-body.review.md" ] || { cat "$args" >&2; false; }
   local how before sc="$D/posts/01-edit-body.state"
   for how in missing malformed; do
     post_reset
-    _held_edit 01 names-hit 05
+    _held_edit 01 05
     _held 02 names-hit 01
     _pq 01 02
     if [ "$how" = missing ]; then sed -i '/^Base-sha256:/d' "$sc"; else sed -i 's/^Base-sha256:.*/Base-sha256: frob/' "$sc"; fi
@@ -326,7 +318,7 @@ $D/posts/01-edit-body.review.md" ] || { cat "$args" >&2; false; }
 
 @test "edit: another step's edit is left alone" {
   local before
-  _held_edit 01 names-hit 01
+  _held_edit 01 01
   sed -i 's/^Step:.*/Step:        draft/' "$D/posts/01-edit-body.state"
   before="$(_snap)"
   _resume
@@ -337,8 +329,8 @@ $D/posts/01-edit-body.review.md" ] || { cat "$args" >&2; false; }
 
 @test "edit: the send form names --resume for a held edit" {
   local hint="run post.sh alpha Issue-7 --resume" sc="$D/posts/01-edit-body.state"
-  _held_edit 01 names-hit 01
-  _peq 01 01 release
+  _held_edit 01 01
+  _pq 01 01 release "" edit-body
   post_edit
   _is "$(pg_held)" "01 held names-hit"
   [[ "$stderr" == *"question 01 is answered; $hint to act on it"* ]] || { echo "$stderr" >&2; false; }
@@ -351,7 +343,7 @@ $D/posts/01-edit-body.review.md" ] || { cat "$args" >&2; false; }
     || { echo "$stderr" >&2; false; }
   # with no question, --resume asks one
   post_reset
-  _held_edit 01 names-hit
+  _held_edit 01
   post_edit
   _is "$(pg_held)" "01 held names-hit"
   [[ "$stderr" == *"edit 01 is held with no question; $hint to ask one"* ]] || { echo "$stderr" >&2; false; }
@@ -411,13 +403,9 @@ _staged() {
   _edit_other
   _staged "$OTHER" "$POST" 0 none
   _staged "$BASE" "$OTHER" 0 none
-  _reply 01 drop
-  _resume
+  sed -i 's/^State:.*/State:       dropped/' "$D/posts/01-edit-body.state"
   _staged "$BASE" "$POST" 0 "staged 01 dropped"
-  post_reset
-  _named_held
-  _reply 01 recompose
-  _resume
+  sed -i 's/^State:.*/State:       superseded/' "$D/posts/01-edit-body.state"
   _staged "$BASE" "$POST" 0 "superseded 01"
   # a live post beside a superseded one, whichever is newer
   sed 's/^State:.*/State:       posted/' "$D/posts/01-edit-body.state" > "$D/posts/02-edit-body.state"
@@ -462,7 +450,7 @@ _staged() {
   # the sidecar is another edit's, which does not make it less unreadable
   for key in State Sha256 Base-sha256; do
     post_reset
-    _held_edit 01 names-hit
+    _held_edit 01
     sed -i "/^$key:/d" "$sc"
     _staged "$POST" "$POST" 1 ""
     [[ "$stderr" == *"cannot tell: $sc has no usable $key"* ]] || { echo "$key: $stderr" >&2; false; }

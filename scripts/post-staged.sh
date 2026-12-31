@@ -35,8 +35,6 @@ source "$PLUGIN_ROOT/scripts/lib/io.sh"
 source "$PLUGIN_ROOT/scripts/lib/config.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
-# shellcheck source=/dev/null
-source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
 _usage() {
   echo 'post-staged.sh: usage: post-staged.sh <project> <issue> --base <base> --file <text>' >&2
@@ -64,36 +62,36 @@ devdoc="$(project_devdoc_dir "$project")" || exit 1
 issue_dir="${devdoc%/}/$issue"
 [[ -d "$issue_dir" ]] || _usage
 
-hex='^[0-9a-f]{64}$'
 # _hash <file>: the hash the sidecars hold.
 _hash() { bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$1"; }
 base_sha="$(_hash "$base")" || die "cannot tell: cannot hash $base"
 sha="$(_hash "$file")" || die "cannot tell: cannot hash $file"
 
-posts_dir="$issue_dir/posts"
-live="" live_state="" gone="" last="" last_state=""
+# _field <variable> <key> <ERE>: set <variable> to a header value of sidecar $f,
+# which must match.
+_field() {
+  local v
+  v="$(stuck_header_value "$f" "$2")" || die "cannot tell: cannot read $f"
+  [[ "$v" =~ $3 ]] || die "cannot tell: $f has no usable $2"
+  printf -v "$1" '%s' "$v"
+}
+
+posts_dir="$issue_dir/posts" hex='^[0-9a-f]{64}$'
+live="" live_state="" gone="" last="" last_state="" st="" s="" b=""
 if [[ -e "$posts_dir" || -L "$posts_dir" ]]; then
   # A glob over a directory that cannot be listed matches nothing.
   [[ -d "$posts_dir" && -r "$posts_dir" && -x "$posts_dir" ]] || die "cannot tell: cannot list $posts_dir"
-  for f in "$posts_dir"/*-edit-body.state; do
+  # By number, so the last match is the newest: one glob would list 100 before 99.
+  for f in "$posts_dir"/[0-9][0-9]-edit-body.state "$posts_dir"/[0-9][0-9][0-9]-edit-body.state \
+           "$posts_dir"/[0-9][0-9][0-9][0-9]-edit-body.state; do
     [[ -e "$f" || -L "$f" ]] || continue
-    n="${f##*/}"; n="${n%%-*}"
-    [[ "$n" =~ ^[0-9]{2,4}$ ]] || continue
     [[ -f "$f" && -r "$f" ]] || die "cannot tell: cannot read $f"
-    st="$(stuck_header_value "$f" State)" || die "cannot tell: cannot read $f"
-    s="$(stuck_header_value "$f" Sha256)" || die "cannot tell: cannot read $f"
-    b="$(stuck_header_value "$f" Base-sha256)" || die "cannot tell: cannot read $f"
-    [[ "$st" =~ ^[a-z][a-z-]*$ ]] || die "cannot tell: $f has no usable State"
-    [[ "$s" =~ $hex ]] || die "cannot tell: $f has no usable Sha256"
-    [[ "$b" =~ $hex ]] || die "cannot tell: $f has no usable Base-sha256"
-    # By number: the glob lists 100 before 99.
-    (( 10#$n <= 10#${last:-0} )) || last="$n" last_state="$st"
+    _field st State '^[a-z][a-z-]*$'
+    _field s Sha256 "$hex"
+    _field b Base-sha256 "$hex"
+    last="${f##*/}"; last="${last%%-*}" last_state="$st"
     [[ "$s" == "$sha" && "$b" == "$base_sha" ]] || continue
-    if [[ "$st" == superseded ]]; then
-      (( 10#$n <= 10#${gone:-0} )) || gone="$n"
-    elif (( 10#$n > 10#${live:-0} )); then
-      live="$n" live_state="$st"
-    fi
+    if [[ "$st" == superseded ]]; then gone="$last"; else live="$last" live_state="$st"; fi
   done
 fi
 
