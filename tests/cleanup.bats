@@ -957,10 +957,11 @@ _all_rows_done() {
 @test "#749: an index.lock at commit time leaves [~] and state; a re-run completes" {
     unset DEVAGENT_DEVDOC_LOCK_TOKEN
     _seed_context
-    g="$DEVAGENT_TMP/gate"; w="$(devdoc_git_gate_wrapper "$g")"; : > "$g/index-lock"
+    g="$DEVAGENT_TMP/gate"; w="$(devdoc_git_gate_wrapper "$g" commit 999)"
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=50 DEVAGENT_DEVDOC_INDEX_POLL_MS=10   # held past the bound (#1056)
     DEVAGENT_GIT="$w" run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -ne 0 ]
-    [[ "$output" == *"cleanup: devdoc commit failed - the cleanup step is left [~]"* ]]
+    [[ "$output" == *"cleanup: devdoc commit failed: git commit failed (another git process still holds "*".git/index.lock after 50 ms; "*" - the cleanup step is left [~]"* ]]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 '~' cleanup
     grep -q '^\[context\.Issue-1\]' "$(_state_file)"
     grep -q '^active_issue *= *"Issue-1"' "$(_state_file)"
@@ -987,6 +988,75 @@ _all_rows_done() {
     [ "$status" -eq 0 ]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
     ! grep -q '^\[context\.Issue-1\]' "$(_state_file)" || false
+}
+
+# _status_stub <word> — a DEVAGENT_GIT whose `status` fails, as git does on a bad index,
+# when an argument holds <word>; every other call is the real git.
+_status_stub() {
+    cat > "$DEVAGENT_TMP/status-stub" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" status "*"$1"*) echo "fatal: synthetic status failure" >&2; exit 128 ;; esac
+exec git "\$@"
+EOF
+    chmod +x "$DEVAGENT_TMP/status-stub"
+    printf '%s\n' "$DEVAGENT_TMP/status-stub"
+}
+
+# _assert_left_open_on_status — the last run left the close open, naming the failed probe.
+_assert_left_open_on_status() {
+    [ "$status" -ne 0 ]
+    grep -q 'cleanup_open: NOT closed - devdoc commit failed: git status failed' "$DEVDOC_DIR/Issue-1/checklist.md"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 '~' cleanup
+    grep -q '^\[context\.Issue-1\]' "$(_state_file)"
+    [ "$(git -C "$DEVDOC_DIR" rev-parse HEAD)" = "$before" ]
+    [ ! -e "$(devdoc_lock_test_path "$DEVDOC_DIR")" ]
+}
+
+@test "#1056 a corrupt devDoc index leaves the close open" {
+    unset DEVAGENT_DEVDOC_LOCK_TOKEN
+    _seed_context
+    before="$(git -C "$DEVDOC_DIR" rev-parse HEAD)"
+    printf 'garbage\n' > "$DEVDOC_DIR/.git/index"
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    _assert_left_open_on_status
+}
+
+@test "#1056 a failing WBS.md probe is an error, not an omission" {
+    unset DEVAGENT_DEVDOC_LOCK_TOKEN
+    _seed_context
+    before="$(git -C "$DEVDOC_DIR" rev-parse HEAD)"
+    w="$(_status_stub WBS.md)"
+    DEVAGENT_GIT="$w" run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    _assert_left_open_on_status
+    DEVAGENT_GIT="$w" run bash -c '
+        . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/devdoc-repo.sh"
+        devdoc_owned_pathspecs "$2" "$2/Issue-1"' _ "$DEVAGENT_ROOT" "$DEVDOC_DIR"
+    [ "$status" -eq 3 ]
+}
+
+@test "#1056 a failing probe of the owned paths leaves the close open" {
+    unset DEVAGENT_DEVDOC_LOCK_TOKEN
+    _seed_context
+    before="$(git -C "$DEVDOC_DIR" rev-parse HEAD)"
+    w="$(_status_stub Issue-1)"
+    DEVAGENT_GIT="$w" run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    _assert_left_open_on_status
+}
+
+@test "#1056 a briefly held index.lock does not fail the close" {
+    unset DEVAGENT_DEVDOC_LOCK_TOKEN
+    before="$(git -C "$DEVDOC_DIR" rev-parse HEAD)"
+    g="$DEVAGENT_TMP/gate"; w="$(devdoc_git_gate_wrapper "$g" commit 2)"
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+    DEVAGENT_GIT="$w" run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
+    [ "$(git -C "$DEVDOC_DIR" rev-list --count "$before"..HEAD)" -eq 1 ]
+    [ "$(git -C "$DEVDOC_DIR" log -1 --format='%an <%ae>|%s')" = "devagent <devagent@local>|devdoc: Issue-1 cleanup" ]
+    [[ "$(git -C "$DEVDOC_DIR" log -1 --format=%B)" != *Signed-off-by* ]]
+    run git -C "$DEVDOC_DIR" show --name-only --format= HEAD
+    [[ "$output" == *"Issue-1/checklist.md"* ]]
+    [ -z "$(printf '%s\n' "$output" | grep -v '^Issue-1/')" ]
 }
 
 @test "#749: a GC failure after the commit leaves [~] and the context" {

@@ -275,11 +275,12 @@ tracker.
 - FR-11: A project may supply its own checklist template; its steps run in
   file order, and the gating steps are found by name. {refines: SR-14}
 - FR-12: devagent records that one issue depends on another, refuses a
-  self-dependency or a cycle, and lists a project's dependency graph. Ship
-  warns about unmerged dependencies, and refuses on request. Either issue
-  may be named by a bare number, including one not yet pulled. A read-only
-  check says, by the merge step's own rule, whether each dependency of an
-  issue is satisfied, waiting or could not be read.
+  self-dependency or a cycle, and lists a project's dependency graph. Either
+  issue may be named by a bare number, including one not yet pulled. A
+  read-only check says, by the merge step's own rule, whether each dependency
+  of an issue is satisfied, waiting or could not be read. By the same rule,
+  ship warns about each recorded dependency that is not satisfied or could not
+  be read, and refuses on request.
   {refines: SR-1}
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a
@@ -458,8 +459,10 @@ tracker.
   which the check runs in full. {refines: SR-15}
 - FR-142: Before dispatching the preship verifier, devagent stops on evidence the verifier would fail and reports MR-body claims that differ from the branch, so the session can correct them; the preflight never passes the step. {refines: SR-18}
 - FR-39: Preship fails evidence from a platform the operator did not
-  declare, a suite that could not be run, and an evidence block whose lines
-  differ from the ones rebuilt from the newest record. {refines: SR-18}
+  declare, a suite that could not be run, an evidence block whose lines
+  differ from the ones rebuilt from the newest record, and an MR body that
+  leaves out the record's platform line when the record says its run did not
+  exercise file modes. {refines: SR-18}
 - FR-40: The ship step refuses while preship is unfinished or tracked files
   are modified; otherwise it pushes the branch from the issue's tree (its
   recorded worktree, else `source_dir`), so for a worktree issue, or a
@@ -544,8 +547,10 @@ tracker.
   the issue's context, parked and pulled entries; an archive failure does not
   stop it. Its devdoc commit carries only the paths
   the cleanup owns, reports the rest, and is serialised with every other
-  session's devdoc writes; a close whose lock or commit fails leaves the step
-  in progress with the issue's state kept, ready to re-run. With an `origin`,
+  session's devdoc writes; a close whose lock, `git status` or commit fails
+  leaves the step in progress with the issue's state kept, ready to re-run (an
+  `index.lock` another git process holds is first waited out within a short
+  bound, #1056). With an `origin`,
   it then syncs the devdoc repository with it (fetch, merge, push, #1148),
   merging WBS rows, ownership records and pothole entries by entry when only
   those conflict (#1365), and carrying commits it did not make; a failed or
@@ -672,7 +677,9 @@ tracker.
   work-breakdown roll-up and velocity with an estimate labelled as noisy,
   commits the report file alone only when the devdoc commit is permitted,
   and moves the pin, unless told not to, only after the report is committed
-  or needed no commit; a failed commit exits non-zero and leaves the pin.
+  or needed no commit; a failed `git status` or commit exits non-zero and
+  leaves the pin (an `index.lock` another git process holds is first waited
+  out within a short bound, #1056).
   {refines: SR-9}
 
 ### The portfolio
@@ -736,13 +743,16 @@ tracker.
   or malformed, or while the capture has an operator
   question that is not done,
   never files one capture twice, and, when permitted, commits the capture's
-  folder alone. {refines: SR-7}
+  folder alone. On GitHub and disk it links the new issue to the blockers in the
+  same repository, states the others in the body, records each link's state, and
+  can retry the links that failed. {refines: SR-7}
 - FR-81: devagent's one-pass capture command runs capture, scaffold,
   red-team, bounded revision and filing for one topic without asking in
   between. It halts before filing when a finding challenges the capture's
   premise or blocking findings survive the last revision, and when the leak
   gate holds a capture, asking one question per run when the cause is the
-  denylist. It never confirms past a closed gate, and ends with a manifest of each capture's outcome.
+  denylist. It never confirms past a closed gate, and ends with a manifest of each capture's
+  outcome, its dependency links included.
   {refines: SR-7}
 - FR-82: A capture whose content has landed moves to the captures archive
   with a ledger line, and is never deleted. {refines: SR-7}
@@ -1191,7 +1201,8 @@ Partly delivered. A requirement here that is not built yet starts with
 - EI-1: Issue-tracker backend contract (GitHub, GitLab, JIRA, a folder of
   issue files on disk, or a custom backend): devagent fetches an issue and
   its comments as fixed Markdown,
-  creates issues, moves an issue to a mapped stage, and reads its state,
+  creates issues, links an issue to its blockers (GitHub and disk), moves an
+  issue to a mapped stage, and reads its state,
   comments, change events and the account its credential belongs to. It
   reads success, usage error, auth failure, not found, malformed response and
   not implemented as distinct exit codes.

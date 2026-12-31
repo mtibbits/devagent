@@ -9,11 +9,9 @@
 # friendly and editable by hand. We parse with awk to avoid a Python dep.
 #
 # #78: self-source paths/io/config (DEVAGENT_ROOT from BASH_SOURCE, the #81
-# template_resolve.sh precedent) so this lib's path resolver works no matter how
-# the caller is wired: scripts/depends.sh sources this file first, and without this
-# `config_get_project_field`/`die` would be undefined and devdoc resolution would
-# silently fall back to $HOME/devdoc (Catalog B2 = A1). All three are safe to
-# source multiple times.
+# template_resolve.sh precedent) so this lib works no matter how the caller is
+# wired: scripts/depends.sh sources this file first, and without this its config
+# reads and `die` would be undefined. All three are safe to source multiple times.
 : "${DEVAGENT_ROOT:=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/paths.sh"
@@ -94,8 +92,9 @@ _depends_set() {
 }
 
 # depends_decide <project> <issue> [first-unknown] (#1092): is each dependency <issue>
-# records satisfied? The one decision behind the merge step's rule 7 (mergemr.sh) and
-# `depends.sh check`. For each dependency the first source that answers decides: (1) its
+# records satisfied? The one decision behind the merge step's rule 7 (mergemr.sh),
+# `depends.sh check` and ship's preflight (depends_ship_preflight, #828). For each
+# dependency the first source that answers decides: (1) its
 # recorded PR (mr-state), (2) its linked PRs (one issue-mrs call per tracker repo; a
 # GitHub tracker only, as issue-mrs reads GitHub issue numbers), (3) its tracker issue
 # (state-class). Sets:
@@ -111,9 +110,11 @@ _depends_set() {
 # Only the github code backend is decided (as rule 7): on any other every dependency is
 # unknown. An issue with no dependencies reads no config and no backend.
 #
-# A setter: call it bare, never in $(...), an `if` or left of `||`. It returns 0 (another
-# mode word dies), prints nothing and writes nothing. Needs lib/ci.sh, lib/state.sh and lib/transition.sh at
-# call time; this file does not source them, since ship.sh needs only the graph.
+# A setter: call it bare, never in $(...), an `if` or left of `||` (ship.sh's `if` around
+# depends_ship_preflight is the one exception; that function's header says why). It
+# returns 0 (another mode word dies), prints nothing and writes nothing. Needs lib/ci.sh,
+# lib/state.sh and lib/transition.sh at call time; this file does not source them: every
+# caller has them loaded, and listing or recording dependencies does not need them.
 # shellcheck disable=SC2034  # the DEPS_* globals are the return channel
 depends_decide() {
   local project="$1" issue="$2" first="${3:-}"
@@ -402,45 +403,43 @@ _depends_graph_render() {
   done
 }
 
-# depends_issue_is_merged <project> <issue> → exit 0 iff merged.
+# depends_ship_preflight <project> <issue> <strict> (#828): ship's report on the
+# dependencies <issue> records. Silent, returning 0, when depends_decide finds each one
+# satisfied or none is recorded. Otherwise it names each other dependency with its reason:
+#   strict=0 → a WARNING on stdout, returns 0
+#   strict=1 → a refusal on stderr, returns 1
+# A read that failed is reported as that, never taken for satisfied; so is a dependency
+# file depends_list cannot be trusted on (depends_graph_problem), where nothing is asked.
+# Needs what depends_decide needs: lib/ci.sh, lib/state.sh and lib/transition.sh.
 #
-# v1 stub: presence of <issue-dir>/.merged marker file means merged.
-# A later phase (sync) will replace this with a state/<project>.toml lookup
-# of mr_url + code/<backend>.sh mr-state. Keeping it stubbed here means
-# Phase 9 doesn't take a hard dep on backend wiring being live.
-depends_issue_is_merged() {
-  local project="$1" issue="$2"
-  local devdoc
-  devdoc="$(project_devdoc_dir "${project}")"
-  [ -f "${devdoc}/${issue}/.merged" ]
-}
-
-# #246: the devdoc-dir resolver moved to the public config.sh:project_devdoc_dir
-# (config.sh is sourced above). The former private _depends_devdoc_dir is gone —
-# entry points (grep.sh, history.sh) and this library now share one public path.
-
-# depends_ship_preflight <project> <issue> <strict>
-#   strict=0 → warn-only, exit 0
-#   strict=1 → block on any unmerged dep, exit 1
+# ship.sh calls this in an `if`, which turns errexit off in depends_decide too. That is
+# wanted: an unexpected failure must not end a ship that was only to be warned. So a status
+# that was never set is reported, and so is a decision on another list than the one read
+# here (a depends_list that failed inside depends_decide leaves it an empty one).
 depends_ship_preflight() {
-  local project="$1" issue="$2" strict="${3:-0}"
-  local deps dep open_deps=""
-  deps="$(depends_list "${project}" "${issue}")"
-  for dep in ${deps}; do
-    [ -z "${dep}" ] && continue
-    if ! depends_issue_is_merged "${project}" "${dep}"; then
-      open_deps="${open_deps} ${dep}"
+  local project="$1" issue="$2" strict="${3:-0}" what dep list
+  local -a want=()
+  what="$(depends_graph_problem "$project" "$issue")"
+  if [ -z "$what" ]; then
+    # "(unread)" is never an issue id, so it matches no decided list. The here-string can
+    # fail too: before bash 5.1 it needs a temp file, and depends_decide's fails with it.
+    { list="$(depends_list "$project" "$issue")" && read -ra want <<<"$list"; } || want=("(unread)")
+    depends_decide "$project" "$issue"
+    if [ "${want[*]-}" != "${DEPS_ORDER[*]-}" ]; then
+      what="cannot read the dependencies of $issue in $(depends_state_file "$project")"
+    else
+      for dep in "${DEPS_ORDER[@]}"; do
+        [ "${DEPS_STATUS[$dep]:-}" != satisfied ] || continue
+        what+="${what:+; }$dep (${DEPS_REASON[$dep]:-undecided})"
+      done
+      [ -n "$what" ] || return 0
+      what="unsatisfied dependencies: $what"
     fi
-  done
-  if [ -z "${open_deps}" ]; then
-    return 0
   fi
-  if [ "${strict}" = "1" ]; then
-    printf 'depends: blocking ship of %s — open dependencies:%s\n' \
-      "${issue}" "${open_deps}" >&2
+  if [ "$strict" = 1 ]; then
+    printf 'depends: blocking ship of %s — %s\n' "$issue" "$what" >&2
     return 1
   fi
-  printf 'WARNING: %s has unmerged dependencies:%s (use --strict-deps to block)\n' \
-    "${issue}" "${open_deps}"
+  printf 'WARNING: %s: %s (use --strict-deps to block)\n' "$issue" "$what"
   return 0
 }

@@ -147,6 +147,7 @@ _mid_merge() {
 }
 
 @test "devdoc_commit_dir: a held index.lock warns git add failed and leaves the lock file" {
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=0                     # one attempt: the refusal is the subject (#1056)
     before="$(_count "$DEVDOC_REPO")"
     touch "$DEVDOC_REPO/.git/index.lock"
     _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
@@ -155,6 +156,45 @@ _mid_merge() {
     [[ "$stderr" == *"devdoc commit of $F skipped - git add failed; commit it by hand: git -C"* ]]
     [ -e "$DEVDOC_REPO/.git/index.lock" ]
     [ "$(_count "$DEVDOC_REPO")" -eq "$before" ]
+    [ ! -e "$LP" ]
+}
+
+@test "#1056 devdoc_commit_dir says not to remove a lock held past the bound" {
+    touch "$DEVDOC_REPO/.git/index.lock"
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=50 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+    _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
+    [ "$status" -eq 1 ]
+    # git's own replayed text says to remove the file; an agent must read this too
+    [[ "$stderr" == *".git/index.lock after 50 ms; do not remove it while a git process is running"* ]]
+    [ "$(printf '%s\n' "$stderr" | grep -c WARNING)" -eq 1 ]
+    [ -e "$DEVDOC_REPO/.git/index.lock" ]
+}
+
+@test "#1056 devdoc_commit_dir skips when a merge starts after its own check" {
+    printf '#!/usr/bin/env bash\ncase " $* " in *" status "*) git -C %q rev-parse HEAD > %q ;; esac\nexec git "$@"\n' \
+        "$DEVDOC_REPO" "$DEVDOC_REPO/.git/MERGE_HEAD" > "$DEVAGENT_TMP/midgit"
+    chmod +x "$DEVAGENT_TMP/midgit"
+    before="$(_count "$DEVDOC_REPO")"
+    DEVAGENT_GIT="$DEVAGENT_TMP/midgit" _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"devdoc commit of $F skipped - devdoc repository mid-merge; "* ]]
+    [ "$(printf '%s\n' "$stderr" | grep -c WARNING)" -eq 1 ]
+    [ "$(_count "$DEVDOC_REPO")" -eq "$before" ]
+    [ -z "$(git -C "$DEVDOC_REPO" diff --cached --name-only -- testproj)" ]
+    [ ! -e "$LP" ]
+}
+
+@test "#1056 devdoc_commit_dir waits out a held index.lock" {
+    DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$DEVAGENT_TMP/gate" add 2)"; export DEVAGENT_GIT
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+    before="$(_count "$DEVDOC_REPO")"
+    _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [[ "$stderr" != *WARNING* ]]
+    [ "$(_count "$DEVDOC_REPO")" -eq $((before + 1)) ]
+    _all_under testproj/Captures/s1/
     [ ! -e "$LP" ]
 }
 
@@ -199,6 +239,7 @@ _mid_merge() {
 }
 
 @test "devdoc_commit_dir: the printed hand command commits the folder alone" {
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=0
     SUBJ="devdoc: it's s1"
     touch "$DEVDOC_REPO/.git/index.lock"
     _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"

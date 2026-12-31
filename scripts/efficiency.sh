@@ -107,20 +107,23 @@ if [[ -n "$close_file" ]]; then
   # One EXIT handler: release the lock, and while armed (from setting the status until the commit
   # completes) restore the path's index entry, put the header back to open and exit non-zero.
   # A forced kill skips it; commands/efficiency.md gives the hand commit.
-  _eff_armed=0 _eff_added=0 rel=""
+  _eff_armed=0 rel=""
   # shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap
   _eff_exit() {
-    local rc=$?
+    local rc=$? staged=0
     trap - EXIT
+    # devdoc_commit_paths names the last git step it started and does not clear it: only an
+    # add or a commit can have touched the index (a failed or cut-short status never does).
+    case "$DEVDOC_COMMIT_AT" in add|commit) staged=1 ;; esac
     # bash acts on INT or TERM only after the foreground git returns: if the commit landed, HEAD
     # already holds the closed review, and reopening it would undo a recorded close.
-    if [[ "$_eff_armed" -eq 1 && "$_eff_added" -eq 1 ]] \
+    if [[ "$_eff_armed" -eq 1 && "$staged" -eq 1 ]] \
       && "$DEVAGENT_GIT" -C "$devdoc_dir" cat-file -e "HEAD:./$rel" 2>/dev/null \
       && "$DEVAGENT_GIT" -C "$devdoc_dir" diff --quiet HEAD -- "$rel" 2>/dev/null; then
       _eff_armed=0
     fi
     if [[ "$_eff_armed" -eq 1 ]]; then
-      if [[ "$_eff_added" -eq 1 ]]; then
+      if [[ "$staged" -eq 1 ]]; then
         # HEAD:./ resolves from devdoc_dir; a bare HEAD:<rel> reads from the repository root,
         # which differs when devdoc_dir is a subfolder (and would unstage a tracked review as a deletion).
         if "$DEVAGENT_GIT" -C "$devdoc_dir" cat-file -e "HEAD:./$rel" 2>/dev/null; then
@@ -160,7 +163,6 @@ if [[ -n "$close_file" ]]; then
       exit 0 ;;
     *) die "devdoc has a .git entry but git cannot read it; nothing committed, review left open" ;;
   esac
-  # #1056's shared devDoc-commit helper replaces the lines from here to the commit, once it lands.
   lk=0
   devdoc_lock_acquire "$devdoc_dir" - "/devagent:efficiency $project --close $close_file" || lk=$?
   case "$lk" in
@@ -181,27 +183,22 @@ if [[ -n "$close_file" ]]; then
   fi
   _eff_armed=1
   python3 "$LIB" close --devdoc "$devdoc_dir" --file "$close_file" >/dev/null
-  # add AND commit name the review only: a pathspec-less commit would also take whatever
-  # another session staged in the shared devDoc repository. A failed status is a failure,
-  # not "nothing to commit".
-  st="$(devdoc_git_ro -C "$devdoc_dir" status --porcelain -- "$rel")" \
-    || die "git status failed; nothing committed, review reopened"
-  if [[ -n "$st" ]]; then
-    _eff_added=1
-    "$DEVAGENT_GIT" -C "$devdoc_dir" add -- "$rel" \
-      || die "git add failed; nothing committed, review reopened"
-    name="${rel#EfficiencyReviews/}"
-    "$DEVAGENT_GIT" -C "$devdoc_dir" commit -q -s -m "efficiency($project): ${name%.md}" -- "$rel" \
-      || die "git commit failed; nothing committed, review reopened"
-    _eff_armed=0
-    echo "closed: $abs"
-    echo "committed: $rel"
-    exit 0
-  fi
-  # Nothing to stage: HEAD already holds this closed review (status set, ignore refused above).
+  # The review alone, through the shared devDoc commit (#1056).
+  name="${rel#EfficiencyReviews/}"
+  crc=0
+  devdoc_commit_paths "$devdoc_dir" -q -s -m "efficiency($project): ${name%.md}" -- "$rel" || crc=$?
+  # git's own text, replayed above, says to remove the lock file: say when not to.
+  [[ -z "$DEVDOC_INDEX_LOCK" ]] || info "$DEVDOC_COMMIT_WHY"
+  case "$crc" in
+    0) done_as="committed" ;;
+    # HEAD already holds this closed review (status set, ignore refused above).
+    2) done_as="already committed" ;;
+    3) die "devDoc is mid-merge; nothing committed, review reopened" ;;   # it began after the guard
+    *) die "git $DEVDOC_COMMIT_AT failed; nothing committed, review reopened" ;;
+  esac
   _eff_armed=0
   echo "closed: $abs"
-  echo "already committed: $rel"
+  echo "$done_as: $rel"
   exit 0
 fi
 

@@ -108,8 +108,12 @@ suite_jobs       = 1                           # bats test files run N at a time
                                                # modes=posix: the chmod probe found no no-op (it
                                                # fails open), not proof that modes work.
                                                # Declared or not, mr.md's Evidence block must
-                                               # carry the artifact's platform: line, or drop it:
-                                               # an unfilled template line fails preship.
+                                               # not hold an unfilled template platform: line.
+                                               # While nothing is declared it may leave the line
+                                               # out, with one exception (#697): a run whose
+                                               # file_modes: line starts no-op or (unknown) makes
+                                               # the platform: line mandatory, and an mr.md with no
+                                               # Evidence block then fails.
                                                # (tests/suite-platform.bats runs the example
                                                # line as written.)
 # efficiency_review_every = 10                 # optional (#1169): cleanup prints "efficiency
@@ -1019,7 +1023,7 @@ maps to, after any `github_labels` / `gitlab_labels` or environment
 override. There is no default label. A
 backend without it exits 78 (or 2, unknown verb), and `wbs update` then
 uses local checklists. `state-class` is the same class for one issue, plus
-its state reason (e.g. `completed` or `not planned`; `-` for none); the merge step and
+its state reason (e.g. `completed` or `not planned`; `-` for none); the merge step, ship and
 `/devagent:depends check` read it to decide whether a dependency is done. `issue-list` is what `wbs init --from-tracker`
 reads to build a new `WBS.md` from the tracker history, and what
 `wbs init --merge` reads to add the issues an existing one lacks; without

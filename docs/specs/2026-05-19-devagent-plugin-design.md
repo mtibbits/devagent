@@ -724,8 +724,28 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   `DEVAGENT_DEVDOC_LOCK_DEADLINE` (epoch seconds, now + the bound, or an
   earlier one already set) before its first lock section. Every acquire in
   that run and its children gives up at the earlier of its own bound and that
-  deadline, always after at least one attempt, so the run's waits total at
-  most the bound and stay under a caller's 120 s command timeout.
+  deadline, always after at least one attempt, so the run's waits for this lock
+  total at most the bound and stay under a caller's 120 s command timeout.
+- **Index lock (#1056).** Any git process (an IDE, a hand command) can hold the
+  repository's own `index.lock` for a moment, and does not take the devDoc lock.
+  A devDoc `git add`, `git commit` or `git rm --cached` that fails on it, and the
+  sync's move, is repeated every 0.2 s for up to `DEVAGENT_DEVDOC_INDEX_WAIT_MS`
+  milliseconds (`^[0-9]{1,5}$`, default 3000, `0` = one attempt; any other value
+  warns once and uses 3000). `DEVAGENT_DEVDOC_INDEX_POLL_MS` (same form, default
+  200) is that pause, a test seam that `scripts/lib/devdoc-repo.sh` reads on every
+  run; the last pause is cut to the time left. The clock starts at the first such
+  failure. Only git's `'<path>index.lock': File exists` is repeated, read from its
+  stderr under `LC_ALL=C`, which a devDoc commit hook sees too: a `Permission
+  denied`, a failing hook or anything else is reported at once. The wait happens
+  under the devDoc lock, which is why it is short, and the shared deadline above
+  does not cap it. An `index.lock` is never removed;
+  past the bound the failure names it. `statusreport`, `efficiency --close`,
+  filing, ship and step 21's sync wait at most one bound each; a close, at most
+  four (two register layers, its own commit, the sync's hold). The sync's hold
+  has one clock for its pre-check and its move, so the move may get no retry.
+  A move that git refuses over another process's merge or cherry-pick, or over
+  unmerged entries, is not undone: git wrote nothing, and the undo would reset
+  that conflict's index entries.
 - **Remedy.** The give-up message names the path and the holder and prints the
   stale-lock removal `rm -f '<path>/holder' && rmdir '<path>'`, to run only when
   no devagent run started at the recorded time is still running on that host,
@@ -748,9 +768,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   in microseconds, lock waits excluded, and no call starts with under 1 s left
   (`timeout 0` means no bound). `bounded_call`'s 5 s kill grace makes the worst
   case the knob plus 5 s (whole seconds under bash < 5). A close's bounded parts
-  then stay inside its 120 s command timeout: 60 s of lock waits plus 35 s of
-  sync, leaving 25 s for the WBS reconcile's tracker calls, which are not
-  bounded. This variable is defined here and in `commands/cleanup.md`; it also
+  then stay inside its 120 s command timeout: 60 s of lock waits, 35 s of
+  sync and up to 12 s of index-lock waits, leaving 13 s for the WBS reconcile's
+  tracker calls, which are not bounded. This variable is defined here and in `commands/cleanup.md`; it also
   bounds step 21's sync, as a budget of its own (`commands/updatewbs.md`).
 - **Step-21 sync (#1149).** `wbs update` (step 21, and a hand-run
   `/devagent:wbs update`; never cleanup's own reconcile) runs the same
@@ -842,8 +862,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
 - **Per-step commits (#1055).** Each devDoc path is committed by the step
   after which it stops changing often:
   - filing (`capture/file.sh`): `Captures/<slug>/`, after `filed.toml` is
-    written and the URL is on stdout, subject `devdoc: file <slug> as
-    <repo>#<issue_num>`;
+    written, the URL is on stdout and the last link is tried (#1390), subject
+    `devdoc: file <slug> as <repo>#<issue_num>`; `--links-only` commits it again
+    as `devdoc: links of <slug> (<repo>#<issue_num>)`;
   - ship (`ship.sh`): the issue folder, after its row, its log line and the
     URL, and on the zero-diff skip too, subject `devdoc: <issue> ship`;
   - cleanup: the issue folder again, plus a changed `WBS.md`;
@@ -851,8 +872,10 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   - efficiency: its review, by pathspec under the lock (`--close`, #1168);
   - the register drain: the pothole register layers.
 
-  Every commit runs under this lock and is pathspec-scoped to its own paths,
-  so another session's staged or dirty paths stay as they were. Filing and
+  Every commit goes through `devdoc_commit_paths` (#1056), runs under this lock
+  and is pathspec-scoped to its own paths, so another session's staged or dirty
+  paths stay as they were. A `git status` that fails there is a failure of the
+  commit, never "nothing to commit". Filing and
   ship commit as `devagent <devagent@local>` with no sign-off, through
   `devdoc_commit_dir`, under cleanup's gate (`commit_devdoc = true`, read
   through `permission_value`, and the devDoc in git; outside git is a silent
@@ -993,7 +1016,7 @@ Captures/2026-05-19-corn-planting/
 ├── redteam.md                           # populated by /devagent:redissue; its Reviewed-sha256: line by stamp-review.sh (#968)
 ├── .review-hash                         # #968: from a redissue run's start to its stamp (a filing removes a leftover): the hashes of the draft and of the redteam.md found there
 ├── gate.log                             # #968: the leak gate's verdicts, and each --yes override, one line each, per filing run
-├── filed.toml                           # populated by /devagent:file: issue_num, url
+├── filed.toml                           # populated by /devagent:file: issue_num, url; [blocked_by]: one `"<N>" = "<state>"` line per native link (#1390)
 ├── tiers.toml                           # #1101 model-tier proposal (thinking/checking); /devagent:file labels departures
 ├── STUCK                                # #965: an operator question about the draft, raised unattended (§5.3); one at a time
 ├── questions/                           # #965: the capture's question records (<NN>-<name>.md), its .performed-<NN>-grant markers and .lock
@@ -2251,7 +2274,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:capture epic <text>` | script + skill | Force-type to epic |
 | `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts, each with its Dependencies block filled (#1105) |
 | `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968); on every tier it checks the draft's Dependencies block, and from Standard up each `Blocked by` entry on its tracker (#1105) |
-| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
+| `/devagent:file <capture-slug> [origin\|fork]`, `/devagent:file --links-only <capture-slug>` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
 | `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
@@ -2277,7 +2300,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); while redmr is pending its findings wait for redmr's joint pass (#669, `review-wave.sh mode` and `wait`: no commit, suite run or stamp at step 15 save before a cap hold); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL) + **owed checks gated** (#911, verification 6: an operator check still owed with no line under `## Merge gates` FAILs, as an unreadable gate does; an open gate passes; `record` does not ask for the section, so a report without it is still recorded as a pass); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**); #1062: `record` refuses unless this run left a `preship.md` that ends with a PASS verdict |
-| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064); each fork-first pre-flight fetch is bounded by `DEVAGENT_FETCH_TIMEOUT`, and a failed one warns (#843) |
+| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. First it warns about each recorded dependency that `depends_decide` does not find satisfied, or about a dependency file it cannot read; `--strict-deps` stops there with exit 2; each of these reads is bounded by `DEVAGENT_MERGEMR_READ_SECS` (20 s) (#828). On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064); each fork-first pre-flight fetch is bounded by `DEVAGENT_FETCH_TIMEOUT`, and a failed one warns (#843) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI and stops on a closed, unmerged MR (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064); the pre-flight base fetch is bounded by `DEVAGENT_FETCH_TIMEOUT`, and a failed one warns (#843) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); a head that lacks the default branch's current tip stops at rule 14 (#1077), as a conflict does; otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; waits `[?]` (rule `gate`, #911, between rules 7 and 8, whatever `merge_mr` says) while `mr.md` has an open or unreadable line under `## Merge gates` or an unclosed comment or fence, and turns an armed auto-merge off first when it may merge; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
@@ -2419,7 +2442,7 @@ omits.
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; shows each private pothole layer's triggers and bytes against its ceiling (#1359); its only state change is clearing the hook stamps (§8.1) |
-| `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps. A bare number with no local dir names the default source's issue (#1098) |
+| `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `ship` warns about each dependency not satisfied (#828). A bare number with no local dir names the default source's issue (#1098) |
 | `/devagent:depends check <issue> [--origin\|--fork]` | Read-only (#1092): one `<dep><TAB><status><TAB><reason>` row per recorded dependency, `satisfied`, `waiting` or `unknown`, decided by the function mergemr's rule 7 uses (`depends_decide`). Exits 0 when every row is `satisfied` or there are none, else 3. The one form that runs the trust check, since it calls the tracker. Rows, reasons and the other exits: `commands/depends.md` |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
@@ -2570,9 +2593,41 @@ permission gate, for every target, a disk target included, and with or without
 
     file.sh: capture <slug> was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue <slug>
 
-A refusal creates nothing and leaves no `.pending` and no `gate.log`. What is
-filed is `draft.md` as it stands. `scripts/capture/deps.sh check --slug <slug>`
+A refusal creates nothing and leaves no `.pending` and no `gate.log`.
+`scripts/capture/deps.sh check --slug <slug>`
 runs the same check without filing, for the capture skill and the red-team.
+
+**Native links (#1390).** A `Blocked by:` entry becomes a native blocked-by link
+of the new issue when all of this holds: it names an issue of the very repo filed
+to; the backend is `github` or disk; no trust policy is on the host, in scope or
+not; and, on GitHub, `viewer-permission` (§9.1) answers `TRIAGE`, `WRITE`,
+`MAINTAIN` or `ADMIN`. The permission is read once, after the gates, and only when
+an entry could use it. Any other answer, or none, keeps every entry as text and
+prints one of
+
+    file.sh: links: the account's permission on <repo> is <WORD>, so every dependency stays as text
+    file.sh: links: the account's permission on <repo> could not be read, so every dependency stays as text
+
+What is filed is `draft.md` with its block rewritten, from a temporary file;
+`draft.md` itself never changes, and a draft with no block, or with
+`Blocked by: none` alone, is filed as it stands:
+
+- the entries that get no link stay, as `Blocked by (not linked): <ref>, <ref>`,
+  each as written; with none left the section goes;
+- the `Not blocking:` lines move to the end of `## Related` or
+  `## Relationships`, or to a new `## Related`.
+
+After the create, in this order: `filed.toml`, with every link `pending` under
+`[blocked_by]`; `.pending` removed; the URL on stdout; one `link-blocked-by` call
+per link, in draft order, each state saved before the next call; the devDoc
+commit. A kill at any point leaves the unfinished links `pending`. The states are
+a closed set: `pending`, `linked`, `failed (exit <n>)`,
+`refused (permission denied)` and `refused (unsupported)`. Each link prints one
+`file.sh: link #<N>: <state>` line on stderr, with the remedy when it is not
+`linked`. A link never changes the exit: the issue is filed.
+
+No verb is ever given the repo part of a reference: a link call gets the repo
+filed to, the new issue's number and the entry's number.
 
 **The leak gate on a filing (#968).** After those checks, the
 permission gate and the repo, title and backend checks, and before the label
@@ -2616,8 +2671,28 @@ only when someone publishes it from the disk folder, and
 an issue published from there later was never checked at filing. A `disk.sh` in
 another backends directory is gated like any tracker.
 
+The gate reads `draft.md`, and the body filed is made from it (#1390): the body
+adds only the fixed words `Blocked by (not linked):` and `## Related`, so it
+says nothing the gate has not read.
+
 An edit made to `draft.md` between the checks and the `create` call is not seen
 (accepted).
+
+**Retrying links (#1390).** `file.sh --links-only --slug <slug> [--yes]` writes
+the links that `filed.toml` holds as `pending` or `failed`, in this order: usage
+(exit 2; `--target` and `--refile` are refused); any trust policy on the host
+(exit 9, before a tracker call); `filed.toml` read and checked (exit 3); nothing
+left to write (exit 0, whatever the gate says); the backend and, for disk, the
+folder from the owning project's config by the recorded `target` (exit 3);
+`push_mr` or `--yes`, skipped for the plugin's own `disk.sh` (exit 4); the
+writes; the devDoc commit; exit 0, or 3 when a link is still open. It never opens
+`draft.md`, and no draft, question, tier, block or leak check runs, because it
+sends recorded issue numbers alone. A `.pending` marker beside `filed.toml` gives
+a warning, and the links of the recorded issue are retried. Filing a filed capture
+again without `--refile` exits 3 as before; while links are `pending` or `failed`,
+its line names them and `/devagent:file --links-only <slug>`, not `--refile`. A
+link whose cause lasts stays `failed`: once the dependency is on the issue as
+text, deleting the entry's line under `[blocked_by]` settles it.
 
 **The devDoc not-pushed line (#1148).** After the project blocks (`--all`: after
 every block; `<project>`: after its own), `/devagent:status` prints one line for
@@ -2786,7 +2861,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   later re-reads the PR. mergetoall (19) holds on pending CI before mergemr
   runs, so an `--auto` chain reaches mergemr only with mergetoall `[-]` or
   CI green. Knobs: `DEVAGENT_MERGEMR_READ_SECS` (20 s, each PR or dependency
-  read, `depends.sh check`'s included, and rule 14's behind read, #1077) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
+  read, `depends.sh check`'s and ship's included, and rule 14's behind read, #1077) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
   `DEVAGENT_MERGEMR_FETCH_SECS` (20 s) bounds rule 14's base fetch (#1125);
   `DEVAGENT_REBASELINE_FETCH_SECS` (20 s) bounds `rebaseline.sh`'s base fetch
   and `preship-verified-head.sh forward`'s.
@@ -4528,7 +4603,8 @@ an artifact when each pair appears in the artifact's `platform:` line. The key i
 and a value that is not an array of single-line strings, an empty array, or an invalid
 entry dies before anything is decided.
 - No declaration: a stamped artifact passes as `[platform=undeclared: <line>]`, an
-  unstamped one (every pre-#654 artifact) as `[platform=unstamped]`. Nothing else changes.
+  unstamped one (every pre-#654 artifact) as `[platform=unstamped]`. Nothing else
+  changes, except for a run that did not exercise file modes (#697, below).
 - A declaration: a matching artifact passes as `[platform=checked: <line> — matches
   evidence_platforms '<entry>']`; an artifact with no `platform:` line fails; one matching
   no entry fails `PLATFORM UNATTESTED` unless the caller passes a per-run
@@ -4542,10 +4618,14 @@ entry dies before anything is decided.
   whole from the artifact. preship-evidence compares it with the artifact's line byte
   for byte, declared or not: a mismatch fails naming the exact line, an Evidence
   line with no artifact line fails, and so do two or more Evidence `platform:` lines
-  (exactly one may stand). An Evidence block without the line is unchecked while
-  nothing is declared; under a declaration it fails, acknowledged or not, naming the
-  line to paste. The template's placeholder therefore fails preship until
-  evidence-stamp.sh fills it; the stamper refuses an artifact with no line (#894).
+  (exactly one may stand). An Evidence block without the line passes while nothing is
+  declared, with one exception (#697): a run whose `file_modes:` line starts `no-op` or
+  `(unknown)` makes the `platform:` line mandatory, and an `mr.md` with no Evidence block
+  then fails. The trigger is the `file_modes:` line, never `modes=`, so a tree with no
+  suite (`file_modes: (none)`) needs no line. Under a declaration a block without the
+  line always fails, acknowledged or not, naming the line to paste. The template's
+  placeholder therefore fails preship until evidence-stamp.sh fills it; the stamper
+  refuses an artifact with no line (#894).
 - The MR body carries the step-13 analyzer stamps too (#677; not a rung, so no PASS-line
   verdict). A step-13 artifact is an `analysis/*.txt` whose basename matches
   `^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$` exactly, and
@@ -4581,8 +4661,10 @@ entry dies before anything is decided.
   that exit fails whenever an artifact exists, because an `mr.md` with no Evidence block
   carries no `platform:` line either; it no longer warns and passes. It reports the
   missing block first, then the rung's failures, and offers no `--attest-platform`
-  there, because an acknowledgment cannot clear a missing block. With no artifact at all
-  it still warns.
+  there, because an acknowledgment cannot clear a missing block. With nothing declared,
+  a run that did not exercise file modes fails there too (#697): the missing block is
+  reported first, with the `platform:` line it has to carry. With no artifact at all it
+  still warns.
 
 Stated blind spot: the line is a claim the artifact makes; a hand-written artifact can
 carry any well-formed `platform:` line. `scripts/lib/_toml.py get-list` now refuses (rc 3)
@@ -5815,8 +5897,10 @@ in the rest of §8. One exception: with any policy on the host, in scope or
 not, `capture/file.sh` files through the backend and repo configured for the
 project that owns `DEVAGENT_DEVDOC_DIR` (the project its scope was decided
 for), ignoring the `DEVAGENT_ISSUE_BACKEND*` and `DEVAGENT_REPO_*`
-environment, so an unscoped devdoc cannot file onto a scoped repo. With no
-policy and `DEVAGENT_ISSUE_BACKEND` unset, `capture/file.sh` takes the backend
+environment, so an unscoped devdoc cannot file onto a scoped repo. With any
+policy on the host it also writes no blocked-by link: every dependency is filed
+as text, and `--links-only` is refused (exit 9, `links-under-policy`; #1390).
+With no policy and `DEVAGENT_ISSUE_BACKEND` unset, `capture/file.sh` takes the backend
 from that same project's config, for every backend, and fills in each repo
 variable and the backend dir that the environment leaves unset; an exported
 value wins (#1009).
@@ -6441,6 +6525,8 @@ post-comment <repo> <num> --project <name> (--issue <issue-dir-name> | --capture
 issue-body   <repo> <num>                                  → the issue's body, byte for byte (MAY; #967, GitHub only)
 edit-body    <repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>
                                                            → the issue's URL (MAY; #967, GitHub only)
+link-blocked-by   <repo> <num> <blocker>                   → nothing (MAY; #1390, GitHub and disk)
+viewer-permission <repo>                                   → the account's permission word (MAY; #1390, GitHub only)
 ```
 
 `events`, `comment-records` and `whoami` (#712) are optional and read-only:
@@ -6637,9 +6723,34 @@ number,state,stateReason,labels` call. Exit `0` is success; `1` a CLI
 failure or bad arguments, never `2`; `5` an unrecognised state or
 unreadable JSON; `78` and `2` mean "no state lookup". Its one
 caller is `depends_decide` (`scripts/lib/depends.sh`), for the merge step
-(`mergemr.sh`, step 20) and `depends.sh check` (#1092): a dependency whose
+(`mergemr.sh`, step 20), `depends.sh check` (#1092) and ship's preflight
+(`ship.sh`, step 18, #828): a dependency whose
 class is `done` is satisfied, `open`/`in_progress` waits `open, no PR`,
 anything else waits `closed: <reason>`.
+
+**The link verbs (#1390).** `link-blocked-by <repo> <num> <blocker>` records that
+issue `<blocker>` blocks issue `<num>`, both of `<repo>`. `file.sh` (§6.5) is its
+only caller and reads the exit alone; stdout is empty.
+
+| exit | meaning |
+|---|---|
+| 0 | linked, or already linked |
+| 2 | unsupported: the backend has no such verb, or the server no such mutation. Final. The caller reads 78 the same way |
+| 3 | permission denied |
+| other | the call failed; it may be retried |
+
+A bad argument, a wrong host, a missing tool and an issue that would block itself
+exit 1, never 2 or 3, because those two are final. GitHub runs
+`gh issue edit --add-blocked-by`, and the `addBlockedBy` GraphQL mutation when gh
+is too old for that flag, with `GH_HOST` unset and a host-qualified repo. Disk adds
+the number to the `blocked_by` key of `<num>.md` under the folder's lock
+(`docs/disk-issues.md`); it exits 4 with no `<num>.md`, 5 when that file fails the
+format check, and never 2 or 3. It does not check that `<blocker>` exists. GitLab,
+JIRA and the custom stub have neither verb and answer 2.
+
+`viewer-permission <repo>` prints the account's permission on the repository as
+GitHub words it (`ADMIN`, `MAINTAIN`, `WRITE`, `TRIAGE`, `READ`, `NONE`); any
+failure exits 1 and prints nothing on stdout.
 
 **The disk backend (#1009).** `scripts/issue/disk.sh` answers this contract
 from `<N>.md` files in one folder, with no account and no network; the file
@@ -6684,6 +6795,7 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 | `state-list`, `issue-list` | ok | folder fault, or no folder argument | never | | a file fails the format check |
 | `state-class` | ok | folder fault, or wrong arguments | never | no `<N>.md` | the file fails the format check |
 | `state-exists` | the status exists | folder fault | wrong arguments | never | |
+| `link-blocked-by` | linked, or already linked | folder fault, a held lock, or wrong arguments | never | no `<N>.md` | the file fails the format check, and it is not rewritten |
 
 `events`, `comment-records`, `whoami` and `issue-fields` exit 78.
 
@@ -7441,9 +7553,9 @@ lookup"; `1` is a transport or CLI failure or bad arguments (never `2`),
 `3` an authentication failure (HTTP 401/403) and `5` an unrecognised
 record, non-JSON, a repeated page cursor or a full GitLab page. Any exit
 but `0`, `2` and `78` aborts the `wbs update` MR phase (§13.2).
-Four callers read the verb: `wbs update`, `mergemr` and `depends.sh check`
-(#1092) read the `issue` lines, and `milestones` (§13.5) reads the `mr`
-lines, URL and base included.
+Three callers read the verb: `wbs update` and `depends_decide` (for the
+callers §9.1 names under `state-class`) read the `issue` lines, and
+`milestones` (§13.5) reads the `mr` lines, URL and base included.
 
 `mr-checks` MAY be implemented (#782; GitHub does). It reports the MR's
 state, the head SHA as the forge reports it, and one line per check,

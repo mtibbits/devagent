@@ -1,12 +1,16 @@
 ---
 description: File a capture draft as a tracker issue (origin or fork)
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read
-argument-hint: "<capture-slug> [origin|fork]"
+argument-hint: "<capture-slug> [origin|fork] | --links-only <capture-slug>"
 ---
 
 # /devagent:file
 
 Args: `<capture-slug> [origin|fork]` (default: the project's `default_issue_source`; unset, its only configured issue source, else `origin`: the rule `/devagent:pull` uses, #1099)
+
+Or: `--links-only <capture-slug>`. It files nothing: skip the steps below and run
+the call under **Retrying links**. When its permission gate is closed, step 2's
+rule for `--yes` holds.
 
 If `default_issue_source` is set to anything but `"origin"` or `"fork"`, or
 names a source with no `backend`, STOP and report the key —
@@ -38,7 +42,8 @@ names a source with no `backend`, STOP and report the key —
 
    Exit map (#559 — rc-precise, pinned by `tests/file.bats`): `0` filed ·
    `2` usage/bad `--target` · `3` draft or state problem (e.g. missing
-   `draft.md`, already filed, stale `.pending`, no H1 title,
+   `draft.md`, already filed (when links are still to be written, the line names
+   them and `--links-only`: run that, never `--refile`), stale `.pending`, no H1 title,
    invalid `tiers.toml`, a `## Dependencies` block that cannot be filed,
    an operator question that is not done, backend failure) · `4` `push_mr` gate closed (the plan lists the leak gate's causes) ·
    `leak-held` refused by the leak gate, nothing created (the code is that id's row in
@@ -48,7 +53,8 @@ names a source with no `backend`, STOP and report the key —
    `9` refused by a trust policy (#713: under a policy in scope the
    policy's `file` gate decides and `--yes` is refused; stop and report). With any policy on the host, in
    scope or not, the backend and repo come from the config of the project
-   that owns `DEVAGENT_DEVDOC_DIR`, never from the env below.
+   that owns `DEVAGENT_DEVDOC_DIR`, never from the env below. A native link
+   never changes the exit: once the issue exists, the exit is `0`.
 
    **Leak gate (#968).** Before it calls the tracker, `file.sh` runs three
    checks of `scripts/lib/post-gate.sh` on the draft, all three every time:
@@ -164,6 +170,32 @@ names a source with no `backend`, STOP and report the key —
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/deps.sh" check --slug <slug>
    ```
 
+   **Native blocked-by links (#1390).** On GitHub and disk, `file.sh` writes each
+   `Blocked by:` entry that names an issue of the repo filed to as a native link of
+   the new issue. On GitHub it first reads the account's permission on the repo,
+   once, and needs `TRIAGE` or above; with less, or when the read fails, one
+   `file.sh: links: …` line says so and every entry stays as text. With any trust
+   policy on the host, and on GitLab, JIRA and a custom backend, every entry
+   stays as text too.
+
+   The body is rendered from `draft.md`, which never changes: entries with no link
+   are filed as `Blocked by (not linked): …`, and `Not blocking:` lines move under
+   `## Related`. At a closed permission gate the plan names the links on a
+   `links:` line. After the URL, each link prints one line that starts
+   `file.sh: link #<N>:`, and `filed.toml` keeps its state under `[blocked_by]`:
+
+   - `pending`: not tried yet; a stopped run leaves it.
+   - `linked`: the tracker holds it.
+   - `failed (exit <n>)`: the call failed. Retry it with `--links-only` (below).
+     Some causes last: the blocker does not exist, the login is no longer valid,
+     or the entry is the issue's own number. When a link fails a second time in
+     the same way, report it to the operator and stop; do not loop.
+     Its entry stays `failed`, so each `--links-only` exits 3 until the
+     dependency is settled by hand: add the text to the issue, then delete the
+     entry's line under `[blocked_by]` in `filed.toml`.
+   - `refused (permission denied)` and `refused (unsupported)`: final. The line
+     gives the text to add to the issue by hand.
+
    **Tier proposal (#1101).** When `Captures/<slug>/tiers.toml` exists
    (capture's *Propose model tiers* step writes it):
    - `file.sh` validates it before the gate; an invalid one exits 3 with
@@ -197,16 +229,40 @@ names a source with no `backend`, STOP and report the key —
    `[project.<owner>.permissions]` of the project that owns
    `DEVAGENT_DEVDOC_DIR`, or the policy's value under a trust policy) and the
    devDoc in git, `file.sh` commits `Captures/<slug>/` alone, `filed.toml`
-   included, after the URL is printed: subject `devdoc: file <slug> as
+   included, after the URL is printed and the last link is tried: subject `devdoc: file <slug> as
    <repo>#<issue_num>`, as `devagent <devagent@local>`, under the devDoc
    lock. No owner, the gate off, or a devDoc outside git means no commit and
    no lock. The commit is best effort: a failure (lock busy for 10 s,
-   mid-merge, detached HEAD, a failed add or commit) prints one
+   mid-merge, detached HEAD, a failed `git status`, add or commit; an
+   `index.lock` another git process holds is waited out first, for up to 3 s
+   by default, spec §3.3) prints one
    `file.sh: WARNING: devdoc commit of <dir> skipped - <reason>; <remedy>`
    line on stderr and the exit stays `0`, because the issue is filed.
 
-4. On success, print the returned URL, relay every `file.sh: tier …` stderr
-   line and any `devdoc commit … skipped` warning with it (the warning's
+   **Retrying links (#1390).** To write the links that `filed.toml` still holds
+   as `pending` or `failed`:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/file.sh" --links-only --slug <slug>
+   ```
+
+   It takes no `--target` and no `--refile`, never opens `draft.md`, and prints
+   nothing on stdout. The issue, its tracker and the numbers come from
+   `filed.toml`; the gate is `push_mr` or `--yes`, asked only when a link is left
+   to write, and not at all for the plugin's own `disk.sh`. Its exits: `0` every
+   link is written, or none was left · `2` usage · `3` no `filed.toml`, one that
+   cannot be read, no disk folder to be found in the config, or a link that failed again ·
+   `4` the gate is closed (the plan names the issue and its links) · `9` any trust
+   policy on the host. A `refused` link is never retried: relay its line, which
+   names the text to add to the issue by hand.
+
+   Known limit: `filed.toml` never names a disk folder, so a disk filing that took
+   its folder from an exported `DEVAGENT_REPO_ORIGIN` or `DEVAGENT_REPO_FORK` is
+   retried in the folder the config names for that target.
+
+4. On success, print the returned URL, relay every `file.sh: tier …`,
+   `file.sh: link …` and `file.sh: links: …` stderr line and any
+   `devdoc commit … skipped` warning with it (the warning's
    remedy is the hand commit), and remind the operator that
    `Captures/<slug>/filed.toml` now records the issue number.
 

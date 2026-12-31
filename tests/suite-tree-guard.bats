@@ -298,9 +298,7 @@ _lit_clone() {
     art="$(ls "$DEVDOC_DIR/Issue-1/analysis/"*-suite-count.txt)"
     grep -q "^head: $WT_HEAD" "$art"          # measured the WORKTREE, not source_dir
     grep -q "^tree: $(cd "$WT" && pwd -P)$" "$art"
-    { echo '## Summary'; echo x; echo '## Evidence'
-      echo "suite: 1/1 bats @ $WT_HEAD"; echo "files: 1 changed"; } \
-      > "$DEVDOC_DIR/Issue-1/mr.md"
+    _mk_mr "$WT_HEAD"
     run "$DEVAGENT_ROOT/scripts/preship-evidence.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ]
     [[ "$output" == *"PASS"* ]]
@@ -326,10 +324,15 @@ _lit_clone() {
 # execution"). $1 = the head to stamp (default SRC_HEAD). mr.md's suite line always
 # matches the artifact, so each test fails only on the rung it is about.
 FOREIGN_TREE="/nonexistent/other-env/devagent"
-# mr.md whose Evidence block matches a 1/1 bats artifact at $1 (default SRC_HEAD).
+# mr.md whose Evidence block matches a 1/1 bats artifact at $1 (default SRC_HEAD). It copies
+# the newest artifact's platform: line when there is one: on a host whose chmod is a no-op,
+# a real run-suite artifact makes that line mandatory (#697).
 _mk_mr() {
+    . "$DEVAGENT_ROOT/scripts/lib/evidence.sh"
+    local art; art="$(evidence_newest_artifact "$DEVDOC_DIR/Issue-1")"
     { echo '## Summary'; echo x; echo '## Evidence'
-      echo "suite: 1/1 bats @ ${1:-$SRC_HEAD}"; echo "files: 1 changed"; } \
+      echo "suite: 1/1 bats @ ${1:-$SRC_HEAD}"; echo "files: 1 changed"
+      [ -z "$art" ] || evidence_platform_line "$art"; } \
       > "$DEVDOC_DIR/Issue-1/mr.md"
 }
 _foreign_fixture() {
@@ -464,6 +467,7 @@ _pe() { run "$DEVAGENT_ROOT/scripts/preship-evidence.sh" "$TEST_PROJECT" Issue-1
     DEVAGENT_DATE_OVERRIDE=2026-07-10 PATH="$DEVAGENT_TMP/binstub:$PATH" \
         run "$DEVAGENT_ROOT/scripts/run-suite.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ]
+    _mk_mr                                            # the new artifact's platform: line (#697)
     _pe
     [ "$status" -eq 0 ]
     [[ "$output" == *"2026-07-10-suite-count.txt"* ]]

@@ -206,7 +206,13 @@ it). Both the `git add` and the `git commit` are pathspec-scoped, so another
 issue's dir, a capture, a register layer file, or a path another session
 staged is never carried — it stays exactly as it was. Read-only `git status`
 calls run with `GIT_OPTIONAL_LOCKS=0`, so they never rewrite the index under
-another session's commit. A devDoc repository that is mid-merge
+another session's commit. A `git status` that fails (a corrupt index, say)
+leaves the close open: it is never read as "nothing to commit" (#1056). When
+another git process holds the repository's `index.lock` for a moment, the add
+and the commit are repeated for up to `DEVAGENT_DEVDOC_INDEX_WAIT_MS`
+milliseconds (0-99999, default 3000, `0` = one attempt), after one
+`waiting for …/index.lock` line; no other failure is repeated, and devagent
+never removes an `index.lock`. A devDoc repository that is mid-merge
 (`MERGE_HEAD` present) is refused by name: finish or abort the merge, then
 re-run `/devagent:cleanup <project> <issue>`.
 
@@ -269,8 +275,8 @@ runs the GC unheld.
 A close that fails after the row is marked never reads as closed. A lock held
 past `DEVAGENT_DEVDOC_LOCK_TIMEOUT` (its holder and the stale-lock remedy are
 printed), a devDoc lock location that cannot be determined, a mid-merge
-repository, a failing `git add`/`git commit` (another writer's `index.lock`, a
-failing hook), or any other abort after the mark: the row goes back to `[~]`,
+repository, a failing `git status`, a failing `git add`/`git commit` (another
+writer's `index.lock` held past the bound above, a failing hook), or any other abort after the mark: the row goes back to `[~]`,
 a `cleanup_open: NOT closed - <reason>` log line is appended, the issue's state
 is kept (the GC runs only after the commit), and cleanup exits 1 with
 `cleanup: <reason> - the cleanup step is left [~] …; fix the cause above and
@@ -285,9 +291,11 @@ a layer file.
 One close can wait on the lock up to four times (hold 1, the reconcile's
 write, hold 2, the devDoc sync's hold). All four share one deadline (spec
 §3.3), so together they wait at most the bound. The bounded parts of a close
-then stay inside a 120 s command timeout: 60 s of lock waits plus 35 s of
-devDoc sync (its 30 s default budget plus 5 s kill grace), which leaves 25 s
-for the WBS reconcile's tracker calls; those are not bounded. A command
+then stay inside a 120 s command timeout: 60 s of lock waits, 35 s of
+devDoc sync (its 30 s default budget plus 5 s kill grace) and up to 12 s of
+waits for `index.lock` (four at most, 3 s each: two register layers, the devdoc
+commit and the sync's hold), which leaves 13 s for the WBS reconcile's tracker
+calls; those are not bounded. A command
 timeout that still kills a close after the mark (a forced kill skips the EXIT
 trap) leaves the row `[x]` with nothing committed; re-run cleanup. The
 efficiency review check comes after all of these and after the transcript
@@ -402,7 +410,9 @@ untracked or ignored file: move it aside, since origin now tracks that path,
 or let its session close); HEAD moved while the sync ran; a repository
 mid-merge, -rebase, -cherry-pick or -revert (finish it, or let the session that
 started it finish); a detached HEAD; no shared history with origin's branch;
-another git process holding `index.lock`; a failed fetch (git's exit code);
+another git process holding `index.lock` past `DEVAGENT_DEVDOC_INDEX_WAIT_MS`
+(waited out first, before the move and at it, both within that one bound; the wait
+spends no network budget, #1056); a failed fetch (git's exit code);
 origin moved before or during the push (`fetch first`, `non-fast-forward`, or
 another push winning origin's ref lock; never retried within the close); the
 remote refused the push (its `remote:` lines quoted, control characters shown as

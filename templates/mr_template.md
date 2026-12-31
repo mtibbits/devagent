@@ -42,7 +42,9 @@
      placeholder below, and refuses an artifact with no platform: line (re-run run-suite
      with this plugin's scripts): left as it is, the placeholder fails preship even when
      nothing is declared. Once the checking config declares evidence_platforms, a block
-     without the line fails too.
+     without the line fails too. So it does, declared or not, when the suite ran where
+     chmod does nothing (#697): a run whose file_modes: line starts no-op or (unknown)
+     makes the platform: line mandatory, and an mr.md with no Evidence block then fails.
      The analyzer: lines (#677) are the step-13 analyzer stamps. From the newest
      analysis/*.txt per name whose basename matches
      ^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$

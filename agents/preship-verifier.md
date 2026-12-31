@@ -200,10 +200,12 @@ Verdict: PASS
    byte for byte equal to the artifact's (#654)). An `mr.md` with no Evidence
    block warns and passes (back-compat), unless the checking config declares
    `evidence_platforms` and a suite-count artifact exists: then it fails, as does a
-   block without the `platform:` line (#654). A step-13 artifact stamped with another
-   branch fails with or without a block (#689), and so does a newest shellcheck artifact
-   that is not a completed scan, while that family is configured (#692). The PASS line ends with the rung
-   verdicts: `[tree=checked|attested: ...|unstamped]`,
+   block without the `platform:` line (#654). Declared or not (#697), a run whose
+   `file_modes:` line starts `no-op` or `(unknown)` makes the `platform:` line
+   mandatory, and an `mr.md` with no Evidence block then fails. A step-13 artifact
+   stamped with another branch fails with or without a block (#689), and so does a
+   newest shellcheck artifact that is not a completed scan, while that family is
+   configured (#692). The PASS line ends with the rung verdicts: `[tree=checked|attested: ...|unstamped]`,
    `[upstream=checked|no-origin|unpushed|attested: ...]`, then
    `[platform=undeclared: ...|checked: ...|attested: ...|unstamped]` (#654).
    Each Evidence `analyzer:` line must equal a counted line of a newest step-13
@@ -211,7 +213,8 @@ Verdict: PASS
    `Evidence analyzer line omitted`: not a failure, but quote it in preship.md.
    So is a `step-13 artifact ... measured head` warning (#689): quote it too. Quote
    `is not a completed scan` as well, whether it is a failure or a set-aside warning (#692).
-   A suite-line mismatch names `evidence-stamp.sh` as its remedy. Never run
+   A suite-line mismatch, and a missing `platform:` line under #697, name
+   `evidence-stamp.sh` as the remedy. Never run
    `evidence-stamp.sh`: it rewrites the block this check verifies, so running it here
    would turn the check green on its own output (#894). Report the FAIL instead.
 
