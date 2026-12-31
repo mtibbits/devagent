@@ -4528,7 +4528,8 @@ an artifact when each pair appears in the artifact's `platform:` line. The key i
 and a value that is not an array of single-line strings, an empty array, or an invalid
 entry dies before anything is decided.
 - No declaration: a stamped artifact passes as `[platform=undeclared: <line>]`, an
-  unstamped one (every pre-#654 artifact) as `[platform=unstamped]`. Nothing else changes.
+  unstamped one (every pre-#654 artifact) as `[platform=unstamped]`. Nothing else
+  changes, except for a run that did not exercise file modes (#697, below).
 - A declaration: a matching artifact passes as `[platform=checked: <line> — matches
   evidence_platforms '<entry>']`; an artifact with no `platform:` line fails; one matching
   no entry fails `PLATFORM UNATTESTED` unless the caller passes a per-run
@@ -4542,10 +4543,14 @@ entry dies before anything is decided.
   whole from the artifact. preship-evidence compares it with the artifact's line byte
   for byte, declared or not: a mismatch fails naming the exact line, an Evidence
   line with no artifact line fails, and so do two or more Evidence `platform:` lines
-  (exactly one may stand). An Evidence block without the line is unchecked while
-  nothing is declared; under a declaration it fails, acknowledged or not, naming the
-  line to paste. The template's placeholder therefore fails preship until
-  evidence-stamp.sh fills it; the stamper refuses an artifact with no line (#894).
+  (exactly one may stand). An Evidence block without the line passes while nothing is
+  declared, with one exception (#697): a run whose `file_modes:` line starts `no-op` or
+  `(unknown)` makes the `platform:` line mandatory, and an `mr.md` with no Evidence block
+  then fails. The trigger is the `file_modes:` line, never `modes=`, so a tree with no
+  suite (`file_modes: (none)`) needs no line. Under a declaration a block without the
+  line always fails, acknowledged or not, naming the line to paste. The template's
+  placeholder therefore fails preship until evidence-stamp.sh fills it; the stamper
+  refuses an artifact with no line (#894).
 - The MR body carries the step-13 analyzer stamps too (#677; not a rung, so no PASS-line
   verdict). A step-13 artifact is an `analysis/*.txt` whose basename matches
   `^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$` exactly, and
@@ -4581,8 +4586,10 @@ entry dies before anything is decided.
   that exit fails whenever an artifact exists, because an `mr.md` with no Evidence block
   carries no `platform:` line either; it no longer warns and passes. It reports the
   missing block first, then the rung's failures, and offers no `--attest-platform`
-  there, because an acknowledgment cannot clear a missing block. With no artifact at all
-  it still warns.
+  there, because an acknowledgment cannot clear a missing block. With nothing declared,
+  a run that did not exercise file modes fails there too (#697): the missing block is
+  reported first, with the `platform:` line it has to carry. With no artifact at all it
+  still warns.
 
 Stated blind spot: the line is a claim the artifact makes; a hand-written artifact can
 carry any well-formed `platform:` line. `scripts/lib/_toml.py get-list` now refuses (rc 3)

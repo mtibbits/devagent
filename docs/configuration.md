@@ -108,8 +108,12 @@ suite_jobs       = 1                           # bats test files run N at a time
                                                # modes=posix: the chmod probe found no no-op (it
                                                # fails open), not proof that modes work.
                                                # Declared or not, mr.md's Evidence block must
-                                               # carry the artifact's platform: line, or drop it:
-                                               # an unfilled template line fails preship.
+                                               # not hold an unfilled template platform: line.
+                                               # While nothing is declared it may leave the line
+                                               # out, with one exception (#697): a run whose
+                                               # file_modes: line starts no-op or (unknown) makes
+                                               # the platform: line mandatory, and an mr.md with no
+                                               # Evidence block then fails.
                                                # (tests/suite-platform.bats runs the example
                                                # line as written.)
 # efficiency_review_every = 10                 # optional (#1169): cleanup prints "efficiency

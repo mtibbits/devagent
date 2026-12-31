@@ -22,6 +22,7 @@
 # not once evidence_platforms is declared and an artifact exists, see #654 PLATFORM;
 # #689: nor when a step-13 artifact is stamped with another branch; #692: nor when the
 # newest shellcheck artifact is not a completed scan and that family is configured;
+# #697: nor when the newest suite run did not exercise file modes, see #654 b';
 # note the tree resolution and guard above run first, so a dead recorded
 # worktree_path or a same-project-checkout invocation still refuses even for a
 # no-Evidence legacy issue — fail-closed by design, #571); an
@@ -121,7 +122,10 @@
 # artifact's platform: line (templates/mr_template.md; core-draft-mr copies it whole).
 # Present, it must equal the artifact's line byte for byte, and it fails when the artifact
 # has no line to back it; exactly one may stand, so two or more fail as duplicated. Absent,
-# it is unchecked while nothing is declared (AC3); under evidence_platforms it FAILS,
+# it may be left out while nothing is declared (AC3), with one exception (#697): a run
+# whose file_modes: line starts no-op or (unknown) makes the platform: line mandatory, and
+# an mr.md with no Evidence block then fails. That is read from file_modes:, never modes=
+# (lib/evidence.sh, evidence_modes_unexercised). Under evidence_platforms it always FAILS,
 # attested or not, and so does an mr.md with no Evidence block (the #149 exit). The two
 # exits never report the same case: see the arm, below.
 # #677 ANALYZER LINES (not a rung: no PASS-line verdict. Completion is judged, by #692
@@ -265,7 +269,8 @@ _ep_where="[project.$project] evidence_platforms in $(config_path)"
 #                         FAIL once evidence_platforms is declared: a missing stamp is
 #                         refused, never a bypass (the pytest: (error) precedent)
 #   not the one shape  -> FAIL, declared or not: only run-suite writes this line
-#   nothing declared   -> undeclared: <line>   (the facts, echoed)
+#   nothing declared   -> undeclared: <line>   (the facts, echoed; whether mr.md must carry
+#                         the line is the Evidence arm's question, below: #697)
 #   an entry matches   -> checked: <line> — matches evidence_platforms '<entry>' (decided HERE)
 #   no entry matches   -> FAIL PLATFORM UNATTESTED; with a matching --attest-platform
 #                         -> attested: <acknowledgment> — …
@@ -336,6 +341,18 @@ _platform_rung() {   # <artifact file> <its head: sha> [no-block]
 }
 # _qjoin <item...> - stdout: 'a', 'b', ... (the quoted list the failure messages name).
 _qjoin() { local o="" x; for x; do o+="${o:+, }'$x'"; done; printf '%s' "$o"; }
+# _modes_trigger <artifact> - stdout: the file_modes: token that makes the platform: line
+# mandatory while nothing is declared (#697); nothing under a declaration, which requires the
+# line by itself.
+_modes_trigger() { $PLATFORM_DECLARED_SET || evidence_modes_unexercised "$1"; }
+# _modes_clause <token> - stdout: why a run whose file modes were not exercised needs its
+# platform: line, the text both exits share (#697). Reads a_platform_line, so call it only
+# after _platform_rung.
+_modes_clause() {
+  printf '%s' "the artifact records 'file_modes: $1', so its suite run is no evidence about file modes and the MR body must say so (#697)."
+  [ -n "$a_platform_line" ] \
+    || printf '%s' " The artifact has no platform: line to copy: first re-run run-suite with this plugin's scripts."
+}
 # _fail_exit - report every fails[] entry and exit 1: the ONE FAIL report, for both exits.
 # #1122: with --attestable-exit, exit 4 when every entry is an absent attestation.
 _fail_exit() {
@@ -521,10 +538,11 @@ if ! grep -q '^## Evidence' "$mr"; then
   # blind spot: a TRAILING blank ('(error) ') is not '(error)' on either path. It is an
   # unparseable line, and this back-compat path deliberately lets unparseable lines
   # through (#149).
-  _early_pytest_body=""
+  _early_pytest_body=""; _modes_tok=""
   if [ -n "$_early_artifact" ]; then
     evidence_suite_resolve "$_early_artifact"
     _early_pytest_body="$EVIDENCE_PYTEST_BODY"
+    _modes_tok="$(_modes_trigger "$_early_artifact")"
   fi
   if [ "$_early_pytest_body" = "(error)" ]; then
     die "preship-evidence: artifact records 'pytest: (error)' — tests/test_*.py exist in the measured tree but pytest did not measure them (missing interpreter, a venv without pytest, an import/collection error, or a pytest that printed no summary line naming a test outcome: run-suite's warning gives the remedy, #709). The suite was NOT measured, so nothing can honestly describe it, and removing the '## Evidence' block does not make it shippable (#466). Point DEVAGENT_PYTEST_PYTHON at an interpreter that can run the suite, then re-run run-suite."
@@ -535,14 +553,21 @@ if ! grep -q '^## Evidence' "$mr"; then
   # deleting the block cannot be the bypass b' closes (the #466 MAJOR-2 shape). The rung's
   # own failures (PLATFORM UNATTESTED, a missing or malformed line) follow, and the rung is
   # told no-block, so it offers no acknowledgment: one cannot clear this exit. The main
-  # path's Evidence arm never runs on this exit, so the fact is reported once. No
-  # declaration, or no artifact: byte-identical.
+  # path's Evidence arm never runs on this exit, so the fact is reported once.
+  # #697: undeclared, a set _modes_tok fails it the same way, with its own reason. Neither,
+  # or no artifact: byte-identical to #149.
   fails=()
-  if $PLATFORM_DECLARED_SET && [ -n "$_early_artifact" ]; then
+  if [ -n "$_early_artifact" ] && { $PLATFORM_DECLARED_SET || [ -n "$_modes_tok" ]; }; then
     _platform_rung "$_early_artifact" "$(evidence_art_head "$_early_artifact")" no-block
     _platform_attest_warn
+    if $PLATFORM_DECLARED_SET; then
+      _nb_why="$_ep_where is declared, so the MR body must say where its evidence was produced (#654)."; _nb_hand=""
+    else
+      _nb_why="$(_modes_clause "$_modes_tok")"
+      _nb_hand="; if this project's own MR template has no Evidence block, add one by hand"
+    fi
     # Prepended, not appended: the rung ran first only because it records a_platform_line.
-    fails=("mr.md has no '## Evidence' block, and $_ep_where is declared, so the MR body must say where its evidence was produced (#654). Give mr.md its ## Evidence block (/devagent:draftmr writes it from templates/mr_template.md), carrying suite:, files: and $_plat_line_hint" ${fails[@]+"${fails[@]}"})
+    fails=("mr.md has no '## Evidence' block, and $_nb_why Give mr.md its ## Evidence block (/devagent:draftmr writes it from templates/mr_template.md$_nb_hand), carrying suite:, files: and $_plat_line_hint" ${fails[@]+"${fails[@]}"})
   fi
   # #689: a step-13 analysis of another branch refuses here too, so deleting the Evidence
   # block is no way round it. After #654's entries, so that report reads as it always has.
@@ -762,19 +787,26 @@ fi
 #                          line to keep
 #   both lines          -> byte-equal: nothing to report; else FAIL, naming the artifact's line
 #   Evidence line only  -> FAIL, declared or not: no artifact line backs the disclosure
-#   no Evidence line    -> unchecked while nothing is declared (AC3); FAIL under a
-#                          declaration, attested or not, naming the line to paste
+#                          (deleting it is a remedy only when nothing requires the line)
+#   no Evidence line    -> FAIL under a declaration, attested or not, naming the line to
+#                          paste; else FAIL when the run did not exercise file modes
+#                          (#697, _modes_tok), naming the same line; else passes (AC3)
 # An mr.md with NO Evidence block never gets here: the #149 exit above owns it (D10).
+_modes_tok="$(_modes_trigger "$artifact")"
 if [ "${#ev_platforms[@]}" -gt 1 ]; then
   fails+=("Evidence platform line duplicated: mr.md's Evidence block has ${#ev_platforms[@]} platform: lines ($(_qjoin "${ev_platforms[@]}")), and exactly one may stand (#654). Keep only this line: $_plat_line_hint")
 elif [ -n "$ev_platform" ]; then
   if [ -z "$a_platform_line" ]; then
-    fails+=("Evidence platform line without an artifact line: mr.md has '$ev_platform', but the artifact has no platform: line to back it (#654). Re-run run-suite with this plugin's scripts and copy the platform: line it writes; with no evidence_platforms declared, deleting the Evidence line also clears this")
+    _del_remedy="; with no evidence_platforms declared, deleting the Evidence line also clears this"
+    [ -z "$_modes_tok" ] || _del_remedy=""                          # #697 would refuse next
+    fails+=("Evidence platform line without an artifact line: mr.md has '$ev_platform', but the artifact has no platform: line to back it (#654). Re-run run-suite with this plugin's scripts and copy the platform: line it writes$_del_remedy")
   elif [ "$ev_platform" != "$a_platform_line" ]; then
     fails+=("Evidence platform line mismatch: mr.md='$ev_platform' vs artifact='$a_platform_line' — copy the artifact's line whole, byte for byte (#654)")
   fi
 elif $PLATFORM_DECLARED_SET; then
   fails+=("Evidence platform line missing: $_ep_where is declared, so mr.md's Evidence block must say where its evidence was produced, acknowledged or not (#654). Add this line to the block: $_plat_line_hint")
+elif [ -n "$_modes_tok" ]; then
+  fails+=("Evidence platform line missing: $(_modes_clause "$_modes_tok") Write it with \`bash \"\$CLAUDE_PLUGIN_ROOT/scripts/evidence-stamp.sh\" $project $issue_label\`, or add this line to the block: $_plat_line_hint")
 fi
 
 # #677 ANALYZER LINES (header above): the newest step-13 artifacts' counted lines, then

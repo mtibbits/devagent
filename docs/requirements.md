@@ -459,8 +459,10 @@ tracker.
   which the check runs in full. {refines: SR-15}
 - FR-142: Before dispatching the preship verifier, devagent stops on evidence the verifier would fail and reports MR-body claims that differ from the branch, so the session can correct them; the preflight never passes the step. {refines: SR-18}
 - FR-39: Preship fails evidence from a platform the operator did not
-  declare, a suite that could not be run, and an evidence block whose lines
-  differ from the ones rebuilt from the newest record. {refines: SR-18}
+  declare, a suite that could not be run, an evidence block whose lines
+  differ from the ones rebuilt from the newest record, and an MR body that
+  leaves out the record's platform line when the record says its run did not
+  exercise file modes. {refines: SR-18}
 - FR-40: The ship step refuses while preship is unfinished or tracked files
   are modified; otherwise it pushes the branch from the issue's tree (its
   recorded worktree, else `source_dir`), so for a worktree issue, or a
