@@ -1279,3 +1279,158 @@ _absent() {
     [[ "$output" == *"locked"* ]]
     grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
 }
+
+# The one-line bats test whose bare `!` SC2314 names. Data, never run.
+BANG='@test t { ! grep -q x /dev/null; }'
+
+# _bats_baseline <line>...: t.bats, a bats file with a clean test and the given lines, is
+# part of the baseline.
+_bats_baseline() {
+    printf '%s\n' '#!/usr/bin/env bats' '@test "ok" { true; }' "$@" > "$SOURCE_DIR/t.bats"
+    _rebaseline
+}
+
+@test "a changed bats line with a bare ! gives one NEW SC2314 finding (#1066)" {
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'shellcheck: exit=0' "$(_artifact)"    # the main pass keeps its own severity
+    grep -qx 'sc2314: exit=1' "$(_artifact)"
+    grep -q '^NEW findings: 1 (on changed lines vs baseline, or anywhere in an untracked file)$' "$(_artifact)"
+    [[ "$(_new_lines)" =~ ^t\.bats:3:[0-9]+:\ style:\ .*\[SC2314\]$ ]]
+}
+
+@test "the same bats line unchanged since baseline is not NEW (#1066)" {
+    _bats_baseline "$BANG"
+    printf '%s\n' '@test "two" { true; }' >> "$SOURCE_DIR/t.bats"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'sc2314: exit=1' "$(_artifact)"
+    grep -qx 'total findings in scoped files: 1' "$(_artifact)"
+    grep -q '^NEW findings: 0 ' "$(_artifact)"
+}
+
+@test "a shellcheck that does not report SC2314 skips the pass and says so (#1066)" {
+    local rc
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    for rc in 0 3; do     # 3: a shellcheck that does not know one of the options
+        rm -f "$DEVAGENT_STUB_BIN/shellcheck"
+        _stub_shellcheck <<STUB
+case " \$* " in *" -i SC2314 "*) [ $rc -ne 0 ] || echo '[]'; exit $rc ;; esac
+exec "\$REAL" "\$@"
+STUB
+        run_shellcheck_analyzer
+        [ "$status" -eq 0 ]
+        grep -qxF "sc2314: not run (this shellcheck does not report SC2314; self-test exit=$rc)" "$(_artifact)"
+        grep -qxF 'NEW findings: 0 (on changed lines vs baseline, or anywhere in an untracked file; SC2314 not checked)' "$(_artifact)"
+    done
+}
+
+@test "a project that disables SC2314 is not taken for an old shellcheck (#1066)" {
+    _bats_baseline
+    printf 'disable=SC2314\n' > "$SOURCE_DIR/.shellcheckrc"
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'sc2314: exit=0' "$(_artifact)"
+    grep -qxF 'NEW findings: 0 (on changed lines vs baseline, or anywhere in an untracked file)' "$(_artifact)"
+}
+
+# _failed_leg <status line> <text>: the run failed on that leg, which the artifact names
+# with its status and the tool's own text, and nothing is counted.
+_failed_leg() {
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"FAILED"* ]]
+    [[ "$output" != *"ABORTED"* ]]
+    grep -qxF -- "$1" "$(_artifact)"
+    grep -qF -- "$2" "$(_artifact)"
+    _no_count_lines
+}
+
+@test "a failed SC2314 pass is a failed scan (#1066)" {
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    # The self-test itself breaks: no version answers 2 to a one-line test on stdin.
+    _stub_shellcheck <<'STUB'
+case " $* " in *" --norc "*) echo "self-test boom" >&2; exit 2 ;; esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    _failed_leg 'sc2314: self-test exit=2' 'self-test boom'
+    # The pass breaks after a good self-test. Its text cannot forge a count line.
+    rm "$DEVAGENT_STUB_BIN/shellcheck"
+    _stub_shellcheck <<'STUB'
+case " $* " in
+    *" --norc "*) ;;
+    *" -i SC2314 "*) printf 'pass boom\nNEW findings: 0\n' >&2; exit 2 ;;
+esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    _failed_leg 'sc2314: exit=2' 'pass boom'
+    [ "$(grep -c '^shellcheck: ' "$(_artifact)")" -eq 1 ]
+    # The pass is cut off, with an exit status that says it was not.
+    rm "$DEVAGENT_STUB_BIN/shellcheck"
+    _stub_shellcheck <<'STUB'
+case " $* " in
+    *" --norc "*) ;;
+    *" -i SC2314 "*) "$REAL" "$@" | head -c 40; exit 1 ;;
+esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    _failed_leg 'sc2314: exit=1, output unreadable' 'is not a list of findings'
+}
+
+@test "SC2314 reported by both passes counts once (#1066)" {
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    # A later shellcheck may raise SC2314 to a warning; then the main pass reports it too.
+    _stub_shellcheck <<'STUB'
+case "$1" in --severity=warning) shift; exec "$REAL" -S style -i SC2314 "$@" ;; esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'shellcheck: exit=1' "$(_artifact)"
+    grep -qx 'sc2314: exit=1' "$(_artifact)"
+    grep -qx 'total findings in scoped files: 1' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}
+
+@test "a branch with no *.py and no *.bats keeps the shellcheck section byte for byte (#1066)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    local found
+    found="$(shellcheck --severity=warning -f gcc "$SOURCE_DIR/tool.sh" | sed "s#^$SOURCE_DIR/##" | grep '^tool.sh:4:')"
+    [ -n "$found" ]
+    diff - "$(_artifact)" <<EXPECTED
+=== shellcheck (diff-scoped + untracked) ===
+date: $DEVAGENT_DATE_OVERRIDE
+baseline: $BASELINE_SHA
+analyzer: shellcheck $(shellcheck --version | sed -n 's/^version: //p')
+$(sed -n '/^head: /p;/^tree: /p;/^branch: /p' "$(_artifact)")
+scope: 1 file(s)
+  tool.sh
+shellcheck: exit=1
+total findings in scoped files: 2
+NEW findings: 1 (on changed lines vs baseline, or anywhere in an untracked file)
+$found
+-- review before the commit gate
+=== SC2314 (*.bats, shellcheck -S style -i SC2314) ===
+sc2314: not run (no *.bats changed)
+=== Python (flake8 --max-line-length=90) ===
+flake8: not run (no *.py changed)
+EXPECTED
+}
+
+@test "an empty scope still names both legs as not run (#1066)" {
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
+    grep -qxF 'sc2314: not run (no *.bats changed)' "$(_artifact)"
+    grep -qxF 'flake8: not run (no *.py changed)' "$(_artifact)"
+}

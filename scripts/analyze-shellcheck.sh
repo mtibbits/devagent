@@ -263,8 +263,125 @@ _unread_line() {
     echo
 }
 
+# The SC2314 leg (#1066) runs after the main scan and before any count is written. It adds
+# its lines to $sections, which follow the counts, and its findings to the same arrays, so
+# that one `NEW findings:` line speaks for every leg and none is written over a leg that
+# failed. No line of $sections may start like one that scripts/preship-evidence.sh reads
+# (`shellcheck:`, `analyzer:`, `scope:`, `NEW findings:`).
+sections="" not_checked=""
+
+# _run_tool <program> <arg>... - run it in the measured tree; sets run_out and run_rc, and
+# leaves its stderr in $sc_err. The reserved $cd_failed says that it never ran.
+cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
+_run_tool() {
+    run_rc=0
+    run_out="$(exec 2>"$sc_err"
+               cd "$tree_dir" || exit "$cd_failed"
+               export LC_ALL="${UTF8_LOCALE:-C}"
+               "$@")" || run_rc=$?
+}
+
+# _read_hits <python program> <arg>... - give run_out to a reader that writes NAME, LINE and
+# TEXT per finding, NUL-terminated; sets render_rc and adds the findings. A finding already
+# held is not added again: two passes may report the same one.
+hit_line=() hit_text=()
+declare -A hits_of=()     # name -> its indexes into the two arrays above
+declare -A held=()
+_read_hits() {
+    local -a fields
+    local i key
+    render_rc=0
+    mapfile -d '' -t fields < <(cd "$tree_dir" && python3 -I -c "$@" <<< "$run_out" 2>> "$sc_err")
+    wait "$!" || render_rc=$?
+    for ((i = 0; i < ${#fields[@]}; i += 3)); do
+        _shown "${fields[i]}"
+        key="$shown:${fields[i + 1]}:${fields[i + 2]}"
+        [ -z "${held["$key"]:-}" ] || continue
+        held["$key"]=1
+        hits_of["${fields[i]}"]+=" ${#hit_line[@]}"
+        hit_line+=("${fields[i + 1]}")
+        hit_text+=("$key")
+    done
+}
+
+# _classify - what run_rc and render_rc say of a scan: sets scan_status and scan_why, which
+# is empty for a completed one. Completed is a status of 0 or 1 AND output that could be
+# read (#695). The preship reader accepts only a bare `exit=0` or `exit=1` after
+# `shellcheck:`, so the words after it refuse.
+_classify() {
+    scan_status="exit=$run_rc" scan_why=""
+    case "$run_rc:$render_rc" in
+        0:0|1:0) ;;
+        0:4|1:4) scan_status+=", output names a missing file"; scan_why=missing ;;
+        0:*|1:*) scan_status+=", output unreadable"; scan_why=unreadable ;;
+        *) scan_why=failed ;;
+    esac
+}
+
+# _leg_failed <tool> <status> <remedy> - a leg after the main scan failed: write the sections
+# so far, then its output and stderr, and die with no count written. The tool's text is
+# indented, so that no line of it reads as a count or a status.
+_leg_failed() {
+    {
+        printf '%s' "$sections"
+        _unread_line
+        { [ -z "$run_out" ] || printf '%s\n' "$run_out"; cat "$sc_err"; } | LC_ALL=C sed 's/^/  /'
+    } >> "$out"
+    _scan_recorded
+    die "$1 scan FAILED ($2) → $out (no findings counted; step 13 left unmarked — $3)"
+}
+
+sc2314_fix="fix what its stderr in the artifact names, or re-run /devagent:analyze once the tree settles; to skip the analyzer for a project, set analyze = \"none\""
+# CI and .githooks/pre-push fail on SC2314 in tests/*.bats. It is a style-level note, so the
+# main scan at --severity=warning never reports it.
+_sc2314_leg() {
+    sections+="=== SC2314 (*.bats, shellcheck -S style -i SC2314) ==="$'\n'
+    if [ "${#bats_files[@]}" -eq 0 ]; then
+        sections+="sc2314: not run (no *.bats changed)"$'\n'
+        return 0
+    fi
+    # Can this shellcheck report it at all? A test of the capability, not of the version, as
+    # in CI's job. --norc: a project that disables SC2314 must not read as an old shellcheck.
+    # Status 3 and 4 mean an option this one does not know.
+    scan_stage="SC2314 self-test"
+    _run_tool "$sc_bin" --norc -s bats -S style -i SC2314 -f json - <<< '@test t { ! grep -q x /dev/null; }'
+    case "$run_rc" in
+        "$cd_failed")
+            sections+="sc2314: not run (cd into the measured tree failed)"$'\n'
+            _leg_failed SC2314 "cd into '$tree_dir' failed" "$sc2314_fix" ;;
+        0|1|3|4)
+            if [[ "$run_out" != *'"code":2314'* ]]; then
+                sections+="sc2314: not run (this shellcheck does not report SC2314; self-test exit=$run_rc)"$'\n'
+                not_checked+="; SC2314 not checked"
+                return 0
+            fi ;;
+        *)
+            sections+="sc2314: self-test exit=$run_rc"$'\n'
+            _leg_failed SC2314 "self-test exit=$run_rc" "$sc2314_fix" ;;
+    esac
+    scan_stage="SC2314 pass"
+    _run_tool "$sc_bin" -S style -i SC2314 -f json -- "${bats_files[@]}"
+    if [ "$run_rc" -eq "$cd_failed" ]; then
+        sections+="sc2314: not run (cd into the measured tree failed)"$'\n'
+        _leg_failed SC2314 "cd into '$tree_dir' failed" "$sc2314_fix"
+    fi
+    _read_hits "$scan_render" "$run_rc" 2314
+    _classify
+    sections+="sc2314: $scan_status"$'\n'
+    [ -z "$scan_why" ] || _leg_failed SC2314 "$scan_status" "$sc2314_fix"
+    cat "$sc_err" >&2
+}
+
+_python_leg() {
+    sections+="=== Python (flake8 --max-line-length=90) ==="$'\n'
+    sections+="flake8: not run (no *.py changed)"$'\n'
+}
+
 if [ "${#files[@]}" -eq 0 ]; then
-    { echo "NEW findings: 0 (empty scope)"; _unread_line; } >> "$out"
+    _sc2314_leg
+    _python_leg
+    counts="$(echo "NEW findings: 0 (empty scope)"; printf '%s' "$sections"; _unread_line)"
+    printf '%s\n' "$counts" >> "$out"
     _scan_recorded
     exit 0
 fi
@@ -286,7 +403,8 @@ fi
 # three parts. It writes nothing until it has checked the whole document.
 #   exit 3: not a list of findings (cut off, or another format from SHELLCHECK_OPTS)
 #   exit 4: a finding names a file that is not there, so the names cannot be trusted
-# Its argument is the scan's own status: above 1, the scan's stderr is the story.
+# Its first argument is the scan's own status: above 1, the scan's stderr is the story. A
+# second one is the only code to keep.
 # shellcheck disable=SC2016  # Python text, not shell
 scan_render='
 import json, os, sys
@@ -329,6 +447,8 @@ try:
         raise TypeError("not a list")
     done, out = set(), []
     for c in found:
+        if len(sys.argv) > 2 and c["code"] != int(sys.argv[2]):
+            continue
         key = tuple(c[k] for k in ("file", "line", "column", "level", "code", "message"))
         if key in done:
             continue
@@ -349,14 +469,9 @@ except Exception as e:
 scan_stage="mktemp"
 sc_err="$(mktemp)"
 scan_stage="scan"
-sc_cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
-sc_rc=0
 utf8_locale_resolve || true
-sc_out="$(exec 2>"$sc_err"
-          cd "$tree_dir" || exit "$sc_cd_failed"
-          export LC_ALL="${UTF8_LOCALE:-C}"
-          "$sc_bin" --severity=warning -f json -- "${files[@]}")" || sc_rc=$?
-if [ "$sc_rc" -eq "$sc_cd_failed" ]; then
+_run_tool "$sc_bin" --severity=warning -f json -- "${files[@]}"
+if [ "$run_rc" -eq "$cd_failed" ]; then
     {
         echo "shellcheck: not run (cd into the measured tree failed)"
         cat "$sc_err"
@@ -364,51 +479,39 @@ if [ "$sc_rc" -eq "$sc_cd_failed" ]; then
     _scan_recorded
     die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
 fi
-
-render_rc=0
-mapfile -d '' -t fields < <(cd "$tree_dir" && python3 -I -c "$scan_render" "$sc_rc" <<< "$sc_out" 2>> "$sc_err")
-wait "$!" || render_rc=$?
-hit_line=() hit_text=()
-declare -A hits_of=()     # name -> its indexes into the two arrays above
-for ((i = 0; i < ${#fields[@]}; i += 3)); do
-    hits_of["${fields[i]}"]+=" ${#hit_line[@]}"
-    hit_line+=("${fields[i + 1]}")
-    _shown "${fields[i]}"
-    hit_text+=("$shown:${fields[i + 1]}:${fields[i + 2]}")
-done
-
-# A completed scan is a status of 0 or 1 AND output that could be read (#695). The
-# preship reader accepts only a bare `exit=0` or `exit=1`, so the words after it refuse.
-sc_status="exit=$sc_rc"
-sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
-case "$sc_rc:$render_rc" in
-    0:0|1:0)
-        echo "shellcheck: $sc_status" >> "$out"
+_read_hits "$scan_render" "$run_rc"
+_classify
+case "$scan_why" in
+    "")
+        echo "shellcheck: $scan_status" >> "$out"
         cat "$sc_err" >&2
-        sc_fix=""
         ;;
-    0:4|1:4)
-        sc_status+=", output names a missing file"
+    failed)
+        sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
+        ;;
+    missing)
         sc_fix="a file vanished during the scan, or its name was not reported as it is on disk: re-run /devagent:analyze once the tree settles"
         ;;
-    0:*|1:*)
-        sc_status+=", output unreadable"
+    unreadable)
         sc_fix="drop any -f from SHELLCHECK_OPTS; if shellcheck stopped on a file name it could not print, run under a UTF-8 locale (locale -a lists them; on Windows, try chcp.com 65001); then re-run /devagent:analyze"
         ;;
 esac
-if [ -n "$sc_fix" ]; then
+if [ -n "$scan_why" ]; then
     {
-        echo "shellcheck: $sc_status"
-        if [ "$render_rc" -ne 0 ] && [ -n "$sc_out" ]; then
-            printf '%s\n' "$sc_out"
+        echo "shellcheck: $scan_status"
+        if [ "$render_rc" -ne 0 ] && [ -n "$run_out" ]; then
+            printf '%s\n' "$run_out"
         elif [ "${#hit_text[@]}" -gt 0 ]; then
             printf '%s\n' "${hit_text[@]}"
         fi
         cat "$sc_err"
     } >> "$out"
     _scan_recorded
-    die "shellcheck scan FAILED ($sc_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
+    die "shellcheck scan FAILED ($scan_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
 fi
+
+_sc2314_leg
+_python_leg
 
 scan_stage="git diff -U0"
 # New-side hunk ranges per file ("start end" pairs) from a -U0 diff; a finding
@@ -463,11 +566,12 @@ new_count="${#new_hits[@]}"
 # in the artifact without the findings under it.
 counts="$(
     echo "total findings in scoped files: $total_count"
-    echo "NEW findings: $new_count (on changed lines vs baseline, or anywhere in an untracked file)"
+    echo "NEW findings: $new_count (on changed lines vs baseline, or anywhere in an untracked file$not_checked)"
     if [ "$new_count" -gt 0 ]; then
         printf '%s\n' "${new_hits[@]}"
         echo "-- review before the commit gate"
     fi
+    printf '%s' "$sections"
     _unread_line
 )"
 printf '%s\n' "$counts" >> "$out"
