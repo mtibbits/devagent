@@ -12,6 +12,7 @@ setup() {
   DOOR="$PLUGIN_ROOT/scripts/capture/deps.sh"
   DRAFT="$BATS_TEST_TMPDIR/draft.md"
   T=$'\t'
+  NO="${T}0${T}-"   # not an issue of the filing target's repo
 }
 
 teardown() {
@@ -44,19 +45,19 @@ _refused() {
 @test "reader: each reference form gives its row" {
   _block 'Blocked by: #12, owner/repo#13, https://github.com/o/r/issues/14, PROJ-15, disk:16, capture:a-slug'
   _read
-  _rows "blocked${T}num${T}#12${T}4" "blocked${T}ref${T}owner/repo#13${T}4" \
-    "blocked${T}url${T}https://github.com/o/r/issues/14${T}4" "blocked${T}key${T}PROJ-15${T}4" \
-    "blocked${T}disk${T}disk:16${T}4" "blocked${T}capture${T}capture:a-slug${T}4"
+  _rows "blocked${T}num${T}#12${T}4$NO" "blocked${T}ref${T}owner/repo#13${T}4$NO" \
+    "blocked${T}url${T}https://github.com/o/r/issues/14${T}4$NO" "blocked${T}key${T}PROJ-15${T}4$NO" \
+    "blocked${T}disk${T}disk:16${T}4$NO" "blocked${T}capture${T}capture:a-slug${T}4$NO"
 
   _block 'Not blocking: #12 (a), owner/repo#13 (b), https://gitlab.com/g/s/p/-/issues/14 (c), PROJ-15(d), disk:16 (e), capture:a-slug (f)' 'Blocked by: none'
   _read
-  _rows "not${T}num${T}#12${T}4" "not${T}ref${T}owner/repo#13${T}4" \
-    "not${T}url${T}https://gitlab.com/g/s/p/-/issues/14${T}4" "not${T}key${T}PROJ-15${T}4" \
-    "not${T}disk${T}disk:16${T}4" "not${T}capture${T}capture:a-slug${T}4" "blocked${T}none${T}-${T}5"
+  _rows "not${T}num${T}#12${T}4$NO" "not${T}ref${T}owner/repo#13${T}4$NO" \
+    "not${T}url${T}https://gitlab.com/g/s/p/-/issues/14${T}4$NO" "not${T}key${T}PROJ-15${T}4$NO" \
+    "not${T}disk${T}disk:16${T}4$NO" "not${T}capture${T}capture:a-slug${T}4$NO" "blocked${T}none${T}-${T}5$NO"
 
   _block 'blocked BY: None'
   _read
-  _rows "blocked${T}none${T}-${T}4"
+  _rows "blocked${T}none${T}-${T}4$NO"
 }
 
 # --- which block is live ---------------------------------------------------------
@@ -169,7 +170,7 @@ PY
   # The remedy works: a closer on the opener's own line.
   printf '%s\n' '# t' 'A template uses `<!-- -->` markers.' '' '## Dependencies' 'Blocked by: #5' > "$DRAFT"
   _read
-  _rows "blocked${T}num${T}#5${T}5"
+  _rows "blocked${T}num${T}#5${T}5$NO"
   # An earlier pair that did close is not the one named.
   printf '%s\n' '```' '```' '<!-- a' 'b -->' '```' '## Dependencies' > "$DRAFT"
   _read
@@ -181,7 +182,7 @@ PY
   # A live block above it is read, and the hidden one is not a second heading.
   printf '%s\n' '# t' '## Dependencies' 'Blocked by: none' '## Next' '```' '## Dependencies' > "$DRAFT"
   _read
-  _rows "blocked${T}none${T}-${T}3"
+  _rows "blocked${T}none${T}-${T}3$NO"
 }
 
 @test "reader: usage and an unreadable draft exit 2" {
@@ -278,13 +279,13 @@ PY
   _block 'Blocked by: #12, owner/repo#34,' '  https://github.com/o/r/issues/5' \
     'Not blocking: #7 (shares the parser, but either order (or both) works), PROJ-8 (background)'
   _read
-  _rows "blocked${T}num${T}#12${T}4" "blocked${T}ref${T}owner/repo#34${T}4" \
-    "blocked${T}url${T}https://github.com/o/r/issues/5${T}4" \
-    "not${T}num${T}#7${T}6" "not${T}key${T}PROJ-8${T}6"
+  _rows "blocked${T}num${T}#12${T}4$NO" "blocked${T}ref${T}owner/repo#34${T}4$NO" \
+    "blocked${T}url${T}https://github.com/o/r/issues/5${T}4$NO" \
+    "not${T}num${T}#7${T}6$NO" "not${T}key${T}PROJ-8${T}6$NO"
   # A blank line and a comment on its own lines are skipped inside the block.
   _block '' 'Blocked by: #12,' '' '<!-- a note' 'on two lines -->' $'\t#13'
   _read
-  _rows "blocked${T}num${T}#12${T}5" "blocked${T}num${T}#13${T}5"
+  _rows "blocked${T}num${T}#12${T}5$NO" "blocked${T}num${T}#13${T}5$NO"
   # At column 1 a wrapped entry is neither a continuation nor the block's end.
   _block 'Blocked by: #11,' '#12'
   _read
@@ -334,7 +335,7 @@ PY
   [ "$status" -eq 0 ]
   _block 'Blocked by: none' $'Not blocking: #5 (caf\xe9)'
   _read
-  _rows "blocked${T}none${T}-${T}4" "not${T}num${T}#5${T}5"
+  _rows "blocked${T}none${T}-${T}4$NO" "not${T}num${T}#5${T}5$NO"
   # Control and non-ASCII bytes are no part of a reference.
   _block $'Blocked by: https://github.com/o/r/issues/5?\e[2J'
   _read
@@ -392,6 +393,274 @@ PY
   [ "$output" = "checked 7" ]
 }
 
+# --- which entries are the target's own issues (#1390) -------------------------------
+
+@test "reader: same-repo and number columns" {
+  local forms='Blocked by: #5, O/R#6, https://github.com/o/r/issues/7, x/y#7, https://gitlab.com/o/r/-/issues/9, PROJ-8, disk:8'
+  _block "$forms"
+  _read --backend github --repo o/r
+  _rows "blocked${T}num${T}#5${T}4${T}1${T}5" "blocked${T}ref${T}O/R#6${T}4${T}1${T}6" \
+    "blocked${T}url${T}https://github.com/o/r/issues/7${T}4${T}1${T}7" "blocked${T}ref${T}x/y#7${T}4$NO" \
+    "blocked${T}url${T}https://gitlab.com/o/r/-/issues/9${T}4$NO" "blocked${T}key${T}PROJ-8${T}4$NO" \
+    "blocked${T}disk${T}disk:8${T}4$NO"
+
+  _block 'Blocked by: #5, disk:6, o/r#7' 'Not blocking: #8 (why)'
+  _read --backend disk --repo /srv/tracker
+  _rows "blocked${T}num${T}#5${T}4${T}1${T}5" "blocked${T}disk${T}disk:6${T}4${T}1${T}6" \
+    "blocked${T}ref${T}o/r#7${T}4$NO" "not${T}num${T}#8${T}5${T}1${T}8"
+
+  # A target of unknown name has no issues of its own.
+  _block "$forms"
+  _read --backend github
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "$NO\$" <<<"$output")" -eq 7 ]
+
+  # A host-qualified target: the reader's own identity decides, as in its repeat check.
+  _block 'Blocked by: #5, ghe.example/o/r#6, o/r#7, https://github.com/o/r/issues/8'
+  _read --backend github --repo ghe.example/o/r
+  _rows "blocked${T}num${T}#5${T}4${T}1${T}5" "blocked${T}ref${T}ghe.example/o/r#6${T}4${T}1${T}6" \
+    "blocked${T}ref${T}o/r#7${T}4$NO" "blocked${T}url${T}https://github.com/o/r/issues/8${T}4$NO"
+}
+
+@test "reader: a hostile repo part is never the same repo" {
+  _block 'Blocked by: ../..#5, -x/y#6, o/r/../r#7, #8'
+  _read --backend github --repo o/r
+  _rows "blocked${T}ref${T}../..#5${T}4$NO" "blocked${T}ref${T}-x/y#6${T}4$NO" \
+    "blocked${T}ref${T}o/r/../r#7${T}4$NO" "blocked${T}num${T}#8${T}4${T}1${T}8"
+}
+
+# --- render: the body that is filed (#1390) ------------------------------------------
+
+# _body <want file> [<flag>...]: render the draft for the github target o/r; compare the bytes.
+_body() {
+  local want="$1" rc=0
+  shift
+  RENDERED=$((${RENDERED:-0} + 1))
+  python3 "$READER" render "$DRAFT" --backend github --repo o/r "$@" > "$DRAFT.out" 2> "$DRAFT.err" || rc=$?
+  [ "$rc" -eq 0 ] || { echo "render $RENDERED: exit $rc: $(cat "$DRAFT.err")"; return 1; }
+  [ ! -s "$DRAFT.err" ]
+  cmp "$DRAFT.out" "$want" || { diff "$DRAFT.out" "$want"; echo "render $RENDERED"; return 1; }
+  # Every line is a draft line, blank, the new heading, or the label with draft references.
+  local line ref
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in
+      '' | '## Related') continue ;;
+      'Blocked by (not linked): '*)
+        while IFS= read -r ref; do grep -qF -- "$ref" "$DRAFT" || { echo "not in the draft: $ref"; return 1; }; done \
+          < <(printf '%s\n' "${line#*: }" | sed 's/, /\n/g')
+        continue ;;
+    esac
+    tr -d '\r' < "$DRAFT" | grep -qxF -- "$line" || { echo "not a draft line: $line"; return 1; }
+  done < "$DRAFT.out"
+}
+
+_lines() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/want"; }
+
+@test "render: each shape of the block" {
+  local W="$BATS_TEST_TMPDIR/want"
+  # Mixed: the target's own issues are linked, the rest stays as text, in draft order.
+  _block 'Blocked by: #12, x/y#83, O/R#13, PROJ-4'
+  _lines '# A title' '' '## Dependencies' 'Blocked by (not linked): x/y#83, PROJ-4' '' '## Source' 'prose'
+  _body "$W" --links
+  # Nothing is linked without --links.
+  _lines '# A title' '' '## Dependencies' 'Blocked by (not linked): #12, x/y#83, O/R#13, PROJ-4' '' '## Source' 'prose'
+  _body "$W"
+  # All linked: the section goes, with its blank lines.
+  _block 'Blocked by: #12, #13'
+  _lines '# A title' '' '## Source' 'prose'
+  _body "$W" --links
+  # None could be linked.
+  _block 'Blocked by: x/y#83'
+  _lines '# A title' '' '## Dependencies' 'Blocked by (not linked): x/y#83' '' '## Source' 'prose'
+  _body "$W" --links
+  # none stays as written; the other line moves.
+  _block 'blocked BY: None' 'Not blocking: #7 (shares the parser)'
+  _lines '# A title' '' '## Dependencies' 'blocked BY: None' '' '## Related' 'Not blocking: #7 (shares the parser)' '' '## Source' 'prose'
+  _body "$W" --links
+  # A wrapped list becomes one line.
+  _block 'Blocked by: #12, x/y#83,' '  #13,' '  x/z#84'
+  _lines '# A title' '' '## Dependencies' 'Blocked by (not linked): x/y#83, x/z#84' '' '## Source' 'prose'
+  _body "$W" --links
+  # A comment stays with a block that stays, and goes with one that goes.
+  _block '<!-- a note' 'on two lines -->' 'Blocked by: #12, x/y#83'
+  _lines '# A title' '' '## Dependencies' '<!-- a note' 'on two lines -->' 'Blocked by (not linked): x/y#83' '' '## Source' 'prose'
+  _body "$W" --links
+  _block '<!-- a note' 'on two lines -->' '' 'Blocked by: #12'
+  _lines '# A title' '' '## Source' 'prose'
+  _body "$W" --links
+  [ "$RENDERED" -eq 8 ]
+}
+
+@test "render: Not blocking moves under Related" {
+  local W="$BATS_TEST_TMPDIR/want" nb='Not blocking: #7 (why),' more='  PROJ-8 (background)'
+  # No such section: a new one stands where the block was.
+  _block 'Blocked by: #12' "$nb" "$more"
+  _lines '# A title' '' '## Related' "$nb" "$more" '' '## Source' 'prose'
+  _body "$W" --links
+  # An existing one, below the block, takes the lines at its end.
+  printf '%s\n' '# t' '' '## Dependencies' 'Blocked by: #12' "$nb" "$more" '' '## Related' '- #3' '' '## Source' 'prose' > "$DRAFT"
+  _lines '# t' '' '## Related' '- #3' '' "$nb" "$more" '' '## Source' 'prose'
+  _body "$W" --links
+  # Relationships counts too; so does one above the block.
+  printf '%s\n' '# t' '' '## Relationships' 'Parent: #3' '' '## Dependencies' 'Blocked by: x/y#1' "$nb" "$more" '' '## Source' > "$DRAFT"
+  _lines '# t' '' '## Relationships' 'Parent: #3' '' "$nb" "$more" '' '## Dependencies' 'Blocked by (not linked): x/y#1' '' '## Source'
+  _body "$W" --links
+  # A sub-heading ends the part the lines join; so does a heading that holds a comment.
+  printf '%s\n' '# t' '## Dependencies' 'Blocked by: #12' "$nb" "$more" '## Related' '- #3' '### More' 'x' > "$DRAFT"
+  _lines '# t' '## Related' '- #3' '' "$nb" "$more" '' '### More' 'x'
+  _body "$W" --links
+  printf '%s\n' '# t' '## Dependencies' 'Blocked by: #12' "$nb" "$more" '## Related' '- #3' '' '## Source <!-- s -->' 'x' > "$DRAFT"
+  _lines '# t' '## Related' '- #3' '' "$nb" "$more" '' '## Source <!-- s -->' 'x'
+  _body "$W" --links
+  # One inside a fence is not live, and one that ends in an open comment would hide the lines.
+  printf '%s\n' '# t' '```' '## Related' '```' '## Dependencies' 'Blocked by: #12' "$nb" "$more" > "$DRAFT"
+  _lines '# t' '```' '## Related' '```' '## Related' "$nb" "$more"
+  _body "$W" --links
+  printf '%s\n' '# t' '## Dependencies' 'Blocked by: #12' "$nb" "$more" '' '## Related' 'x' '<!-- open' 'y' > "$DRAFT"
+  _lines '# t' '## Related' "$nb" "$more" '' '## Related' 'x' '<!-- open' 'y'
+  _body "$W" --links
+  # Nor may a comment that the block itself leaves open hide them, or go with the block.
+  printf '%s\n' '# t' '## Dependencies' 'Blocked by: x/y#1' "$nb" "$more" '<!-- open' '' '## Source' 'x' > "$DRAFT"
+  _lines '# t' '## Dependencies' 'Blocked by (not linked): x/y#1' '' '## Related' "$nb" "$more" '' '<!-- open' '' '## Source' 'x'
+  _body "$W" --links
+  printf '%s\n' '# t' '## Dependencies' 'Blocked by: #12' "$nb" "$more" '<!-- open' '' '## Source' 'x' > "$DRAFT"
+  _lines '# t' '## Related' "$nb" "$more" '' '<!-- open' '' '## Source' 'x'
+  _body "$W" --links
+  # The end of a file with no final newline.
+  printf '# t\n\n## Dependencies\nBlocked by: x/y#1\n%s\n%s' "$nb" "$more" > "$DRAFT"
+  printf '# t\n\n## Dependencies\nBlocked by (not linked): x/y#1\n\n## Related\n%s\n%s' "$nb" "$more" > "$W"
+  _body "$W" --links
+  printf '# t\n\n## Dependencies\nBlocked by: #1\n%s\n%s\n\n## Related\n- #3' "$nb" "$more" > "$DRAFT"
+  printf '# t\n\n## Related\n- #3\n\n%s\n%s' "$nb" "$more" > "$W"
+  _body "$W" --links
+  [ "$RENDERED" -eq 11 ]
+}
+
+@test "render: CRLF and bytes that are not UTF-8 survive" {
+  local W="$BATS_TEST_TMPDIR/want"
+  printf '%s\r\n' '# t' $'caf\xe9' '## Dependencies' 'Blocked by: #1, x/y#2' $'Not blocking: #7 (caf\xe9)' '' '## Source' 'x' > "$DRAFT"
+  printf '%s\r\n' '# t' $'caf\xe9' '## Dependencies' 'Blocked by (not linked): x/y#2' '' '## Related' $'Not blocking: #7 (caf\xe9)' '' '## Source' 'x' > "$W"
+  _body "$W" --links
+  # No final newline: the moved line gets the draft's ending, the last line none.
+  printf '## Related\r\n- #3\r\n\r\n## Dependencies\r\nBlocked by: none\r\nNot blocking: #7 (x)' > "$DRAFT"
+  printf '## Related\r\n- #3\r\n\r\nNot blocking: #7 (x)\r\n\r\n## Dependencies\r\nBlocked by: none' > "$W"
+  _body "$W"
+}
+
+@test "render: refusals, no block and usage are check's" {
+  _block 'Blocked by: soon'
+  run --separate-stderr python3 "$READER" render "$DRAFT" --backend github --repo o/r
+  _refused 4 'Blocked by: entry 1 is not a reference (#N, owner/repo#N, an issue URL, a Jira key or disk:<N>); when nothing blocks this issue, write none'
+  printf '# t\n' > "$DRAFT"
+  run --separate-stderr python3 "$READER" render "$DRAFT"
+  [ "$status" -eq 4 ]
+  [ -z "$output$stderr" ]
+  run --separate-stderr python3 "$READER" render "$BATS_TEST_TMPDIR/absent.md"
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "deps-block: cannot read the draft" ]
+  run python3 "$READER" check "$DRAFT" --links
+  [ "$status" -eq 2 ]
+}
+
+# --- links set: one link's state in filed.toml (#1390) -------------------------------
+
+# _toml_file: a filed.toml as file.sh writes it, two links pending.
+_toml_file() {
+  FILED="$BATS_TEST_TMPDIR/cap/filed.toml"
+  mkdir -p "${FILED%/*}"
+  printf '%s\n' '# Written by file.sh' 'issue_num = "7"' 'backend = "github"' 'repo = "o/r"' 'target = "origin"' \
+    'filed_at = "2026-12-29T00:00:00Z"' 'url = "https://github.com/o/r/issues/7"' '' '[blocked_by]' \
+    '"1042" = "pending"' '"104" = "pending"' > "$FILED"
+}
+
+_set() { run --separate-stderr python3 "$READER" links set "$FILED" "$@"; }
+
+@test "links set: one line changes, the mode stays" {
+  local n=0 state want="$BATS_TEST_TMPDIR/want"
+  for state in linked 'failed (exit 1)' 'failed (exit 255)' 'refused (permission denied)' 'refused (unsupported)' pending; do
+    n=$((n + 1))
+    _toml_file
+    python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" validate "$FILED"
+    chmod 0640 "$FILED"
+    printf 'stale' > "${FILED%/*}/.filed.toml.tmp"
+    sed "s/^\"104\" = .*/\"104\" = \"$state\"/" "$FILED" > "$want"
+    _set 104 "$state"
+    [ "$status" -eq 0 ] || { echo "$state: $status $stderr"; return 1; }
+    [ -z "$output$stderr" ]
+    cmp "$FILED" "$want"
+    [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$FILED")" = 0o640 ]
+    [ "$(ls -A "${FILED%/*}")" = filed.toml ]
+  done
+  [ "$n" -eq 6 ]
+}
+
+# _left <status> <stderr>: the call changed nothing and left nothing.
+_left() {
+  [ "$status" -eq "$1" ] || { echo "status $status: $stderr"; return 1; }
+  [ -z "$output" ]
+  [ -z "$2" ] || [ "$stderr" = "deps-block: filed.toml: $2" ] || { echo "got: $stderr"; return 1; }
+  cmp "$FILED" "$BATS_TEST_TMPDIR/before"
+  [ "$(ls -A "${FILED%/*}")" = filed.toml ]
+}
+
+@test "links set: a file it cannot trust is left alone" {
+  _toml_file; cp "$FILED" "$BATS_TEST_TMPDIR/before"
+  _set 9 linked
+  _left 3 'it records no link to #9'
+  local state
+  for state in 'done' 'failed (exit 0)' 'failed (exit 1); x' $'linked\n' ''; do
+    _set 104 "$state"
+    _left 2 ''
+  done
+  _set 0104 linked
+  _left 2 ''
+  _set 104
+  _left 2 ''
+
+  printf '[blocked_by\n' > "$FILED"; cp "$FILED" "$BATS_TEST_TMPDIR/before"
+  _set 104 linked
+  _left 3 'it is not TOML'
+  printf 'issue_num = "7"\n' > "$FILED"; cp "$FILED" "$BATS_TEST_TMPDIR/before"
+  _set 104 linked
+  _left 3 'it has no [blocked_by] table'
+  # The entry is there but not on a line of its own, so no one line can be replaced.
+  printf 'blocked_by = { "104" = "pending" }\n' > "$FILED"; cp "$FILED" "$BATS_TEST_TMPDIR/before"
+  _set 104 linked
+  _left 3 'the entry for #104 is not on a line of its own'
+
+  _toml_file; cp "$FILED" "$BATS_TEST_TMPDIR/before"
+  run --separate-stderr python3 - "$READER" "$FILED" <<'PY'
+import importlib.util, pathlib, sys
+def refuse(self, target):
+    raise PermissionError("held open")
+pathlib.Path.replace = refuse
+spec = importlib.util.spec_from_file_location("deps_block", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sys.exit(mod.main(["links", "set", sys.argv[2], "104", "linked"]))
+PY
+  _left 3 'it cannot be written'
+
+  rm "$FILED"
+  _set 104 linked
+  [ "$status" -eq 3 ]
+  [ "$stderr" = 'deps-block: filed.toml: it cannot be read' ]
+  [ -z "$(ls -A "${FILED%/*}")" ]
+}
+
+# A pin: green before #1390 too.
+@test "reader: deps-block.py and disk-issue.py parse as Python 3.8" {
+  run python3 - "$PLUGIN_ROOT/scripts/lib" <<'PY'
+import ast, pathlib, sys
+for name in ("deps-block.py", "disk-issue.py"):
+    ast.parse((pathlib.Path(sys.argv[1]) / name).read_text(encoding="utf-8"), feature_version=(3, 8))
+    print(name)
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "${#lines[@]}" -eq 2 ]
+}
+
 # --- the bash door -------------------------------------------------------------------
 
 # _capture <block line>...: a capture idea of project wid, whose origin is acme/widgets.
@@ -418,7 +687,7 @@ _door() {
 @test "deps.sh: check passes the reader's answer through" {
   _capture 'Blocked by: #5, other/r#6'
   _door check --slug idea
-  _rows "blocked${T}num${T}#5${T}4" "blocked${T}ref${T}other/r#6${T}4"
+  _rows "blocked${T}num${T}#5${T}4${T}1${T}5" "blocked${T}ref${T}other/r#6${T}4$NO"
 
   # The default filing target gives #5 its repo.
   _capture 'Blocked by: #5, acme/widgets#5'
@@ -444,7 +713,7 @@ _door() {
   _capture 'Blocked by: #5, acme/widgets#5'
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.devdoc_dir "$BATS_TEST_TMPDIR/elsewhere"
   _door check --slug idea
-  _rows "blocked${T}num${T}#5${T}4" "blocked${T}ref${T}acme/widgets#5${T}4"
+  _rows "blocked${T}num${T}#5${T}4$NO" "blocked${T}ref${T}acme/widgets#5${T}4$NO"
 }
 
 @test "deps.sh: usage, a bad target key and a reader that cannot run" {
@@ -481,4 +750,77 @@ _door() {
   _door check --slug idea
   [ "$status" -eq 1 ]
   [[ "$stderr" == *'default_issue_source must be "origin" or "fork"'* ]]
+}
+
+# --- links list: the filing and its links, for --links-only (#1390) -----------------
+
+_list() { run --separate-stderr python3 "$READER" links list "$FILED"; }
+
+@test "links list: the filing and its states" {
+  _toml_file
+  sed -i 's/^"104" = .*/"104" = "refused (permission denied)"/' "$FILED"
+  _list
+  [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+  [ "$output" = $'filing\t7\tgithub\to/r\torigin\nlink\t1042\tpending\nlink\t104\trefused (permission denied)' ] || { echo "$output"; return 1; }
+
+  sed -i 's/^backend = .*/backend = "Disk"/; s/^repo = .*/repo = "disk"/; s/^target = .*/target = "fork"/' "$FILED"
+  _list
+  [ "${lines[0]}" = $'filing\t7\tDisk\tdisk\tfork' ] || { echo "$output$stderr"; return 1; }
+
+  # A host-qualified repo is one too.
+  _toml_file
+  sed -i 's#^repo = .*#repo = "ghe.example.com/o/r.x_y-z"#' "$FILED"
+  _list
+  [ "${lines[0]}" = $'filing\t7\tgithub\tghe.example.com/o/r.x_y-z\torigin' ] || { echo "$output$stderr"; return 1; }
+
+  # What github.sh takes is what a filing records: a part may start with a hyphen.
+  _toml_file
+  sed -i 's#^repo = .*#repo = "o/-r"#' "$FILED"
+  _list
+  [ "${lines[0]}" = $'filing\t7\tgithub\to/-r\torigin' ] || { echo "$output$stderr"; return 1; }
+
+  # No table: nothing to say, whatever else the file holds.
+  printf 'issue_num = "ABC-7"\nbackend = "jira"\n' > "$FILED"
+  _list
+  [ "$status" -eq 0 ]
+  [ -z "$output$stderr" ]
+}
+
+@test "links list: a value file.sh would not write is refused" {
+  local n=0 change want
+  while IFS='|' read -r change want; do
+    n=$((n + 1))
+    _toml_file
+    sed -i "$change" "$FILED"
+    cp "$FILED" "$BATS_TEST_TMPDIR/before"
+    _list
+    _left 3 "$want" || { echo "leg $n: $change"; return 1; }
+  done <<'LEGS'
+s/^issue_num = .*//|its issue_num is missing or malformed
+s/^issue_num = .*/issue_num = 7/|its issue_num is missing or malformed
+s/^issue_num = .*/issue_num = "-7"/|its issue_num is missing or malformed
+s/^backend = .*//|its backend is missing or malformed
+s/^backend = .*/backend = "gitlab"/|its backend is missing or malformed
+s/^backend = .*/backend = "Disk"/|its repo is missing or malformed
+s/^repo = .*/repo = 5/|its repo is missing or malformed
+s/^repo = .*/repo = "-o\/r"/|its repo is missing or malformed
+s/^repo = .*/repo = "..\/.."/|its repo is missing or malformed
+s/^repo = .*/repo = "-h\/o\/r"/|its repo is missing or malformed
+s/^repo = .*/repo = "o\/r\\n"/|its repo is missing or malformed
+s/^repo = .*/repo = "o"/|its repo is missing or malformed
+s/^target = .*//|its target is missing or malformed
+s/^target = .*/target = "both"/|its target is missing or malformed
+s/^"104" = .*/"0104" = "pending"/|a link's issue number is malformed
+s/^"104" = .*/"104" = "done"/|the state of the link to #104 is malformed
+s/^"104" = .*/"104" = 1/|the state of the link to #104 is malformed
+s/^\[blocked_by\]/[blocked_by/|it is not TOML
+LEGS
+  [ "$n" -eq 18 ]
+  printf 'blocked_by = "x"\n' > "$FILED"; cp "$FILED" "$BATS_TEST_TMPDIR/before"
+  _list
+  _left 3 'its blocked_by is not a table'
+  rm "$FILED"
+  _list
+  [ "$status" -eq 3 ]
+  [ "$stderr" = 'deps-block: filed.toml: it cannot be read' ]
 }

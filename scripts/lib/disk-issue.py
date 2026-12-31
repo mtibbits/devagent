@@ -27,7 +27,9 @@ try:
 except ImportError:   # Windows: _folder_lock uses msvcrt
     fcntl = None
 
-KEYS = ("state", "status", "parent", "labels", "github")
+# Also the order they are written in. A devagent that does not know a key ends the
+# header at its line, so a new key goes last (#1390).
+KEYS = ("state", "status", "parent", "labels", "github", "blocked_by")
 MAX_UNCLOSED = 1000
 _IS_WINDOWS = os.name == "nt"
 _LOCK_WAIT_S = 5.0
@@ -156,6 +158,15 @@ def _validate(key: str, raw: str):
         if not m:
             raise ValueError(f'parent must be an issue number such as 3 or #3, got "{raw}"')
         return int(m.group(1))
+    if key == "blocked_by":
+        found = [_PARENT_RE.match(p.strip(" \t")) for p in raw.split(",")]
+        if not all(found):
+            raise ValueError(f'blocked_by must be a comma-separated list of issue numbers such as 3, 7, got "{raw}"')
+        numbers = [int(m.group(1)) for m in found]
+        twice = next((n for n in numbers if numbers.count(n) > 1), None)
+        if twice is not None:
+            raise ValueError(f"blocked_by lists {twice} twice")
+        return numbers
     if key == "labels":
         parts = [p.strip(" \t") for p in raw.split(",")]
         if any(not p for p in parts):

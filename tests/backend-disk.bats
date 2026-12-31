@@ -283,6 +283,8 @@ on_merge: status Done, closed'
   PATH=".:$PATH" run --separate-stderr "$DISK" transition "$D" 3 on_draft_start --project p
   [ "$status" -eq 0 ] || { echo "transition: $status $stderr" >&2; false; }
   grep -qx 'status: In Progress' "$D/3.md"
+  PATH=".:$PATH" run --separate-stderr "$DISK" link-blocked-by "$D" 3 2
+  [ "$status" -eq 0 ] || { echo "link-blocked-by: $status $stderr" >&2; false; }
   PATH=".:$PATH" run --separate-stderr "$DISK" create "$D" "T" "$BATS_TEST_TMPDIR/body.md"
   [ "$status" -eq 0 ] || { echo "create: $status $stderr" >&2; false; }
   [ "$output" = 4 ]
@@ -937,7 +939,8 @@ git_at() {
            "create|$ROOT/a/b|T|$BATS_TEST_TMPDIR/body.md" "create|$D|T|$BATS_TEST_TMPDIR/body.md|--label|a,b" \
            "transition|$D|3|on_ship|--project|p" "transition|$D|7|on_draft_start|--project|p" \
            "transition|$D|9|on_merge|--project|p" "state-list|$D" "issue-list|$D" "state-class|$D|7" \
-           "state-class|$D|9" "state-exists|$D|x" "state-list|$ROOT/missing" "issue-list|rel"; do
+           "state-class|$D|9" "state-exists|$D|x" "state-list|$ROOT/missing" "issue-list|rel" \
+           "link-blocked-by|$D|3|2" "link-blocked-by|$D|7|2" "link-blocked-by|$D|9|2" "link-blocked-by|$D|3|3"; do
     IFS='|' read -r -a args <<<"$c"
     DEVAGENT_PROJECT=p run --separate-stderr "$DISK" "${args[@]}"
     no_mark || { echo "leak from: $c" >&2; false; }
@@ -957,7 +960,84 @@ git_at() {
   GIT_TEST_ASSUME_DIFFERENT_OWNER=1 run --separate-stderr "$DISK" issue-list "$D"
   no_mark
   n=$((n + 1))
-  [ "$n" -ge 20 ]
+  [ "$n" -ge 24 ]
+}
+
+# ---------------------------------------------------------------- link-blocked-by (#1390)
+
+link() { run --separate-stderr "$DISK" link-blocked-by "$D" "$@"; }
+
+@test "disk: issue-list returns blocked_by, and an empty list without the key" {
+  list_fixture
+  printf '%s\n' '# Third' 'blocked_by: #1, 2' '' 'x' > "$D/3.md"
+  run --separate-stderr bash -c '"$1" issue-list "$2" | python3 "$3/scripts/lib/wbs-import.py" check' _ "$DISK" "$D" "$PLUGIN_ROOT"
+  [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+  [ "$output" = 3 ]
+  run --separate-stderr "$DISK" issue-list "$D"
+  [ "$(json_get "${lines[2]}" 'o["blocked_by"]')" = '["disk:1", "disk:2"]' ]
+  [ "$(json_get "${lines[1]}" 'o["blocked_by"]')" = '[]' ]
+}
+
+@test "disk: link-blocked-by adds once and changes nothing else" {
+  cp "$FIX/full.md" "$D/2.md"
+  link 2 1042
+  [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+  [ -z "$output$stderr" ]
+  cp "$D/2.md" "$BATS_TEST_TMPDIR/once"
+  grep -vx 'blocked_by: 1042' "$D/2.md" > "$BATS_TEST_TMPDIR/rest"
+  cmp "$BATS_TEST_TMPDIR/rest" "$FIX/full.md"
+  link 2 1042
+  [ "$status" -eq 0 ]
+  cmp "$D/2.md" "$BATS_TEST_TMPDIR/once"
+  link 2 7
+  [ "$status" -eq 0 ]
+  grep -qx 'blocked_by: 1042, 7' "$D/2.md"
+  [ ! -e "$D/.disk.lock" ]
+}
+
+@test "disk: a held .disk.lock makes link-blocked-by exit 1, writing nothing" {
+  cp "$FIX/full.md" "$D/2.md"
+  : > "$D/.disk.lock"
+  link 2 7
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"is locked (.disk.lock)"* ]]
+  cmp "$D/2.md" "$FIX/full.md"
+}
+
+@test "disk: five link-blocked-by calls at once leave five entries" {
+  cp "$FIX/full.md" "$D/2.md"
+  local i pids=()
+  for i in 11 12 13 14 15; do "$DISK" link-blocked-by "$D" 2 "$i" & pids+=("$!"); done
+  wait "${pids[@]}" || true
+  [ "$(sed -n 's/^blocked_by: //p' "$D/2.md" | sed 's/, /\n/g' | sort | tr '\n' ' ')" = '11 12 13 14 15 ' ] || { cat "$D/2.md"; return 1; }
+  [ ! -e "$D/.disk.lock" ]
+}
+
+@test "disk: link-blocked-by exits" {
+  local n=0 want args
+  cp "$FIX/full.md" "$D/2.md"
+  printf '%s\n' '# T' 'state: maybe' > "$D/7.md"
+  while read -r want args; do
+    n=$((n + 1))
+    # shellcheck disable=SC2086  # the words of a leg are its arguments
+    run --separate-stderr "$DISK" link-blocked-by ${args//@/$D}
+    [ "$status" -eq "$want" ] || { echo "leg $n ($args): $status $stderr"; return 1; }
+    [ -z "$output" ]
+    [ -n "$stderr" ]
+    no_mark
+  done <<'LEGS'
+1
+1 @ 2
+1 @ 2 x
+1 @ 0 7
+1 @ 2 2
+1 @ 2 1234567890123456789
+1 @/missing 2 7
+4 @ 9 7
+5 @ 7 1
+LEGS
+  [ "$n" -eq 9 ]
+  cmp "$D/2.md" "$FIX/full.md"
 }
 
 # ---------------------------------------------------------------- final review fixes

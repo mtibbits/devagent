@@ -145,10 +145,10 @@ _codes_contiguous() {
             scope-unkeyable yes-refused user-ignored quarantine-unmapped \
             quarantine-label-missing events-unsupported events-unavailable disk-backend \
             local-backend fields-unsupported raw-body state-exists-unsupported \
-            state-exists-unavailable; do
+            state-exists-unavailable links-under-policy; do
     [ -n "${TRUST_REFUSAL_DETAIL[$id]:-}" ] || { echo "no detail for $id" >&2; false; }
   done
-  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 24 ]
+  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 25 ]
   for id in "${!TRUST_REFUSAL_DETAIL[@]}"; do
     want=9
     case "$id" in whoami-unavailable|events-unavailable|state-exists-unavailable) want=10 ;; esac

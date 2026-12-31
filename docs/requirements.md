@@ -739,13 +739,16 @@ tracker.
   or malformed, or while the capture has an operator
   question that is not done,
   never files one capture twice, and, when permitted, commits the capture's
-  folder alone. {refines: SR-7}
+  folder alone. On GitHub and disk it links the new issue to the blockers in the
+  same repository, states the others in the body, records each link's state, and
+  can retry the links that failed. {refines: SR-7}
 - FR-81: devagent's one-pass capture command runs capture, scaffold,
   red-team, bounded revision and filing for one topic without asking in
   between. It halts before filing when a finding challenges the capture's
   premise or blocking findings survive the last revision, and when the leak
   gate holds a capture, asking one question per run when the cause is the
-  denylist. It never confirms past a closed gate, and ends with a manifest of each capture's outcome.
+  denylist. It never confirms past a closed gate, and ends with a manifest of each capture's
+  outcome, its dependency links included.
   {refines: SR-7}
 - FR-82: A capture whose content has landed moves to the captures archive
   with a ledger line, and is never deleted. {refines: SR-7}
@@ -1194,7 +1197,8 @@ Partly delivered. A requirement here that is not built yet starts with
 - EI-1: Issue-tracker backend contract (GitHub, GitLab, JIRA, a folder of
   issue files on disk, or a custom backend): devagent fetches an issue and
   its comments as fixed Markdown,
-  creates issues, moves an issue to a mapped stage, and reads its state,
+  creates issues, links an issue to its blockers (GitHub and disk), moves an
+  issue to a mapped stage, and reads its state,
   comments, change events and the account its credential belongs to. It
   reads success, usage error, auth failure, not found, malformed response and
   not implemented as distinct exit codes.

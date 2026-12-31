@@ -144,3 +144,22 @@ run_backend_suite() {
   run "${BATS_DIR}/../scripts/issue/github.sh" repo-owner
   [ "$status" -eq 1 ]
 }
+
+@test "contract: gitlab, jira and custom answer link-blocked-by and viewer-permission with exit 2 (#1390)" {
+  local f n=0 b want v
+  for f in "${BATS_DIR}/../scripts/issue/"*.sh; do
+    n=$((n + 1))
+    b="$(basename "$f")"
+    for v in link-blocked-by viewer-permission; do
+      # A backend that has the verb refuses bad arguments with 1: its caller
+      # records a 2 as "this tracker cannot link".
+      case "$b $v" in
+        "github.sh "*|"disk.sh link-blocked-by") want=1 ;;
+        *) want=2 ;;
+      esac
+      run "$f" "$v"
+      [ "$status" -eq "$want" ] || { echo "$b $v: status $status, want $want" >&2; false; }
+    done
+  done
+  [ "$n" -eq 5 ]
+}

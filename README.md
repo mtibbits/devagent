@@ -489,6 +489,13 @@ Before those checks, `/devagent:file` reads the draft's `## Dependencies` block 
 that still holds the template's placeholder or is malformed; a draft with no block is filed with a
 warning (#1105).
 
+On GitHub and disk, each `Blocked by:` entry in the repo you file to becomes a native blocked-by link
+of the new issue (#1390). The others are filed as text, `Blocked by (not linked):`, and your
+`draft.md` is not changed. On GitHub the account needs `TRIAGE` or above; with less, and on any host
+with a trust policy, every entry stays as text. A link that fails leaves the issue filed, and until it
+is written the dependency is recorded only in the capture's `filed.toml`: write what is left with
+`/devagent:file --links-only <slug>`.
+
 ## Trust policy
 
 On a shared queue, a trust policy (`policy.toml`, #711) names the trusted
@@ -616,7 +623,7 @@ To add a new backend:
 Every issue backend MUST implement `fetch`, `create`, `transition`, `state`
 and `comment-list`, and MAY implement `state-list`, `issue-list`,
 `state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`,
-and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (spec §9.1):
+filing's `link-blocked-by` and `viewer-permission`, and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (spec §9.1):
 
 | Verb           | Args                                            | Output / exit       |
 |----------------|-------------------------------------------------|---------------------|
@@ -633,6 +640,8 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (
 | `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |
 | `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
 | `issue-fields` | `<repo> <num>`                                  | one JSON object: the raw title and body, and the header's state, author, labels, URL and created date (optional; read by `pull` under a trust policy in place of `fetch`; 1 = a failed read; absent = exit 78, or 2) |
+| `link-blocked-by` | `<repo> <num> <blocker>`                     | exit 0 once `<blocker>` blocks `<num>`, 3 permission denied, 2 or 78 unsupported, else failed (optional; GitHub and disk; called by `/devagent:file`, which never asks a custom backend) |
+| `viewer-permission` | `<repo>`                                   | the account's permission in GitHub's words, such as `WRITE` (optional; GitHub only; read by `/devagent:file` before it links; absent = exit 2) |
 | `repo-owner`   | `<repo>`                                        | `<owner-id>\t<owner-login>` from one repository call (optional; read by the leak gate's tracker check; GitHub only; absent = exit 78, or 2) |
 | `post-comment` | `<repo> <num> --project <name> (--issue <issue-dir-name> \| --capture <slug>) --file <post> --review <record>` | the new comment's URL, after the leak gate passes inside the verb (optional; GitHub only; a hold exits the `leak-held` code; the other backends answer 2) |
 | `issue-body`   | `<repo> <num>`                                  | the issue's body, byte for byte, the base of a body edit (optional; GitHub only; exit 9 under a trust policy in scope; the other backends answer 2) |

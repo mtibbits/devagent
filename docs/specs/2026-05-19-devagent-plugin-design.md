@@ -842,8 +842,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
 - **Per-step commits (#1055).** Each devDoc path is committed by the step
   after which it stops changing often:
   - filing (`capture/file.sh`): `Captures/<slug>/`, after `filed.toml` is
-    written and the URL is on stdout, subject `devdoc: file <slug> as
-    <repo>#<issue_num>`;
+    written, the URL is on stdout and the last link is tried (#1390), subject
+    `devdoc: file <slug> as <repo>#<issue_num>`; `--links-only` commits it again
+    as `devdoc: links of <slug> (<repo>#<issue_num>)`;
   - ship (`ship.sh`): the issue folder, after its row, its log line and the
     URL, and on the zero-diff skip too, subject `devdoc: <issue> ship`;
   - cleanup: the issue folder again, plus a changed `WBS.md`;
@@ -993,7 +994,7 @@ Captures/2026-05-19-corn-planting/
 ├── redteam.md                           # populated by /devagent:redissue; its Reviewed-sha256: line by stamp-review.sh (#968)
 ├── .review-hash                         # #968: from a redissue run's start to its stamp (a filing removes a leftover): the hashes of the draft and of the redteam.md found there
 ├── gate.log                             # #968: the leak gate's verdicts, and each --yes override, one line each, per filing run
-├── filed.toml                           # populated by /devagent:file: issue_num, url
+├── filed.toml                           # populated by /devagent:file: issue_num, url; [blocked_by]: one `"<N>" = "<state>"` line per native link (#1390)
 ├── tiers.toml                           # #1101 model-tier proposal (thinking/checking); /devagent:file labels departures
 ├── STUCK                                # #965: an operator question about the draft, raised unattended (§5.3); one at a time
 ├── questions/                           # #965: the capture's question records (<NN>-<name>.md), its .performed-<NN>-grant markers and .lock
@@ -2251,7 +2252,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:capture epic <text>` | script + skill | Force-type to epic |
 | `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts, each with its Dependencies block filled (#1105) |
 | `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968); on every tier it checks the draft's Dependencies block, and from Standard up each `Blocked by` entry on its tracker (#1105) |
-| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
+| `/devagent:file <capture-slug> [origin\|fork]`, `/devagent:file --links-only <capture-slug>` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
 | `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
@@ -2570,9 +2571,41 @@ permission gate, for every target, a disk target included, and with or without
 
     file.sh: capture <slug> was not filed: correct the ## Dependencies block in draft.md, then run /devagent:redissue <slug>
 
-A refusal creates nothing and leaves no `.pending` and no `gate.log`. What is
-filed is `draft.md` as it stands. `scripts/capture/deps.sh check --slug <slug>`
+A refusal creates nothing and leaves no `.pending` and no `gate.log`.
+`scripts/capture/deps.sh check --slug <slug>`
 runs the same check without filing, for the capture skill and the red-team.
+
+**Native links (#1390).** A `Blocked by:` entry becomes a native blocked-by link
+of the new issue when all of this holds: it names an issue of the very repo filed
+to; the backend is `github` or disk; no trust policy is on the host, in scope or
+not; and, on GitHub, `viewer-permission` (§9.1) answers `TRIAGE`, `WRITE`,
+`MAINTAIN` or `ADMIN`. The permission is read once, after the gates, and only when
+an entry could use it. Any other answer, or none, keeps every entry as text and
+prints one of
+
+    file.sh: links: the account's permission on <repo> is <WORD>, so every dependency stays as text
+    file.sh: links: the account's permission on <repo> could not be read, so every dependency stays as text
+
+What is filed is `draft.md` with its block rewritten, from a temporary file;
+`draft.md` itself never changes, and a draft with no block, or with
+`Blocked by: none` alone, is filed as it stands:
+
+- the entries that get no link stay, as `Blocked by (not linked): <ref>, <ref>`,
+  each as written; with none left the section goes;
+- the `Not blocking:` lines move to the end of `## Related` or
+  `## Relationships`, or to a new `## Related`.
+
+After the create, in this order: `filed.toml`, with every link `pending` under
+`[blocked_by]`; `.pending` removed; the URL on stdout; one `link-blocked-by` call
+per link, in draft order, each state saved before the next call; the devDoc
+commit. A kill at any point leaves the unfinished links `pending`. The states are
+a closed set: `pending`, `linked`, `failed (exit <n>)`,
+`refused (permission denied)` and `refused (unsupported)`. Each link prints one
+`file.sh: link #<N>: <state>` line on stderr, with the remedy when it is not
+`linked`. A link never changes the exit: the issue is filed.
+
+No verb is ever given the repo part of a reference: a link call gets the repo
+filed to, the new issue's number and the entry's number.
 
 **The leak gate on a filing (#968).** After those checks, the
 permission gate and the repo, title and backend checks, and before the label
@@ -2616,8 +2649,28 @@ only when someone publishes it from the disk folder, and
 an issue published from there later was never checked at filing. A `disk.sh` in
 another backends directory is gated like any tracker.
 
+The gate reads `draft.md`, and the body filed is made from it (#1390): the body
+adds only the fixed words `Blocked by (not linked):` and `## Related`, so it
+says nothing the gate has not read.
+
 An edit made to `draft.md` between the checks and the `create` call is not seen
 (accepted).
+
+**Retrying links (#1390).** `file.sh --links-only --slug <slug> [--yes]` writes
+the links that `filed.toml` holds as `pending` or `failed`, in this order: usage
+(exit 2; `--target` and `--refile` are refused); any trust policy on the host
+(exit 9, before a tracker call); `filed.toml` read and checked (exit 3); nothing
+left to write (exit 0, whatever the gate says); the backend and, for disk, the
+folder from the owning project's config by the recorded `target` (exit 3);
+`push_mr` or `--yes`, skipped for the plugin's own `disk.sh` (exit 4); the
+writes; the devDoc commit; exit 0, or 3 when a link is still open. It never opens
+`draft.md`, and no draft, question, tier, block or leak check runs, because it
+sends recorded issue numbers alone. A `.pending` marker beside `filed.toml` gives
+a warning, and the links of the recorded issue are retried. Filing a filed capture
+again without `--refile` exits 3 as before; while links are `pending` or `failed`,
+its line names them and `/devagent:file --links-only <slug>`, not `--refile`. A
+link whose cause lasts stays `failed`: once the dependency is on the issue as
+text, deleting the entry's line under `[blocked_by]` settles it.
 
 **The devDoc not-pushed line (#1148).** After the project blocks (`--all`: after
 every block; `<project>`: after its own), `/devagent:status` prints one line for
@@ -5812,8 +5865,10 @@ in the rest of §8. One exception: with any policy on the host, in scope or
 not, `capture/file.sh` files through the backend and repo configured for the
 project that owns `DEVAGENT_DEVDOC_DIR` (the project its scope was decided
 for), ignoring the `DEVAGENT_ISSUE_BACKEND*` and `DEVAGENT_REPO_*`
-environment, so an unscoped devdoc cannot file onto a scoped repo. With no
-policy and `DEVAGENT_ISSUE_BACKEND` unset, `capture/file.sh` takes the backend
+environment, so an unscoped devdoc cannot file onto a scoped repo. With any
+policy on the host it also writes no blocked-by link: every dependency is filed
+as text, and `--links-only` is refused (exit 9, `links-under-policy`; #1390).
+With no policy and `DEVAGENT_ISSUE_BACKEND` unset, `capture/file.sh` takes the backend
 from that same project's config, for every backend, and fills in each repo
 variable and the backend dir that the environment leaves unset; an exported
 value wins (#1009).
@@ -6438,6 +6493,8 @@ post-comment <repo> <num> --project <name> (--issue <issue-dir-name> | --capture
 issue-body   <repo> <num>                                  → the issue's body, byte for byte (MAY; #967, GitHub only)
 edit-body    <repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>
                                                            → the issue's URL (MAY; #967, GitHub only)
+link-blocked-by   <repo> <num> <blocker>                   → nothing (MAY; #1390, GitHub and disk)
+viewer-permission <repo>                                   → the account's permission word (MAY; #1390, GitHub only)
 ```
 
 `events`, `comment-records` and `whoami` (#712) are optional and read-only:
@@ -6639,6 +6696,30 @@ caller is `depends_decide` (`scripts/lib/depends.sh`), for the merge step
 class is `done` is satisfied, `open`/`in_progress` waits `open, no PR`,
 anything else waits `closed: <reason>`.
 
+**The link verbs (#1390).** `link-blocked-by <repo> <num> <blocker>` records that
+issue `<blocker>` blocks issue `<num>`, both of `<repo>`. `file.sh` (§6.5) is its
+only caller and reads the exit alone; stdout is empty.
+
+| exit | meaning |
+|---|---|
+| 0 | linked, or already linked |
+| 2 | unsupported: the backend has no such verb, or the server no such mutation. Final. The caller reads 78 the same way |
+| 3 | permission denied |
+| other | the call failed; it may be retried |
+
+A bad argument, a wrong host, a missing tool and an issue that would block itself
+exit 1, never 2 or 3, because those two are final. GitHub runs
+`gh issue edit --add-blocked-by`, and the `addBlockedBy` GraphQL mutation when gh
+is too old for that flag, with `GH_HOST` unset and a host-qualified repo. Disk adds
+the number to the `blocked_by` key of `<num>.md` under the folder's lock
+(`docs/disk-issues.md`); it exits 4 with no `<num>.md`, 5 when that file fails the
+format check, and never 2 or 3. It does not check that `<blocker>` exists. GitLab,
+JIRA and the custom stub have neither verb and answer 2.
+
+`viewer-permission <repo>` prints the account's permission on the repository as
+GitHub words it (`ADMIN`, `MAINTAIN`, `WRITE`, `TRIAGE`, `READ`, `NONE`); any
+failure exits 1 and prints nothing on stdout.
+
 **The disk backend (#1009).** `scripts/issue/disk.sh` answers this contract
 from `<N>.md` files in one folder, with no account and no network; the file
 format is `docs/disk-issues.md`. `<repo>` is the folder, by an absolute path
@@ -6682,6 +6763,7 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 | `state-list`, `issue-list` | ok | folder fault, or no folder argument | never | | a file fails the format check |
 | `state-class` | ok | folder fault, or wrong arguments | never | no `<N>.md` | the file fails the format check |
 | `state-exists` | the status exists | folder fault | wrong arguments | never | |
+| `link-blocked-by` | linked, or already linked | folder fault, a held lock, or wrong arguments | never | no `<N>.md` | the file fails the format check, and it is not rewritten |
 
 `events`, `comment-records`, `whoami` and `issue-fields` exit 78.
 
