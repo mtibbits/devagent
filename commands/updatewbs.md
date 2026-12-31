@@ -36,7 +36,8 @@ update)`, and never pushes: that merge shows in `/devagent:status` as a commit
 not on origin until the next cleanup pushes it. It makes one attempt at the
 devDoc lock; the reconcile's own write keeps its full bound. Its network calls
 share one budget, `DEVAGENT_DEVDOC_SYNC_SECS` (default 30 s; allow the knob plus
-5 s), as cleanup's sync does. Cleanup's own
+5 s), as cleanup's sync does. Inside its hold it can also wait up to 3 s by
+default for an `index.lock` another git process holds (spec §3.3). Cleanup's own
 reconcile does not sync. A sync that refuses or skips prints one line and the
 step goes on, with the same exit:
 `wbs-update.sh: wbs update: devDoc sync <refused|skipped> for <repo> (<branch>): <reason>. [<remedy>. ]This step uses this machine's copy; the next cleanup syncs again.`

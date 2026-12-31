@@ -2,8 +2,9 @@
 # scripts/lib/devdoc-repo.sh — the devDoc repository discipline (#749).
 # Every devagent write into the shared devDoc repository goes through here:
 # read-only git calls that never take git's optional index lock, the ONE
-# definition of the paths a cleanup owns, the mid-merge check, and the
-# best-effort one-folder commit of filing and ship (#1055).
+# definition of the paths a cleanup owns, the mid-merge check, the ONE add and
+# commit (devdoc_commit_paths, #1056), and the best-effort one-folder commit of
+# filing and ship (#1055).
 # Needs io.sh (die/warn/info). Safe to source multiple times.
 
 : "${DEVAGENT_GIT:=git}"
@@ -36,8 +37,8 @@ devdoc_git_ro() { GIT_OPTIONAL_LOCKS=0 "$DEVAGENT_GIT" "$@"; }
 
 # devdoc_repo_top <path> — canonical (pwd -P) toplevel of the git repository
 # holding the nearest EXISTING ancestor of <path> (the path itself may not
-# exist yet). rc 1 and no output outside a repo. promote-potholes.sh's
-# _repo_of is this helper (one home for the rule, register Issue-565).
+# exist yet). rc 1 and no output outside a repo. One home for the rule
+# (register Issue-565).
 devdoc_repo_top() {
     local d="${1:-}" top
     while [ -n "$d" ] && [ ! -d "$d" ] && [ "$d" != / ]; do d="$(dirname "$d")"; done
@@ -47,13 +48,13 @@ devdoc_repo_top() {
     ( cd "$top" 2>/dev/null && pwd -P )
 }
 
-# _devdoc_rel <repo_top> <path> — <path> relative to <repo_top> (from
+# devdoc_rel <repo_top> <path> — <path> relative to <repo_top> (from
 # devdoc_repo_top); rc 1 when <path> is outside it. <path>'s parent must exist.
 # Git derives both the prefix and the toplevel, never a string compare of a
 # typed path: on a case-insensitive filesystem a config path in another
 # letter case (or a junction / 8.3 form) names the same directory, and
 # `pwd -P` keeps the typed form while git reports the on-disk one.
-_devdoc_rel() {
+devdoc_rel() {
     local top="$1" p="$2" d leaf="" pre t
     if [ -d "$p" ]; then d="$p"; else d="$(dirname "$p")"; leaf="$(basename "$p")"; fi
     [ -d "$d" ] || return 1
@@ -73,20 +74,20 @@ _devdoc_rel() {
 # reconcile's and the step-7 copy's output, and any hand edit riding with
 # them). THE ONE DEFINITION OF THE OWNED SET — a new owned path joins here.
 # rc 1 outside a repo; rc 2 when the issue dir is outside the repo holding
-# devdoc_dir.
+# devdoc_dir; rc 3 when `git status` failed (#1056): which files changed is then
+# unknown and DEVDOC_OWNED is not usable, never the set without them.
 devdoc_owned_pathspecs() {
-    local devdoc_dir="$1" issue_dir="$2" top rel spec name
+    local devdoc_dir="$1" issue_dir="$2" top rel spec name st
     DEVDOC_OWNED=()
     top="$(devdoc_repo_top "$devdoc_dir")" || return 1
-    rel="$(_devdoc_rel "$top" "$issue_dir")" || return 2
+    rel="$(devdoc_rel "$top" "$issue_dir")" || return 2
     [ "$rel" != . ] || return 2        # the issue dir IS the repo: no narrower scope exists
     DEVDOC_OWNED+=(":(top,literal)$rel")
     for name in WBS.md WBS-ownership.jsonl; do
-        if rel="$(_devdoc_rel "$top" "$devdoc_dir/$name")"; then
+        if rel="$(devdoc_rel "$top" "$devdoc_dir/$name")"; then
             spec=":(top,literal)$rel"
-            if [ -n "$(devdoc_git_ro -C "$top" status --porcelain -- "$spec")" ]; then
-                DEVDOC_OWNED+=("$spec")
-            fi
+            st="$(devdoc_git_ro -C "$top" status --porcelain -- "$spec")" || return 3
+            if [ -n "$st" ]; then DEVDOC_OWNED+=("$spec"); fi
         fi
     done
 }
@@ -180,7 +181,7 @@ devdoc_unowned_report() {
 # ---------------------------------------------------------------------------
 
 # := so a re-source never forgets a lock this process holds.
-: "${DEVDOC_LOCK_OWNED:=0}" "${DEVDOC_LOCK_PATH:=}" "${_DEVDOC_TIMEOUT_WARNED:=0}"
+: "${DEVDOC_LOCK_OWNED:=0}" "${DEVDOC_LOCK_PATH:=}" "${_DEVDOC_KNOBS_WARNED:=}"
 
 # devdoc_in_git <dir> — rc 0: in a git repository (prints the canonical common
 # dir); rc 1: no .git entry at <dir> or any ancestor; rc 2: a .git entry
@@ -221,23 +222,22 @@ devdoc_lock_path() {
     esac
 }
 
-# _devdoc_lock_timeout — resolve DEVAGENT_DEVDOC_LOCK_TIMEOUT (seconds,
-# ^[0-9]{1,5}$, default 60, 0 = one attempt) into DEVDOC_LOCK_TIMEOUT_S; an
-# invalid value warns once per process and uses the default.
-_devdoc_lock_timeout() {
-    local v="${DEVAGENT_DEVDOC_LOCK_TIMEOUT:-}"
-    if [ -z "$v" ]; then
-        DEVDOC_LOCK_TIMEOUT_S=60
-    elif [[ "$v" =~ ^[0-9]{1,5}$ ]]; then
-        DEVDOC_LOCK_TIMEOUT_S=$((10#$v))
-    else
-        DEVDOC_LOCK_TIMEOUT_S=60
-        if [ "$_DEVDOC_TIMEOUT_WARNED" -eq 0 ]; then
-            warn "DEVAGENT_DEVDOC_LOCK_TIMEOUT='$v' is not a whole number of seconds (0-99999) - using 60"
-            _DEVDOC_TIMEOUT_WARNED=1
-        fi
+# _devdoc_knob <env name> <default> <unit> <variable> — set <variable> to the env
+# value (^[0-9]{1,5}$), or to <default> when it is unset or, with one warning per
+# knob and process, invalid.
+_devdoc_knob() {
+    local v="${!1:-}" n="$2"
+    if [[ "$v" =~ ^[0-9]{1,5}$ ]]; then
+        n=$((10#$v))
+    elif [ -n "$v" ] && [[ " $_DEVDOC_KNOBS_WARNED " != *" $1 "* ]]; then
+        warn "$1='$v' is not a whole number of $3 (0-99999) - using $2"
+        _DEVDOC_KNOBS_WARNED="$_DEVDOC_KNOBS_WARNED $1"
     fi
+    printf -v "$4" '%s' "$n"
 }
+
+# _devdoc_lock_timeout — DEVDOC_LOCK_TIMEOUT_S from the env (0 = one attempt).
+_devdoc_lock_timeout() { _devdoc_knob DEVAGENT_DEVDOC_LOCK_TIMEOUT 60 seconds DEVDOC_LOCK_TIMEOUT_S; }
 
 # devdoc_lock_deadline_start — export DEVAGENT_DEVDOC_LOCK_DEADLINE (epoch
 # seconds) as now + the bound, unless an earlier valid deadline is already
@@ -343,8 +343,13 @@ devdoc_lock_acquire() {
 
 # devdoc_lock_release — release a lock THIS process acquired: only when
 # DEVDOC_LOCK_OWNED=1 and the record's token is ours. Idempotent; never
-# fails (safe as the first command of an EXIT trap).
+# fails (safe as the first command of an EXIT trap). Owner or not, it also
+# removes the stderr file of a git call that a signal cut short (#1056).
 devdoc_lock_release() {
+    if [ -n "${_DEVDOC_ERRF:-}" ]; then
+        rm -f -- "$_DEVDOC_ERRF" 2>/dev/null || true
+        _DEVDOC_ERRF=""
+    fi
     if [ "${DEVDOC_LOCK_OWNED:-0}" = 1 ] && [ -n "${DEVDOC_LOCK_PATH:-}" ] \
         && [ -n "${DEVAGENT_DEVDOC_LOCK_TOKEN:-}" ] \
         && [ "$(_devdoc_lock_field "$DEVDOC_LOCK_PATH" token)" = "$DEVAGENT_DEVDOC_LOCK_TOKEN" ]; then
@@ -385,13 +390,164 @@ devdoc_mid_operation() {
 }
 
 # ---------------------------------------------------------------------------
+# #1056: the ONE devDoc add and commit, and its wait for git's own index.lock.
+# Another git process (an IDE, another session) can hold .git/index.lock for a
+# moment. An index-writing call that fails on it is repeated within a bound; no
+# other failure is ever repeated, and nothing here removes an index.lock.
+#   DEVAGENT_DEVDOC_INDEX_WAIT_MS  the bound in ms (default 3000; 0 = one attempt)
+#   DEVAGENT_DEVDOC_INDEX_POLL_MS  the pause between attempts (default 200; a test seam)
+# The bound is short because the caller holds the devDoc lock meanwhile. Its clock
+# starts at the FIRST lock failure: slow git calls before that never spend it, so a
+# non-zero bound always allows a retry. One clock covers one devdoc_commit_paths call
+# (its add and commit), or one whole sync hold: a move that meets a lock after the
+# hold's pre-check has spent the bound gets no retry.
+# ---------------------------------------------------------------------------
+
+# git's stderr under LC_ALL=C. `File exists` is required (a `Permission denied` on
+# index.lock is nobody's lock); greedy, so an apostrophe in the path matches.
+_DEVDOC_INDEX_LOCK_RE="'(.*index\.lock)': File exists"
+# Plain assignments: an inherited _DEVDOC_ERRF must never name a file to delete.
+_DEVDOC_ERRF=""
+_DEVDOC_INDEX_END=""
+DEVDOC_INDEX_LOCK=""
+DEVDOC_COMMIT_AT=""
+DEVDOC_COMMIT_WHY=""
+
+# _devdoc_index_wait_start — read the knobs and arm a fresh clock (not started yet).
+_devdoc_index_wait_start() {
+    _devdoc_knob DEVAGENT_DEVDOC_INDEX_WAIT_MS 3000 milliseconds _DEVDOC_INDEX_WAIT_MS
+    _devdoc_knob DEVAGENT_DEVDOC_INDEX_POLL_MS 200 milliseconds _DEVDOC_INDEX_POLL_MS
+    _DEVDOC_INDEX_END=""
+}
+
+# _devdoc_index_wait [<message>] — sleep one poll, or what is left of the bound, rc 0;
+# or rc 1 at once when the bound is 0 or spent. The first call starts the clock and
+# prints <message>, if given.
+_devdoc_index_wait() {
+    local s ms
+    [ "$_DEVDOC_INDEX_WAIT_MS" -gt 0 ] || return 1
+    bounded_now_us
+    if [ -z "$_DEVDOC_INDEX_END" ]; then
+        [ -z "${1:-}" ] || info "$1"
+        _DEVDOC_INDEX_END=$(( BOUNDED_NOW_US + _DEVDOC_INDEX_WAIT_MS * 1000 ))
+    elif [ "$BOUNDED_NOW_US" -ge "$_DEVDOC_INDEX_END" ]; then
+        return 1
+    fi
+    ms=$(( (_DEVDOC_INDEX_END - BOUNDED_NOW_US + 999) / 1000 ))
+    [ "$ms" -le "$_DEVDOC_INDEX_POLL_MS" ] || ms="$_DEVDOC_INDEX_POLL_MS"
+    printf -v s '%d.%03d' $((ms / 1000)) $((ms % 1000))
+    sleep "$s"
+}
+
+# _devdoc_index_lock_in <stderr file> — rc 0 with DEVDOC_INDEX_LOCK=<path> when git
+# failed because another process holds that index.lock; rc 1 otherwise.
+_devdoc_index_lock_in() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" =~ $_DEVDOC_INDEX_LOCK_RE ]]; then
+            DEVDOC_INDEX_LOCK="${BASH_REMATCH[1]}"
+            return 0
+        fi
+    done <"$1"
+    return 1
+}
+
+# _devdoc_index_run <git args…> — devdoc_git_index on the clock already armed.
+_devdoc_index_run() {
+    local rc=0
+    DEVDOC_INDEX_LOCK=""
+    if ! _DEVDOC_ERRF="$(mktemp 2>/dev/null)" || [ -z "$_DEVDOC_ERRF" ]; then
+        _DEVDOC_ERRF=""                  # no place for its stderr: one plain attempt
+        LC_ALL=C "$DEVAGENT_GIT" "$@" || rc=$?
+        return "$rc"
+    fi
+    while :; do
+        rc=0; DEVDOC_INDEX_LOCK=""
+        # In the FOREGROUND, never $(…): a TERM sent to git's parent must reach this
+        # shell and its traps, not a substitution's subshell.
+        LC_ALL=C "$DEVAGENT_GIT" "$@" 2>"$_DEVDOC_ERRF" || rc=$?
+        [ "$rc" -ne 0 ] || break
+        _devdoc_index_lock_in "$_DEVDOC_ERRF" || break
+        _devdoc_index_wait "waiting for $DEVDOC_INDEX_LOCK (held by another git process)" || break
+    done
+    [ ! -s "$_DEVDOC_ERRF" ] || cat -- "$_DEVDOC_ERRF" >&2 || true   # the last attempt's stderr
+    rm -f -- "$_DEVDOC_ERRF" 2>/dev/null || true
+    _DEVDOC_ERRF=""
+    return "$rc"
+}
+
+# devdoc_git_index <git args…> — one INDEX-WRITING git call, repeated only while it
+# fails on a held index.lock and the bound is not spent. git's exit code; its stdout
+# passes through, and its stderr (English, LC_ALL=C) is the last attempt's.
+# DEVDOC_INDEX_LOCK is the lock's path when the call failed on it, else empty. The
+# caller's EXIT trap runs devdoc_lock_release, which removes the stderr file.
+devdoc_git_index() {
+    _devdoc_index_wait_start
+    _devdoc_index_run "$@"
+}
+
+# _devdoc_commit_failed — DEVDOC_COMMIT_WHY for a failed step, DEVDOC_COMMIT_AT.
+_devdoc_commit_failed() {
+    DEVDOC_COMMIT_WHY="git $DEVDOC_COMMIT_AT failed"
+    [ -z "$DEVDOC_INDEX_LOCK" ] || DEVDOC_COMMIT_WHY="$DEVDOC_COMMIT_WHY (another git process still holds $DEVDOC_INDEX_LOCK after $_DEVDOC_INDEX_WAIT_MS ms; do not remove it while a git process is running; re-run when it is done)"
+}
+
+# devdoc_commit_paths <dir> [--as-devagent] [--no-add] <git commit option>… -- <pathspec>…
+# — THE devDoc commit: a status probe, the mid-merge check, a pathspec add -A and a
+# pathspec commit, run as `git -C <dir>`. --as-devagent commits as devagent@local;
+# --no-add skips the add (a tracked file whose failed commit must stay unstaged); the
+# other options go to `git commit`. A word equal to `--` or to one of the two flags is
+# read as that, also where it is an option's value: pass no such subject.
+#   rc 0  committed
+#   rc 1  failed (a failing `git status` included: never "nothing to commit")
+#   rc 2  nothing to commit
+#   rc 3  mid-merge, nothing staged
+# DEVDOC_COMMIT_AT is the last git step started (status, add, commit), set before the
+# step and NOT cleared on return; DEVDOC_COMMIT_WHY is the reason for rc 1, 2 and 3;
+# DEVDOC_INDEX_LOCK is the held index.lock's path when that is why it failed, else empty.
+# With no pathspec it runs no git command: such a commit would take the files other
+# sessions staged. Takes no devDoc lock, sets no trap, never dies: the caller holds the
+# lock and decides what each code means (any other code is a failure).
+# shellcheck disable=SC2034  # DEVDOC_COMMIT_WHY is a return channel, read by the callers
+devdoc_commit_paths() {
+    local dir="${1:-}" add=1 st
+    local -a id=() opts=()
+    DEVDOC_COMMIT_AT=""; DEVDOC_COMMIT_WHY=""; DEVDOC_INDEX_LOCK=""
+    [ "$#" -eq 0 ] || shift
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        case "$1" in
+            --as-devagent) id=(-c user.email=devagent@local -c user.name=devagent) ;;
+            --no-add) add=0 ;;
+            *) opts+=("$1") ;;
+        esac
+        shift
+    done
+    if [ "$#" -lt 2 ]; then DEVDOC_COMMIT_WHY="no pathspec given"; return 1; fi
+    shift
+    DEVDOC_COMMIT_AT=status
+    st="$(devdoc_git_ro -C "$dir" status --porcelain -- "$@")" || { _devdoc_commit_failed; return 1; }
+    if [ -z "$st" ]; then
+        DEVDOC_COMMIT_WHY="nothing to commit (git status lists no change; is the path ignored?)"
+        return 2
+    fi
+    if devdoc_mid_merge "$dir"; then DEVDOC_COMMIT_WHY="mid-merge (MERGE_HEAD present)"; return 3; fi
+    _devdoc_index_wait_start             # one clock for the add and the commit
+    if [ "$add" -eq 1 ]; then
+        DEVDOC_COMMIT_AT=add
+        _devdoc_index_run -C "$dir" add -A -- "$@" || { _devdoc_commit_failed; return 1; }
+    fi
+    DEVDOC_COMMIT_AT=commit
+    _devdoc_index_run -C "$dir" "${id[@]}" commit "${opts[@]}" -- "$@" \
+        || { _devdoc_commit_failed; return 1; }
+    return 0
+}
+
+# ---------------------------------------------------------------------------
 # #1055: the best-effort commit of ONE devDoc folder — filing commits
-# Captures/<slug>/, ship commits the issue folder. This is a POLICY layer over
-# cleanup's steps (in-git check, the lock, the mid-operation check, a porcelain
-# probe, a pathspec add and commit): no commit options, no retry, never a die.
-# #1056 owns the shared add/commit primitive (and its index.lock retry); when
-# it lands, the probe/add/commit lines below move onto it — this is the one
-# site to move.
+# Captures/<slug>/, ship commits the issue folder. This is a POLICY layer (the
+# in-git check, the lock, the mid-operation and detached checks) over
+# devdoc_commit_paths (#1056), which probes, adds and commits: no commit options,
+# never a die.
 # ---------------------------------------------------------------------------
 
 # _devdoc_commit_warn <dir> <subject> <reason> <remedy kind> — the ONE warning
@@ -414,12 +570,14 @@ _devdoc_commit_warn() {
 # commit <dir> alone (a `:(top,literal)` pathspec add and commit) in the
 # repository holding <devdoc_dir>, under the devDoc lock, as devagent with no
 # sign-off. rc 0: committed, nothing to commit, or devDoc outside git (silent,
-# no lock). rc 1: not committed, exactly one warning printed. Never dies,
-# never prints to stdout, never pushes, never removes a lock it did not take.
+# no lock). rc 1: not committed, exactly one warning printed. A wait for a held
+# index.lock adds one info line, and one more (with git's own stderr) when it stays
+# held. Never dies, never prints to stdout, never pushes, never removes a lock it
+# did not take.
 # Callers run it as `devdoc_commit_dir … || true` (errexit is then off inside,
 # so every git status is tested explicitly).
 devdoc_commit_dir() {
-    local devdoc_dir="$1" dir="$2" holder="${3:--}" subject="$4" rc=0 top="" rel=""
+    local devdoc_dir="$1" dir="$2" holder="${3:--}" subject="$4" rc=0 crc=0 top="" rel=""
     devdoc_in_git "$devdoc_dir" >/dev/null || rc=$?
     case "$rc" in
         0) ;;
@@ -428,7 +586,7 @@ devdoc_commit_dir() {
                "cannot determine the devdoc repository: a .git entry exists but git rev-parse failed" repo
            return 1 ;;
     esac
-    if ! top="$(devdoc_repo_top "$devdoc_dir")" || ! rel="$(_devdoc_rel "$top" "$dir")" || [ "$rel" = . ]; then
+    if ! top="$(devdoc_repo_top "$devdoc_dir")" || ! rel="$(devdoc_rel "$top" "$dir")" || [ "$rel" = . ]; then
         _devdoc_commit_warn "$dir" "$subject" "not inside the git repository holding $devdoc_dir" repo
         return 1
     fi
@@ -448,12 +606,14 @@ devdoc_commit_dir() {
         esac
         ! devdoc_mid_operation "$top" || _skip "devdoc repository mid-$DEVDOC_MID_OP" "op:$DEVDOC_MID_OP"
         devdoc_git_ro -C "$top" symbolic-ref -q HEAD >/dev/null 2>&1 || _skip "devdoc repository HEAD is detached" detached
-        st="$(devdoc_git_ro -C "$top" status --porcelain -- "$spec")" || _skip "git status failed" hand
-        [ -n "$st" ] || exit 0
-        "$DEVAGENT_GIT" -C "$top" add -A -- "$spec" >&2 || _skip "git add failed" hand
-        "$DEVAGENT_GIT" -C "$top" -c user.email=devagent@local -c user.name=devagent \
-            commit -q -m "$subject" -- "$spec" >&2 || _skip "git commit failed" hand
-        exit 0
+        devdoc_commit_paths "$top" --as-devagent -q -m "$subject" -- "$spec" >&2 || crc=$?
+        # git's own text, replayed above, says to remove the lock file: say when not to.
+        [ -z "$DEVDOC_INDEX_LOCK" ] || info "$DEVDOC_COMMIT_WHY"
+        case "$crc" in
+            0|2) exit 0 ;;
+            3) _skip "devdoc repository mid-merge" op:merge ;;   # it began after the check above
+            *) _skip "git $DEVDOC_COMMIT_AT failed" hand ;;
+        esac
     )
 }
 
@@ -753,7 +913,7 @@ _dse_kind_ok() {
             for l in workflow project; do
                 if [ "$l" = workflow ]; then f="$wf"; else f="$pp"; fi
                 [ -n "$f" ] || continue
-                rel="$(_devdoc_rel "$1" "$f")" || continue
+                rel="$(devdoc_rel "$1" "$f")" || continue
                 if [ -n "${layer[$rel]+x}" ] && [ "${layer[$rel]}" != "$l" ]; then layer[$rel]=both; else layer[$rel]="$l"; fi
             done
         done < <(config_list_projects 2>/dev/null)
@@ -957,21 +1117,30 @@ _dse_git() {
 # rc 1 after a refusal (_ds_set). A diverged merge goes through _devdoc_sync_entry
 # (#1365): a conflicted one in push mode only, a clean one in both modes; a merge it
 # changed carries a second message paragraph, "Merged by entry: <path>, <path>".
+# A held index.lock is waited out (#1056) here and at the move, on ONE clock for the
+# whole hold, silently (the sync prints one line at most; a bad knob value warns once).
+# Whatever held it may have switched branch, committed or started a merge, so the state
+# is re-read after each wait. A merge can still end after that read: git then refuses
+# the move, and _devdoc_sync_move does not undo a move that git refused for it.
 _devdoc_sync_hold() {
     local top="$1" b="$DEVDOC_SYNC_BRANCH" T="$_DS_TIP" H="" ilock="" rc=0 base="" M="" X="" erc=2 tree=""
     local -a msg=()
     _DS_KIND=""; _DS_S=""
-    _devdoc_sync_state "$top" || return 1
-    if [ "$_DS_BRANCH" != "$b" ]; then
-        _ds_set refused head-moved "HEAD moved while the sync ran"
-        return 1
-    fi
-    ilock="$("$DEVAGENT_GIT" -C "$top" rev-parse --path-format=absolute --git-path index.lock 2>"$_DS_ERR")" || rc=$?
-    if [ "$rc" -ne 0 ] || [ -z "$ilock" ]; then _ds_git_failed rev-parse "$rc" "$_DS_ERR"; return 1; fi
-    if [ -e "$ilock" ]; then
-        _ds_set refused index-lock "another git process holds $ilock"
-        return 1
-    fi
+    _devdoc_index_wait_start
+    while :; do
+        _devdoc_sync_state "$top" || return 1
+        if [ "$_DS_BRANCH" != "$b" ]; then
+            _ds_set refused head-moved "HEAD moved while the sync ran"
+            return 1
+        fi
+        [ -n "$ilock" ] || ilock="$("$DEVAGENT_GIT" -C "$top" rev-parse --path-format=absolute --git-path index.lock 2>"$_DS_ERR")" || rc=$?
+        if [ "$rc" -ne 0 ] || [ -z "$ilock" ]; then _ds_git_failed rev-parse "$rc" "$_DS_ERR"; return 1; fi
+        [ -e "$ilock" ] || break
+        if ! _devdoc_index_wait; then
+            _ds_set refused index-lock "another git process holds $ilock"
+            return 1
+        fi
+    done
     H="$("$DEVAGENT_GIT" -C "$top" rev-parse -q --verify 'HEAD^{commit}' 2>"$_DS_ERR")" || rc=$?
     if [ "$rc" -ne 0 ] || [ -z "$H" ]; then _ds_git_failed rev-parse "$rc" "$_DS_ERR"; return 1; fi
     if [ "$_DS_NEW" = 1 ]; then _DS_KIND=new; _DS_S="$H"; return 0; fi
@@ -1021,7 +1190,28 @@ _devdoc_sync_hold() {
         if [ "$rc" -ne 0 ] || [ -z "$M" ]; then _ds_git_failed commit-tree "$rc" "$_DS_ERR"; return 1; fi
         X="$M"; _DS_S="$M"
     fi
-    _devdoc_sync_move "$top" "$H" "$X"
+    while ! _devdoc_sync_move "$top" "$H" "$X"; do
+        # Only the index.lock refusal is retried, and only while HEAD, the branch and the
+        # state are the ones read (a merge begun meanwhile leaves HEAD alone). The move
+        # takes a new snapshot.
+        [ "$DEVDOC_SYNC_REASON" = index-lock ] || return 1
+        _devdoc_index_wait || return 1
+        _devdoc_sync_state "$top" || return 1
+        _devdoc_sync_at "$top" "$H" || return 1
+        _ds_set off "" ""                    # a retry that succeeds leaves no refusal behind
+    done
+    return 0
+}
+
+# _devdoc_sync_at <top> <H> — rc 0 while HEAD is <H> on the sync's branch; else rc 1
+# after the head-moved refusal (_ds_set).
+_devdoc_sync_at() {
+    local ref h
+    ref="$("$DEVAGENT_GIT" -C "$1" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
+    h="$("$DEVAGENT_GIT" -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || h=""
+    [ "$ref" != "refs/heads/$DEVDOC_SYNC_BRANCH" ] || [ "$h" != "$2" ] || return 0
+    _ds_set refused head-moved "HEAD moved while the sync ran"
+    return 1
 }
 
 # _devdoc_sync_move <top> <H> <X> — fast-forward the branch, index and tree from <H>
@@ -1030,7 +1220,7 @@ _devdoc_sync_hold() {
 # the config), LC_ALL=C (the stderr parsed below is git's English). rc 1 after a
 # refusal.
 _devdoc_sync_move() {
-    local top="$1" H="$2" X="$3" rc=0 p st line hdr="" ref="" h="" ilock="" why=""
+    local top="$1" H="$2" X="$3" rc=0 p st line hdr="" ilock="" why=""
     local -a D=() gone=() left=()
     local -A xdel=() del=() existed=() w0=() nx=()
     _DS_EDITED=(); _DS_UNTRACKED=()
@@ -1087,12 +1277,7 @@ _devdoc_sync_move() {
     fi
     # A failed move, classified in this order. 1: HEAD or the branch changed (decided
     # by state, never by git's wording).
-    ref="$("$DEVAGENT_GIT" -C "$top" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
-    h="$("$DEVAGENT_GIT" -C "$top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || h=""
-    if [ "$ref" != "refs/heads/$DEVDOC_SYNC_BRANCH" ] || [ "$h" != "$H" ]; then
-        _ds_set refused head-moved "HEAD moved while the sync ran"
-        return 1
-    fi
+    _devdoc_sync_at "$top" "$H" || return 1
     # 2: git's pre-check named files in the way; 3: another git process holds the
     # index lock. stderr is git's English (LC_ALL=C), read line by line.
     while IFS= read -r line || [ -n "$line" ]; do
@@ -1106,7 +1291,7 @@ _devdoc_sync_move() {
                     untracked) _DS_UNTRACKED+=("${line#$'\t'}") ;;
                 esac ;;
             *) hdr=""
-               if [[ "$line" =~ \'([^\']*index\.lock)\'\:\ File\ exists ]]; then ilock="${BASH_REMATCH[1]}"; fi ;;
+               if [[ "$line" =~ $_DEVDOC_INDEX_LOCK_RE ]]; then ilock="${BASH_REMATCH[1]}"; fi ;;
         esac
     done <"$_DS_ERR"
     if [ "${#_DS_EDITED[@]}" -gt 0 ] || [ "${#_DS_UNTRACKED[@]}" -gt 0 ]; then
@@ -1117,7 +1302,19 @@ _devdoc_sync_move() {
         _ds_set refused index-lock "another git process holds $ilock"
         return 1
     fi
-    # 4: anything else with HEAD unmoved: undo whatever the move wrote (rule 4).
+    # 4: another process's merge or cherry-pick in progress, or unmerged entries (a
+    # conflicted `git stash pop` leaves no marker). git refuses a merge over these before
+    # it writes, so there is nothing to undo, and the undo's reset would wipe that
+    # conflict from the index (#1056). git does not refuse over a clean revert or `git
+    # am`: such a move may have written, so it is undone.
+    devdoc_mid_operation "$top" || true
+    case "$DEVDOC_MID_OP:$(devdoc_git_ro -C "$top" ls-files -u 2>/dev/null)" in
+        merge:*|cherry-pick:*|*:?*)
+            _devdoc_sync_state "$top" || return 1
+            _ds_git_failed merge "$rc" "$_DS_ERR"
+            return 1 ;;
+    esac
+    # 5: anything else with HEAD unmoved: undo whatever the move wrote (rule 4).
     _devdoc_sync_undo "$top" "$H" "$rc"
     return 1
 }

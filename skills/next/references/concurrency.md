@@ -63,7 +63,9 @@ push run unlocked and the merge and move take one short hold, so machines that
 share the devDoc through `origin` stay in step; a failed sync warns and shows
 in `/devagent:status`. Step 21 (`wbs update`) brings origin in first, without
 pushing, with one attempt at the lock (#1149). One cleanup's waits
-share one deadline, so they total at most the bound; still give `next.sh` a
+for this lock share one deadline, so they total at most the bound. Its waits for
+git's own `index.lock`, which any other git process can hold, come on top: up to
+12 s a close by default (#1056). Still give `next.sh` a
 long Bash tool timeout (600000 ms), since a timeout that kills a close after
 its mark leaves the row `[x]` with nothing committed.
 
