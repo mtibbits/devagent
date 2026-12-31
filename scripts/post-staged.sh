@@ -13,6 +13,10 @@
 #   superseded <NN>       only superseded posts match; the newest
 #   none                  no post matches
 #
+# With `superseded`, and with `none` when the issue's newest edit is superseded,
+# stderr names the record of the operator's answer: a rebuild that was cut short
+# would otherwise go on without it, and could send the text the operator declined.
+#
 # Read-only: no lock, no trust or quarantine call, and the project and the issue
 # come from argv alone, never from the active issue. Spec §9.1 ("post.sh").
 #
@@ -67,7 +71,7 @@ base_sha="$(_hash "$base")" || die "cannot tell: cannot hash $base"
 sha="$(_hash "$file")" || die "cannot tell: cannot hash $file"
 
 posts_dir="$issue_dir/posts"
-live="" live_state="" gone=""
+live="" live_state="" gone="" last="" last_state=""
 if [[ -e "$posts_dir" || -L "$posts_dir" ]]; then
   # A glob over a directory that cannot be listed matches nothing.
   [[ -d "$posts_dir" && -r "$posts_dir" && -x "$posts_dir" ]] || die "cannot tell: cannot list $posts_dir"
@@ -82,8 +86,9 @@ if [[ -e "$posts_dir" || -L "$posts_dir" ]]; then
     [[ "$st" =~ ^[a-z][a-z-]*$ ]] || die "cannot tell: $f has no usable State"
     [[ "$s" =~ $hex ]] || die "cannot tell: $f has no usable Sha256"
     [[ "$b" =~ $hex ]] || die "cannot tell: $f has no usable Base-sha256"
-    [[ "$s" == "$sha" && "$b" == "$base_sha" ]] || continue
     # By number: the glob lists 100 before 99.
+    (( 10#$n <= 10#${last:-0} )) || last="$n" last_state="$st"
+    [[ "$s" == "$sha" && "$b" == "$base_sha" ]] || continue
     if [[ "$st" == superseded ]]; then
       (( 10#$n <= 10#${gone:-0} )) || gone="$n"
     elif (( 10#$n > 10#${live:-0} )); then
@@ -91,6 +96,19 @@ if [[ -e "$posts_dir" || -L "$posts_dir" ]]; then
     fi
   done
 fi
+
+# _declined <NN>: name on stderr the answer that asked for another text than edit
+# <NN>'s, in the words of post.sh's.
+_declined() {
+  local f="$posts_dir/$1-edit-body.state" qq step
+  qq="$(stuck_header_value "$f" Question)" || die "cannot tell: cannot read $f"
+  step="$(stuck_header_value "$f" Step)" || die "cannot tell: cannot read $f"
+  echo "post-staged.sh: the operator wants another text than edit $1's${qq:+; the answer is in $issue_dir/questions/$qq-$step.md; read it}" >&2
+}
+
 if [[ -n "$live" ]]; then echo "staged $live $live_state"
-elif [[ -n "$gone" ]]; then echo "superseded $gone"
-else echo none; fi
+elif [[ -n "$gone" ]]; then _declined "$gone"; echo "superseded $gone"
+else
+  [[ "$last_state" != superseded ]] || _declined "$last"
+  echo none
+fi

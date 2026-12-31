@@ -431,6 +431,28 @@ _staged() {
   _staged "$BASE" "$POST" 0 "superseded 100"
 }
 
+@test "post-staged: a rebuild that was cut short is told of the operator's answer" {
+  local want="the operator wants another text than edit 01's; the answer is in $D/questions/01-improve.md; read it"
+  _named_held
+  _staged "$BASE" "$POST" 0 "staged 01 held"
+  [ -z "$stderr" ]
+  echo "Leave the second line out altogether." > "$BATS_TEST_TMPDIR/words"
+  env -u DEVAGENT_UNATTENDED bash "$PLUGIN_ROOT/scripts/answer.sh" alpha Issue-7 01 --text-file "$BATS_TEST_TMPDIR/words"
+  _resume
+  _is 0 "01 closed superseded"
+  # before the files are written again
+  _staged "$BASE" "$POST" 0 "superseded 01"
+  [ "$stderr" = "post-staged.sh: $want" ] || { echo "$stderr" >&2; false; }
+  # after: the new text was never staged, and the answer still stands
+  _edit_other
+  _staged "$BASE" "$OTHER" 0 none
+  [ "$stderr" = "post-staged.sh: $want" ] || { echo "$stderr" >&2; false; }
+  # a newer edit took its place
+  sed 's/^State:.*/State:       posted/' "$D/posts/01-edit-body.state" > "$D/posts/02-edit-body.state"
+  _staged "$BASE" "$OTHER" 0 none
+  [ -z "$stderr" ] || { echo "$stderr" >&2; false; }
+}
+
 @test "post-staged: what it cannot tell is exit 1 with an empty stdout" {
   local key sc="$D/posts/01-edit-body.state"
   _edit_named

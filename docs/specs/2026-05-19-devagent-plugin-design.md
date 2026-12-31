@@ -7314,6 +7314,12 @@ edit in `posts/`.
 | nothing; the cause on stderr | 1 | a file cannot be hashed, or an edit's sidecar cannot be read or has no usable hash or `State`: never `none` |
 | nothing; the usage line on stderr | 2 | a wrong call |
 
+With `superseded`, and with `none` when the issue's newest edit is `superseded`,
+stderr names the record of the operator's answer, as post.sh does: a rebuild that
+was cut short would otherwise go on without the operator's words, and could send
+the text they declined. A step cut short between removing the old text and writing
+the new one finds a file missing and does not ask; it is not told.
+
 **Output and exits.** Stdout has one line for each post acted on:
 `<NN> posted <url>`, `<NN> held <cause>`, `<NN> <state> unchanged` or
 `<NN> closed <state>` (from `--resume`; the send form prints it for `superseded` only). With
