@@ -624,7 +624,10 @@ tracker.
 - FR-64: devagent's template command lists every artifact template with the
   layer it resolves from and shows one under a banner naming its source; the
   pothole register shows as the union of its plugin, workflow and project
-  layers, each entry marked by layer. {refines: SR-14}
+  layers, each entry marked by layer. A read-only check compares a hand-edited
+  register layer with a committed version and names each lost citation, each
+  lost copy of a plugin entry and each break of the file format (#912).
+  {refines: SR-14}
 
 ### Work breakdown and status reports
 
