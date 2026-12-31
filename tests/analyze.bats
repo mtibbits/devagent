@@ -282,3 +282,63 @@ _analyze() { run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1; }
     [ ! -s "$DEVAGENT_STUB_LOG" ]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 13 ' ' analyze
 }
+
+# ---- #1066: the log line names the legs that ran ------------------------------------
+
+_real_analyzer() {
+    command -v shellcheck >/dev/null 2>&1 || skip "shellcheck not installed"
+    _set_analyze shellcheck
+    export DEVAGENT_ANALYZE_SHELLCHECK="$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh"
+}
+
+@test "flake8 missing with a *.py changed: step 13 is done and the log says the leg did not run (#1066 e2e)" {
+    _real_analyzer
+    load 'lib/doctor-harness'
+    curated_path_without flake8
+    if command -v flake8; then false; fi
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 13 x analyze
+    grep -qF 'analyze: shellcheck (diff-scoped) complete; legs: shellcheck not run (no shell file changed), sc2314 not run (no *.bats changed), flake8 not run (flake8 not found on PATH); sanitizers skipped:' \
+        "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+@test "the log line names the legs that ran (#1066)" {
+    _real_analyzer
+    load 'lib/flake8-stub'
+    printf '#!/usr/bin/env bash\necho a\n' > "$SOURCE_DIR/a.sh"
+    printf '#!/usr/bin/env bats\n@test t { ! grep -q x /dev/null; }\n' > "$SOURCE_DIR/a.bats"
+    printf 'x = 1\n' > "$SOURCE_DIR/a.py"
+    _stub_flake8 0
+    run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    grep -qE 'analyze: shellcheck \(diff-scoped\) complete; legs: shellcheck exit=0, sc2314 exit=1, flake8 exit=0; sanitizers skipped: none exist for bash \(bats suite is the dynamic coverage\)$' \
+        "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+@test "with no artifact to read the log line names no legs (#1066)" {
+    # Green before #1066 by design: the line an analyzer without legs has always had.
+    _set_analyze shellcheck
+    _stub_shellcheck_analyzer
+    run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    grep -qE 'analyze: shellcheck \(diff-scoped\) complete; sanitizers skipped: none exist for bash \(bats suite is the dynamic coverage\)$' \
+        "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+@test "a failed flake8 leaves step 13 unmarked, and its last remedy marks it (#1066 e2e)" {
+    _real_analyzer
+    load 'lib/flake8-stub'
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8 2
+    run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"flake8 scan FAILED (exit=2)"*"take flake8 off PATH"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 13 ' ' analyze
+    load 'lib/doctor-harness'
+    curated_path_without flake8
+    run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 13 x analyze
+}
