@@ -15,6 +15,8 @@ O2='- own two (zzq Issue-12).'
 O3='- own three (testproj Issue-13).'
 O4='- own four (zzq Issue-14).'
 MERGED='- own one and two (zzq Issue-11; zzq Issue-12).'
+DROPPED='- own one and two (zzq Issue-11).'                    # MERGED without Issue-12
+O4_T2='- own four (zzq Issue-14; testproj Issue-8).'          # O4 with T2's token
 RET='## Retired (mechanised)'
 
 setup() {
@@ -30,7 +32,7 @@ setup() {
 }
 teardown() { devagent_test_teardown; }
 
-to_layer() { printf '%s\n' '# WF' '' "$H" "$@" > "$TO"; }
+to_layer() { WF="$TO" seed_workflow_layer "$@"; }
 check()    { run --separate-stderr potholes_curation_check workflow "$BASE" "$TO" "$SEED" LAYER; }
 # What follows the report: two lines and the indented table rows.
 findings() { printf '%s\n' "$output" | tail -n +3 | grep -v '^  ' || true; }
@@ -52,7 +54,7 @@ active bullets, seed twins, own lines per section (before -> after):
 }
 
 @test "a merge that drops one token names it" {
-    to_layer "$T1" "$T2" '- own one and two (zzq Issue-11).' "$O3" "$O4"
+    to_layer "$T1" "$T2" "$DROPPED" "$O3" "$O4"
     check
     [ "$status" -eq 1 ]
     [ "$(findings)" = "missing token: zzq Issue-12 (was on: $O2)" ]
@@ -63,7 +65,7 @@ active bullets, seed twins, own lines per section (before -> after):
     check
     [ "$status" -eq 1 ]
     [ "$(findings)" = 'lost seed twin: - seed beta (Issue-8).' ]
-    to_layer "$T1" "$O1" "$O2" "$O3" '- own four (zzq Issue-14; testproj Issue-8).'
+    to_layer "$T1" "$O1" "$O2" "$O3" "$O4_T2"
     check
     [ "$status" -eq 1 ]
     [ "$(findings)" = 'lost seed twin: - seed beta (Issue-8).' ]
@@ -118,7 +120,7 @@ LAYER:3: retired-shaped line outside the Retired section' ]
 }
 
 @test "a base line that no seed line matches is not a twin" {
-    to_layer "$T1" "$O1" "$O2" "$O3" '- own four (zzq Issue-14; testproj Issue-8).'
+    to_layer "$T1" "$O1" "$O2" "$O3" "$O4_T2"
     check
     [ "$status" -eq 1 ]                                   # control: the full seed holds the line
     sed -i '/seed beta/d' "$SEED"
@@ -155,7 +157,7 @@ LAYER:3: retired-shaped line outside the Retired section' ]
     [ "$status" -eq 1 ]
     [ "$(findings)" = 'lost seed twin: - seed beta (Issue-8).' ]
     cp "$TO" "$BASE"                                      # the same position in the base: no twin to keep
-    to_layer "$T1" "$O1" "$O2" "$O3" '- own four (zzq Issue-14; testproj Issue-8).'
+    to_layer "$T1" "$O1" "$O2" "$O3" "$O4_T2"
     check
     [ "$status" -eq 0 ]
 }
@@ -199,7 +201,7 @@ LAYER:3: retired-shaped line outside the Retired section' ]
 }
 
 @test "every awk gives the same report" {
-    to_layer "$T1" '- seed beta, edited (testproj Issue-8).' '- own one and two (zzq Issue-11).' "$O3" "$O4"
+    to_layer "$T1" '- seed beta, edited (testproj Issue-8).' "$DROPPED" "$O3" "$O4"
     check
     want="$status $output"
     [[ "$want" == "1 "*"missing token: zzq Issue-12"*"lost seed twin: - seed beta"* ]]
@@ -232,18 +234,16 @@ LAYER:3: retired-shaped line outside the Retired section' ]
 # --- promote-potholes.sh --check-curation ------------------------------------------
 
 mode()   { run --separate-stderr bash "$PP" "$TEST_PROJECT" --check-curation "$@"; }
-layer()  { seed_workflow_layer "$@"; }                    # rewrite the working-tree file
 sha()    { git -C "$DEVDOC_REPO" rev-parse HEAD; }
 refused() { [ "$status" -eq 2 ] && [ -z "$output" ] && [[ "$stderr" == *"--check-curation: $1"* ]]; }
-DROPPED='- own one and two (zzq Issue-11).'
 
 @test "an uncommitted edit is checked with no flags" {
     devdoc_commit base
-    layer "$T1" "$T2" "$DROPPED" "$O3" "$O4"
+    seed_workflow_layer "$T1" "$T2" "$DROPPED" "$O3" "$O4"
     mode --layer workflow
     [ "$status" -eq 1 ]
     [ "$(findings)" = "missing token: zzq Issue-12 (was on: $O2)" ]
-    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    seed_workflow_layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
     mode --layer workflow
     [ "$status" -eq 0 ]
     [[ "$output" == *"  6 2 4 -> 5 2 3  $H" ]]
@@ -251,10 +251,10 @@ DROPPED='- own one and two (zzq Issue-11).'
 
 @test "--base C^ --to C leaves a later drop out" {
     devdoc_commit base
-    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    seed_workflow_layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
     devdoc_commit curation
     c="$(sha)"
-    layer "$T1" "$T2" "$MERGED" "$O3"
+    seed_workflow_layer "$T1" "$T2" "$MERGED" "$O3"
     devdoc_commit drop
     mode --layer workflow --base "$c^" --to "$c"
     [ "$status" -eq 0 ]
@@ -276,20 +276,21 @@ DROPPED='- own one and two (zzq Issue-11).'
 
 @test "a value that is no commit exits 2 and never reaches git show" {
     devdoc_commit base
-    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    seed_workflow_layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
     log="$DEVAGENT_TMP/git.log"
-    DEVAGENT_GIT="$(devdoc_git_logging_wrapper "$log")"
-    export DEVAGENT_GIT
+    export DEVAGENT_GIT="$DEVAGENT_TMP/git-argv"             # argv only: the shared logging wrapper runs five more processes a call
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexec git "$@"\n' "$log" > "$DEVAGENT_GIT"
+    chmod +x "$DEVAGENT_GIT"
     mode --layer workflow
     [ "$status" -eq 0 ]
-    [ "$(awk -F'\t' '$1 == "show"' "$log" | wc -l)" -eq 1 ]      # control: a good call is logged
+    [ "$(grep -c ' show ' "$log")" -eq 1 ]                   # control: a good call is logged
     for v in -x nosuchrev '^HEAD'; do
         for flag in --base --to; do
             : > "$log"
             mode --layer workflow "$flag" "$v"
             refused "$flag '$v' is not a commit in $DEVDOC_REPO (this check needs git 2.30 or later)"
             [ "$(grep -cF -- "rev-parse --verify --end-of-options $v^{commit}" "$log")" -eq 1 ]
-            [ "$(awk -F'\t' '$1 == "show"' "$log" | wc -l)" -eq 0 ]
+            [ "$(grep -c ' show ' "$log")" -eq 0 ]
         done
     done
 }
@@ -330,6 +331,8 @@ DROPPED='- own one and two (zzq Issue-11).'
     rel=templates/potholes.md
     mode --layer workflow
     refused "$rel is not in the last commit, so there is nothing to compare it with: commit it first"
+    mode --layer workflow --base HEAD
+    refused "$rel is not in the last commit, so there is nothing to compare it with: commit it first"
     devdoc_commit base
     mode --layer workflow --base "$first"
     refused "$rel does not exist at --base $first: pass a later --base"
@@ -363,7 +366,7 @@ DROPPED='- own one and two (zzq Issue-11).'
     mode --layer workflow
     refused "workflow register $WF is a symlink"
     rm "$WF"
-    layer "$T1"
+    seed_workflow_layer "$T1"
     mode --layer workflow
     refused "templates/potholes.md is not a regular file at --base HEAD"
     devdoc_commit file
@@ -393,9 +396,9 @@ DROPPED='- own one and two (zzq Issue-11).'
         [ -z "$(ls -A "$DEVAGENT_TMP/tmp")" ]
     }
     unchanged 2 "--base 'nosuchrev' is not a commit" --base nosuchrev
-    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    seed_workflow_layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
     unchanged 0 "  6 2 4 -> 5 2 3  $H"
-    layer "$T1" "$T2" "$DROPPED" "$O3" "$O4"
+    seed_workflow_layer "$T1" "$T2" "$DROPPED" "$O3" "$O4"
     unchanged 1 'missing token: zzq Issue-12'
 }
 
@@ -409,7 +412,7 @@ DROPPED='- own one and two (zzq Issue-11).'
 
 @test "a contract break names the layer file, not a temp copy" {
     devdoc_commit base
-    layer "$T1" "$T2" "$O1" "$O2" "$O3" "$O4" '## Next'
+    seed_workflow_layer "$T1" "$T2" "$O1" "$O2" "$O3" "$O4" '## Next'
     mode --layer workflow
     [ "$status" -eq 1 ]
     [ "$(findings)" = "$WF:10: bullet immediately before a ## heading" ]

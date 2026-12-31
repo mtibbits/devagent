@@ -37,8 +37,8 @@
 #       holding devdoc_dir, lock held, or any failed op VALIDATION — stale,
 #       multi-hit, old+new both present, a rail — with the op and line quoted).
 #       Callers treat 3 as a warn, 1 as a die.
-#       --check-curation never exits 3; its 2 also means a revision or a layer
-#       file it cannot read.
+#       --check-curation: 1 is a finding, or a --layer it refuses; 2 is also a
+#       revision or a layer file it cannot read; never 3.
 #
 # The --check CLAIM predicate, in one sentence: a `lessonslearned:` log entry
 # whose machine field says `register: N staged`, or whose text (the free-form
@@ -138,7 +138,7 @@ fi
 # in the repository is worked out in the working tree, for `--base A --to B` as well.
 if [ "${1:-}" = "--check-curation" ]; then
     MODE="$1"; shift
-    cc_layer="" cc_base="" cc_to=""
+    cc_layer="" cc_base=HEAD cc_to=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --layer) cc_layer="${2:-}" ;;                            # empty: _layer_target refuses it
@@ -159,11 +159,11 @@ if [ "${1:-}" = "--check-curation" ]; then
     # would give its link text, which holds no bullet, and every check would pass.
     _cc_extract() {
         local entry
-        entry="$(devdoc_git_ro -C "$cc_repo" ls-tree --full-tree "$3" -- "$cc_rel")" || _cc_stop "$cc_rel cannot be read at $1 $2"
+        entry="$(devdoc_git_ro --literal-pathspecs -C "$cc_repo" ls-tree --full-tree "$3" -- "$cc_rel")" || _cc_stop "$cc_rel cannot be read at $1 $2"
         case "$entry" in
             "100644 "*|"100755 "*) ;;
             "") [ "$1" = --base ] || _cc_stop "$cc_rel does not exist at $1 $2"
-                [ -n "$cc_base" ] || _cc_stop "$cc_rel is not in the last commit, so there is nothing to compare it with: commit it first"
+                [ "$2" != HEAD ] || _cc_stop "$cc_rel is not in the last commit, so there is nothing to compare it with: commit it first"
                 _cc_stop "$cc_rel does not exist at --base $2: pass a later --base" ;;
             *)  _cc_stop "$cc_rel is not a regular file at $1 $2" ;;
         esac
@@ -176,25 +176,23 @@ if [ "${1:-}" = "--check-curation" ]; then
     [ ! -L "$TARGET" ] || _cc_stop "$cc_layer register $TARGET is a symlink"
     { cc_repo="$(devdoc_repo_top "$TARGET")" && cc_rel="$(devdoc_rel "$cc_repo" "$TARGET")"; } \
         || _cc_stop "$TARGET is not inside a git repo"
-    cc_from="${cc_base:-HEAD}"
-    _cc_commit --base "$cc_from"; cc_from_sha="$cc_sha"              # both, before any file is read
+    _cc_commit --base "$cc_base"; cc_base_sha="$cc_sha"              # both, before any file is read
     [ -z "$cc_to" ] || _cc_commit --to "$cc_to"
 
     cc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/potholes.XXXXXX")" || _cc_stop "cannot create a temp directory"
     trap 'rm -rf -- "$cc_tmp"' EXIT
-    _cc_extract --base "$cc_from" "$cc_from_sha" "$cc_tmp/base"
+    _cc_extract --base "$cc_base" "$cc_base_sha" "$cc_tmp/base"
     if [ -n "$cc_to" ]; then
         _cc_extract --to "$cc_to" "$cc_sha" "$cc_tmp/to"
     else
         { [ -f "$TARGET" ] && cp -- "$TARGET" "$cc_tmp/to"; } || _cc_stop "$TARGET cannot be read in the working tree"
     fi
     if cmp -s "$cc_tmp/base" "$cc_tmp/to"; then
-        echo "no change between $cc_from and ${cc_to:-the working tree}"
+        echo "no change between $cc_base and ${cc_to:-the working tree}"
         exit 0
     fi
-    cc_rc=0
-    potholes_curation_check "$cc_layer" "$cc_tmp/base" "$cc_tmp/to" "$seed" "$TARGET${cc_to:+ at $cc_to}" || cc_rc=$?
-    exit "$cc_rc"
+    potholes_curation_check "$cc_layer" "$cc_tmp/base" "$cc_tmp/to" "$seed" "$TARGET${cc_to:+ at $cc_to}" || exit "$?"
+    exit 0
 fi
 
 issue_dir="${1:-}"; [ -n "$issue_dir" ] || usage
@@ -342,7 +340,7 @@ _retire_result() {   # <section-heading> <old> <mechanism> <layer> → the Retir
     own="$(potholes_own_token "$project" "$issue_id" "$4")"
     toks="$(potholes_cite_tokens "$2")" || { warn "$MODE: <old-line> has no well-formed citation: $2"; return 1; }
     potholes_tokens_has "$toks" "$own" || toks="${toks}"$'\n'"$own"
-    printf -- '- [%s] %s — mechanised by %s (%s).' "$sec" "$body" "$3" "$(printf '%s\n' "$toks" | potholes_cite_join)"
+    printf -- '- [%s] %s%s%s (%s).' "$sec" "$body" "$POTHOLES_RETIRED_SEP" "$3" "$(printf '%s\n' "$toks" | potholes_cite_join)"
 }
 # Say NOW what --apply will DEFER on later — cheap, so the operator hears it at
 # step 23 where the op can still be re-routed, not at cleanup.

@@ -43,7 +43,7 @@
 # 0.76; mergemr-rules gained four tests (5 s there), so 160 became 164.
 # Hand-derived (#828): lib_depends.bats, summed test seconds on that box (7 s, one file at
 # a time), times 0.76; ship.bats gained three tests (5.4 s there), so 70 became 75.
-# Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (23.2 s, one
+# Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
 _toml.bats 7
 active-pointer-guard.bats 2
@@ -244,7 +244,7 @@ post-gate.bats 29
 pothole-matcher.bats 1
 pothole-pages-gitbash.bats 1
 pothole-pages.bats 9
-potholes-curation.bats 18
+potholes-curation.bats 10
 potholes-postcondition.bats 1
 potholes-seed-canary.bats 1
 preship-deferred-parse.bats 101
