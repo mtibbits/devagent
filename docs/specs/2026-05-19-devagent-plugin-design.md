@@ -731,14 +731,21 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   A devDoc `git add`, `git commit` or `git rm --cached` that fails on it, and the
   sync's move, is repeated every 0.2 s for up to `DEVAGENT_DEVDOC_INDEX_WAIT_MS`
   milliseconds (`^[0-9]{1,5}$`, default 3000, `0` = one attempt; any other value
-  warns once and uses 3000). The clock starts at the first such failure. Only
-  git's `'<path>index.lock': File exists` is repeated, read from its stderr under
-  `LC_ALL=C`: a `Permission denied`, a failing hook or anything else is reported
-  at once. The wait happens under the devDoc lock, which is why it is short, and
-  the shared deadline above does not cap it. An `index.lock` is never removed;
+  warns once and uses 3000). `DEVAGENT_DEVDOC_INDEX_POLL_MS` (same form, default
+  200) is that pause, a test seam that `scripts/lib/devdoc-repo.sh` reads on every
+  run; the last pause is cut to the time left. The clock starts at the first such
+  failure. Only git's `'<path>index.lock': File exists` is repeated, read from its
+  stderr under `LC_ALL=C`, which a devDoc commit hook sees too: a `Permission
+  denied`, a failing hook or anything else is reported at once. The wait happens
+  under the devDoc lock, which is why it is short, and the shared deadline above
+  does not cap it. An `index.lock` is never removed;
   past the bound the failure names it. `statusreport`, `efficiency --close`,
   filing, ship and step 21's sync wait at most one bound each; a close, at most
-  four (two register layers, its own commit, the sync's hold).
+  four (two register layers, its own commit, the sync's hold). The sync's hold
+  has one clock for its pre-check and its move, so the move may get no retry.
+  A move that git refuses over another process's merge, or over unmerged
+  entries, is not undone: git wrote nothing, and the undo would reset that
+  conflict's index entries.
 - **Remedy.** The give-up message names the path and the holder and prints the
   stale-lock removal `rm -f '<path>/holder' && rmdir '<path>'`, to run only when
   no devagent run started at the recorded time is still running on that host,

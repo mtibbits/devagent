@@ -453,7 +453,7 @@ teardown() { devagent_test_teardown; }
     run env GIT_AUTHOR_NAME='' GIT_AUTHOR_EMAIL='' GIT_COMMITTER_NAME='' GIT_COMMITTER_EMAIL='' EMAIL='' \
         bash "$PP" "$TEST_PROJECT" "$ID" --apply
     [ "$status" -eq 1 ]
-    [[ "$output" == *"restored"* ]]
+    [[ "$output" == *"git commit failed — project register removed, Issue-1 stays pending (git identity/hooks; fix, then re-run --apply)"* ]]
     [ ! -e "$PROJ_REG" ]; [ ! -d "$DEVDOC_DIR/templates" ]
     run bash -c "cd '$DEVDOC_REPO' && git status --porcelain"
     [[ "$output" == "?? testproj/Issue-1/"* ]]
@@ -592,6 +592,7 @@ _assert_applied() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"--apply: commit failed in "*": git add failed (another git process still holds "*".git/index.lock after 50 ms; "* ]]
     [[ "$output" != *"rm --cached"* ]]                       # a failed add staged nothing
+    [[ "$output" == *" — project register removed, "*"(fix, then re-run --apply)"* ]]   # no identity/hooks hint: the reason is named
     [ ! -e "$PROJ_REG" ]
     [ ! -d "$DEVDOC_DIR/templates" ]
     grep -q '^status: pending' "$ID/potholes-promotion.md"
@@ -608,7 +609,7 @@ _assert_applied() {
     _gate_pp any 999 50
     DEVAGENT_GIT="$W" run bash "$PP" "$TEST_PROJECT" "$ID" --apply
     [ "$status" -eq 1 ]
-    [[ "$output" == *"git commit failed (another git process still holds "*".git/index.lock after 50 ms; "* ]]
+    [[ "$output" == *"git commit failed (another git process still holds "*".git/index.lock after 50 ms; "*" — project register restored, "* ]]
     cmp "$PROJ_REG" "$DEVAGENT_TMP/reg.before"
     rm -f "$DEVDOC_REPO/.git/index.lock"
     [ -z "$(_reg_status)" ]

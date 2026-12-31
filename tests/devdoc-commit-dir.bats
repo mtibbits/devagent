@@ -170,6 +170,21 @@ _mid_merge() {
     [ -e "$DEVDOC_REPO/.git/index.lock" ]
 }
 
+@test "#1056 devdoc_commit_dir skips when a merge starts after its own check" {
+    printf '#!/usr/bin/env bash\ncase " $* " in *" status "*) git -C %q rev-parse HEAD > %q ;; esac\nexec git "$@"\n' \
+        "$DEVDOC_REPO" "$DEVDOC_REPO/.git/MERGE_HEAD" > "$DEVAGENT_TMP/midgit"
+    chmod +x "$DEVAGENT_TMP/midgit"
+    before="$(_count "$DEVDOC_REPO")"
+    DEVAGENT_GIT="$DEVAGENT_TMP/midgit" _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"devdoc commit of $F skipped - devdoc repository mid-merge; "* ]]
+    [ "$(printf '%s\n' "$stderr" | grep -c WARNING)" -eq 1 ]
+    [ "$(_count "$DEVDOC_REPO")" -eq "$before" ]
+    [ -z "$(git -C "$DEVDOC_REPO" diff --cached --name-only -- testproj)" ]
+    [ ! -e "$LP" ]
+}
+
 @test "#1056 devdoc_commit_dir waits out a held index.lock" {
     DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$DEVAGENT_TMP/gate" add 2)"; export DEVAGENT_GIT
     export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10

@@ -308,6 +308,46 @@ STUB
     [ "$(_calls commit)" -eq 2 ]
 }
 
+# _fake_clock <adds that find the lock held> — devdoc_commit_paths where the first <adds>
+# add calls and every commit fail on the lock, with a clock that only the wait's sleep
+# moves. $SLEEPS holds what it slept, $COMMITS one line per commit call.
+_fake_clock() {
+    SLEEPS="$DEVAGENT_TMP/sleeps" COMMITS="$DEVAGENT_TMP/commits"; : > "$SLEEPS"; : > "$COMMITS"
+    cat > "$DEVAGENT_TMP/lockgit" <<EOF
+#!/usr/bin/env bash
+held() { echo "fatal: Unable to create '/r/.git/index.lock': File exists." >&2; exit 128; }
+case " \$* " in
+    *" add "*) echo x >> '$DEVAGENT_TMP/adds'; [ "\$(wc -l < '$DEVAGENT_TMP/adds')" -gt $1 ] || held ;;
+    *" commit "*) echo x >> '$COMMITS'; held ;;
+esac
+exec git "\$@"
+EOF
+    chmod +x "$DEVAGENT_TMP/lockgit"
+    DEVAGENT_GIT="$DEVAGENT_TMP/lockgit" run --separate-stderr bash -c '
+        set -euo pipefail
+        L="$1/scripts/lib"; sl="$2"; shift 2
+        . "$L/paths.sh"; . "$L/io.sh"; . "$L/config.sh"; . "$L/devdoc-repo.sh"
+        type devdoc_commit_paths >/dev/null 2>&1 || exit 127
+        now=1000000
+        bounded_now_us() { BOUNDED_NOW_US="$now"; }
+        sleep() { echo "$1" >> "$sl"; now=$((now + 10#${1#*.} * 1000)); }
+        devdoc_commit_paths "$@" || exit "$?"' _ "$DEVAGENT_ROOT" "$SLEEPS" "$R" -q -m x -- "$SPEC"
+}
+
+@test "#1056 the add and the commit share one clock" {
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30
+    _fake_clock 2                                            # the add's wait takes 20 of the 30 ms
+    [ "$status" -eq 1 ]
+    [ "$(wc -l < "$COMMITS")" -eq 2 ]                        # 4 with a clock of its own
+}
+
+@test "#1056 the last pause is cut to the time left" {
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30 DEVAGENT_DEVDOC_INDEX_POLL_MS=20
+    _fake_clock 999
+    [ "$status" -eq 1 ]
+    [ "$(tr '\n' ' ' < "$SLEEPS")" = "0.020 0.010 " ]
+}
+
 @test "#1056 a lock path holding an apostrophe is recognised" {
     printf "fatal: Unable to create '/a'b/.git/index.lock': File exists.\n" > "$DEVAGENT_TMP/err"
     printf "fatal: Unable to create '/a/.git/index.lock': Permission denied\n" > "$DEVAGENT_TMP/err2"

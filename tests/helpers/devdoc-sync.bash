@@ -180,6 +180,9 @@ sync_run() {
 #                           The second symbolic-ref after it (the re-check that follows
 #                           the wait; the first classifies the failure) finds the lock
 #                           gone and late.txt committed, or a merge in progress
+#   foreign-merge:<n>[:bare]  (#1056) another process's `git merge side` ends in a conflict
+#                           just before the <n>th merge runs; :bare drops its MERGE_HEAD, as
+#                           after a conflicted `git stash pop`. Put it after a lock mode.
 #   slow:<sub>=<s>[,…]      sleep <s> on each named <sub>, network or not;
 #                           slow:<s> sleeps on every network call only.
 #                           TERM logs `end … term` (network) and `call … term`, exits 143
@@ -285,6 +288,12 @@ for m in "${ms[@]}"; do
                 rm -f "$gd/index.lock"
                 if [ "${m#lock-then:}" = merging ]; then _real -C "$dir" rev-parse HEAD > "$gd/MERGE_HEAD"
                 else printf 'late\n' > "$dir/late.txt"; _real -C "$dir" add late.txt && _real -C "$dir" commit -q -m late; fi
+            fi ;;
+        foreign-merge:*)
+            spec="${m#foreign-merge:}"
+            if [ "$sub" = merge ] && [ "$(grep -cx merge "$d/calls")" -eq "${spec%%:*}" ]; then
+                _real -C "$dir" merge -q side >/dev/null 2>&1 || true
+                case "$spec" in *:bare) rm -f "$(_real -C "$dir" rev-parse --absolute-git-dir)/MERGE_HEAD" ;; esac
             fi ;;
         slow:*)
             spec="${m#slow:}"; secs=""

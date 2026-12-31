@@ -397,8 +397,10 @@ devdoc_mid_operation() {
 #   DEVAGENT_DEVDOC_INDEX_WAIT_MS  the bound in ms (default 3000; 0 = one attempt)
 #   DEVAGENT_DEVDOC_INDEX_POLL_MS  the pause between attempts (default 200; a test seam)
 # The bound is short because the caller holds the devDoc lock meanwhile. Its clock
-# starts at the FIRST lock failure: slow git calls before that never spend it, and a
-# non-zero bound always allows a retry.
+# starts at the FIRST lock failure: slow git calls before that never spend it, so a
+# non-zero bound always allows a retry. One clock covers one devdoc_commit_paths call
+# (its add and commit), or one whole sync hold: a move that meets a lock after the
+# hold's pre-check has spent the bound gets no retry.
 # ---------------------------------------------------------------------------
 
 # git's stderr under LC_ALL=C. `File exists` is required (a `Permission denied` on
@@ -418,10 +420,11 @@ _devdoc_index_wait_start() {
     _DEVDOC_INDEX_END=""
 }
 
-# _devdoc_index_wait [<message>] — sleep one poll, rc 0; or rc 1 at once when the bound
-# is 0 or spent. The first call starts the clock and prints <message>, if given.
+# _devdoc_index_wait [<message>] — sleep one poll, or what is left of the bound, rc 0;
+# or rc 1 at once when the bound is 0 or spent. The first call starts the clock and
+# prints <message>, if given.
 _devdoc_index_wait() {
-    local s
+    local s ms
     [ "$_DEVDOC_INDEX_WAIT_MS" -gt 0 ] || return 1
     bounded_now_us
     if [ -z "$_DEVDOC_INDEX_END" ]; then
@@ -430,7 +433,9 @@ _devdoc_index_wait() {
     elif [ "$BOUNDED_NOW_US" -ge "$_DEVDOC_INDEX_END" ]; then
         return 1
     fi
-    printf -v s '%d.%03d' $((_DEVDOC_INDEX_POLL_MS / 1000)) $((_DEVDOC_INDEX_POLL_MS % 1000))
+    ms=$(( (_DEVDOC_INDEX_END - BOUNDED_NOW_US + 999) / 1000 ))
+    [ "$ms" -le "$_DEVDOC_INDEX_POLL_MS" ] || ms="$_DEVDOC_INDEX_POLL_MS"
+    printf -v s '%d.%03d' $((ms / 1000)) $((ms % 1000))
     sleep "$s"
 }
 
@@ -491,7 +496,8 @@ _devdoc_commit_failed() {
 # — THE devDoc commit: a status probe, the mid-merge check, a pathspec add -A and a
 # pathspec commit, run as `git -C <dir>`. --as-devagent commits as devagent@local;
 # --no-add skips the add (a tracked file whose failed commit must stay unstaged); the
-# other options go to `git commit`.
+# other options go to `git commit`. A word equal to `--` or to one of the two flags is
+# read as that, also where it is an option's value: pass no such subject.
 #   rc 0  committed
 #   rc 1  failed (a failing `git status` included: never "nothing to commit")
 #   rc 2  nothing to commit
@@ -566,8 +572,8 @@ _devdoc_commit_warn() {
 # sign-off. rc 0: committed, nothing to commit, or devDoc outside git (silent,
 # no lock). rc 1: not committed, exactly one warning printed. A wait for a held
 # index.lock adds one info line, and one more (with git's own stderr) when it stays
-# held. Never dies,
-# never prints to stdout, never pushes, never removes a lock it did not take.
+# held. Never dies, never prints to stdout, never pushes, never removes a lock it
+# did not take.
 # Callers run it as `devdoc_commit_dir … || true` (errexit is then off inside,
 # so every git status is tested explicitly).
 devdoc_commit_dir() {
@@ -1112,9 +1118,10 @@ _dse_git() {
 # (#1365): a conflicted one in push mode only, a clean one in both modes; a merge it
 # changed carries a second message paragraph, "Merged by entry: <path>, <path>".
 # A held index.lock is waited out (#1056) here and at the move, on ONE clock for the
-# whole hold, silently (the sync prints one line at most). Whatever held it may have
-# switched branch, committed or started a merge, so the state is re-read after each
-# wait and the move is never re-run over a change.
+# whole hold, silently (the sync prints one line at most; a bad knob value warns once).
+# Whatever held it may have switched branch, committed or started a merge, so the state
+# is re-read after each wait. A merge can still end after that read: git then refuses
+# the move, and _devdoc_sync_move does not undo a move that git refused for it.
 _devdoc_sync_hold() {
     local top="$1" b="$DEVDOC_SYNC_BRANCH" T="$_DS_TIP" H="" ilock="" rc=0 base="" M="" X="" erc=2 tree=""
     local -a msg=()
@@ -1185,8 +1192,8 @@ _devdoc_sync_hold() {
     fi
     while ! _devdoc_sync_move "$top" "$H" "$X"; do
         # Only the index.lock refusal is retried, and only while HEAD, the branch and the
-        # state are the ones read: a merge begun meanwhile leaves HEAD alone, and the
-        # move's undo would reset its index entries. The move takes a new snapshot.
+        # state are the ones read (a merge begun meanwhile leaves HEAD alone). The move
+        # takes a new snapshot.
         [ "$DEVDOC_SYNC_REASON" = index-lock ] || return 1
         _devdoc_index_wait || return 1
         _devdoc_sync_state "$top" || return 1
@@ -1295,7 +1302,16 @@ _devdoc_sync_move() {
         _ds_set refused index-lock "another git process holds $ilock"
         return 1
     fi
-    # 4: anything else with HEAD unmoved: undo whatever the move wrote (rule 4).
+    # 4: another process's operation in progress, or unmerged entries (a conflicted
+    # `git stash pop` leaves no marker). A fast-forward makes neither, and git refuses it
+    # over them before it writes, so there is nothing to undo, and the undo's reset
+    # would wipe that conflict from the index (#1056).
+    _devdoc_sync_state "$top" || return 1
+    if [ -n "$(devdoc_git_ro -C "$top" ls-files -u 2>/dev/null)" ]; then
+        _ds_git_failed merge "$rc" "$_DS_ERR"
+        return 1
+    fi
+    # 5: anything else with HEAD unmoved: undo whatever the move wrote (rule 4).
     _devdoc_sync_undo "$top" "$H" "$rc"
     return 1
 }

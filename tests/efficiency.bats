@@ -774,6 +774,20 @@ _gate_eff() {
   git -C "$DEV" diff --cached --quiet -- "$rel"
 }
 
+@test "#1056 close reopens the review when a merge starts after its guard" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  _git_stub_on status "git -C '$DEV' rev-parse HEAD > '$DEV/.git/MERGE_HEAD'"
+  DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
+  [[ "$output" == *"devDoc is mid-merge; nothing committed, review reopened"* ]]
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
+  git -C "$DEV" diff --cached --quiet -- "$rel"
+}
+
 @test "#1056 TERM while waiting for index.lock reopens the review" {
   _home "$DA_HOME" h true
   _git_devdoc

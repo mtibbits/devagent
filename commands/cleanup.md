@@ -411,8 +411,8 @@ or let its session close); HEAD moved while the sync ran; a repository
 mid-merge, -rebase, -cherry-pick or -revert (finish it, or let the session that
 started it finish); a detached HEAD; no shared history with origin's branch;
 another git process holding `index.lock` past `DEVAGENT_DEVDOC_INDEX_WAIT_MS`
-(waited out first, before the move and at it; the wait spends no network budget,
-#1056); a failed fetch (git's exit code);
+(waited out first, before the move and at it, both within that one bound; the wait
+spends no network budget, #1056); a failed fetch (git's exit code);
 origin moved before or during the push (`fetch first`, `non-fast-forward`, or
 another push winning origin's ref lock; never retried within the close); the
 remote refused the push (its `remote:` lines quoted, control characters shown as

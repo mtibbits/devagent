@@ -720,8 +720,11 @@ case "${1:-}" in
         if ! devdoc_commit_paths "$repo" "${c_add[@]}" -s -q \
             -m "chore: promote pothole-register entries from #${issue_n}" \
             -m "layer: $ly; register: $rel; branch: $cur" -- "$rel"; then
-            c_left=""
+            c_left="" c_undone=restored c_fix="fix, then re-run --apply"
+            # git's own reason for a refused commit is above; any other WHY names the cause.
+            [ "$DEVDOC_COMMIT_WHY" != "git commit failed" ] || c_fix="git identity/hooks; $c_fix"
             if [ "${BOOT[$ly]}" -eq 1 ]; then
+                c_undone=removed
                 # Only a finished add left an index entry to take back.
                 if [ "$DEVDOC_COMMIT_AT" = commit ] \
                     && ! devdoc_git_index -C "$repo" rm --cached -q --ignore-unmatch -- "$rel"; then
@@ -733,7 +736,7 @@ case "${1:-}" in
             else
                 cat "$t.orig" > "$target"
             fi
-            die "--apply: commit failed in $repo: $DEVDOC_COMMIT_WHY — $ly register restored, $issue_id stays pending (git identity/hooks; fix, then re-run --apply)${shas:+; earlier layer commit(s) $shas already landed}$c_left"
+            die "--apply: commit failed in $repo: $DEVDOC_COMMIT_WHY — $ly register $c_undone, $issue_id stays pending ($c_fix)${shas:+; earlier layer commit(s) $shas already landed}$c_left"
         fi
         sha="$("$DEVAGENT_GIT" -C "$repo" rev-parse --short HEAD)"
         shas="${shas:+$shas,}$sha"

@@ -380,6 +380,51 @@ _diverged_with() {
     [ "$(git -C "$SYNC_B" rev-parse HEAD; git -C "$SYNC_B" ls-files -s)" = "$before" ]
 }
 
+# _foreign_merge_case <wrapper mode> — B's branch `side` conflicts with B's main in st,
+# which origin changed too, so the move would touch the path of that merge.
+_foreign_merge_case() {
+    git -C "$SYNC_B" checkout -q -b side; sync_commit "$SYNC_B" st side 'side: st'
+    git -C "$SYNC_B" checkout -q main; sync_commit "$SYNC_B" st main 'B: st'
+    git -C "$SYNC_B" push -q origin main 2>/dev/null
+    git -C "$SYNC_A" pull -q --ff-only origin main 2>/dev/null
+    sync_other st 'from A' 'A: st'
+    sync_commit "$SYNC_B" b.txt b 'B: b'
+    W="$BATS_TEST_TMPDIR/w"
+    DEVAGENT_GIT="$(sync_git_wrapper "$W" "$1")"; export DEVAGENT_GIT
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+}
+# _foreign_merge_kept <reason> <merge calls> — refused, and the other merge's conflict stands.
+_foreign_merge_kept() {
+    [ "$SYNC_REASON" = "$1" ] || { echo "$SYNC_REASON: $SYNC_LINE" >&2; return 1; }
+    [ "$(_calls "$W" merge)" -eq "$2" ]
+    [ "$(_calls "$W" reset)" -eq 0 ]
+    [ "$(git -C "$SYNC_B" ls-files -u -- st | wc -l)" -eq 3 ]
+    grep -q '^<<<<<<<' "$SYNC_B/st"
+    [ "$(_calls "$W" push)" = 0 ]
+}
+
+@test "#1056 sync leaves a merge that ends as the pre-check's wait does" {
+    _foreign_merge_case unlock-at:symbolic-ref:3+foreign-merge:1
+    : > "$SYNC_B/.git/index.lock"
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    _foreign_merge_kept mid-merge 1
+    [ -e "$SYNC_B/.git/MERGE_HEAD" ]
+}
+
+@test "#1056 sync leaves a merge that ends as the move's wait does" {
+    _foreign_merge_case lock-merges:1+foreign-merge:2
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    _foreign_merge_kept mid-merge 2
+    [ -e "$SYNC_B/.git/MERGE_HEAD" ]
+}
+
+@test "#1056 sync leaves unmerged entries that no operation marks" {
+    _foreign_merge_case foreign-merge:1:bare
+    sync_run "$SYNC_B_DOC" Issue-7 30
+    _foreign_merge_kept git-failed 1
+    [[ "$SYNC_LINE" == *"unmerged files"* ]]
+}
+
 @test "#1056 sync refuses index-lock past the bound" {
     _diverged_with lock-merges:999 50
     before="$(sync_snapshot "$SYNC_B")"
