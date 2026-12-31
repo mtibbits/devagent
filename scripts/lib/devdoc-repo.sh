@@ -1302,15 +1302,18 @@ _devdoc_sync_move() {
         _ds_set refused index-lock "another git process holds $ilock"
         return 1
     fi
-    # 4: another process's operation in progress, or unmerged entries (a conflicted
-    # `git stash pop` leaves no marker). A fast-forward makes neither, and git refuses it
-    # over them before it writes, so there is nothing to undo, and the undo's reset
-    # would wipe that conflict from the index (#1056).
-    _devdoc_sync_state "$top" || return 1
-    if [ -n "$(devdoc_git_ro -C "$top" ls-files -u 2>/dev/null)" ]; then
-        _ds_git_failed merge "$rc" "$_DS_ERR"
-        return 1
-    fi
+    # 4: another process's merge or cherry-pick in progress, or unmerged entries (a
+    # conflicted `git stash pop` leaves no marker). git refuses a merge over these before
+    # it writes, so there is nothing to undo, and the undo's reset would wipe that
+    # conflict from the index (#1056). git does not refuse over a clean revert or `git
+    # am`: such a move may have written, so it is undone.
+    devdoc_mid_operation "$top" || true
+    case "$DEVDOC_MID_OP:$(devdoc_git_ro -C "$top" ls-files -u 2>/dev/null)" in
+        merge:*|cherry-pick:*|*:?*)
+            _devdoc_sync_state "$top" || return 1
+            _ds_git_failed merge "$rc" "$_DS_ERR"
+            return 1 ;;
+    esac
     # 5: anything else with HEAD unmoved: undo whatever the move wrote (rule 4).
     _devdoc_sync_undo "$top" "$H" "$rc"
     return 1

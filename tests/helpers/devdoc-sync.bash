@@ -183,6 +183,8 @@ sync_run() {
 #   foreign-merge:<n>[:bare]  (#1056) another process's `git merge side` ends in a conflict
 #                           just before the <n>th merge runs; :bare drops its MERGE_HEAD, as
 #                           after a conflicted `git stash pop`. Put it after a lock mode.
+#   foreign-revert          (#1056) on merge: another process's clean `git revert -n HEAD`
+#                           is in progress. Put it before partway, which ends the call.
 #   slow:<sub>=<s>[,…]      sleep <s> on each named <sub>, network or not;
 #                           slow:<s> sleeps on every network call only.
 #                           TERM logs `end … term` (network) and `call … term`, exits 143
@@ -295,6 +297,7 @@ for m in "${ms[@]}"; do
                 _real -C "$dir" merge -q side >/dev/null 2>&1 || true
                 case "$spec" in *:bare) rm -f "$(_real -C "$dir" rev-parse --absolute-git-dir)/MERGE_HEAD" ;; esac
             fi ;;
+        foreign-revert) [ "$sub" = merge ] && { _real -C "$dir" revert -n HEAD || _fin 99; } ;;
         slow:*)
             spec="${m#slow:}"; secs=""
             case "$spec" in

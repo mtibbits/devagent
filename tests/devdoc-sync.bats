@@ -495,6 +495,19 @@ _porcelain() { git -C "$SYNC_B" status --porcelain --untracked-files=all --ignor
     [ ! -e "$SYNC_B/add4" ]
 }
 
+@test "#1056 part-way during another process's revert is undone, the revert kept" {
+    sync_commit "$SYNC_B" b.txt b 'B: b'
+    _partway_fixture
+    p0="$(_porcelain)"
+    export DEVAGENT_GIT; DEVAGENT_GIT="$(sync_git_wrapper "$BATS_TEST_TMPDIR/w" foreign-revert+partway:hd/keep1)"
+    sync_run "$SYNC_B_DOC" Issue-7 30                                # git does not refuse a move over a revert
+    [ "$SYNC_REASON" = part-way ] || { echo "$SYNC_REASON: $SYNC_LINE" >&2; false; }
+    [[ "$SYNC_LINE" == *"the move was undone"* ]]
+    git -C "$SYNC_B" rev-parse -q --verify REVERT_HEAD
+    [ "$(git -C "$SYNC_B" status --porcelain -- b.txt)" = "D  b.txt" ]
+    [ "$(_porcelain | grep -vxF 'D  b.txt')" = "$p0" ]
+}
+
 @test "#1148 part-way: a named path git already deleted is restored, not exempt" {
     _partway_fixture
     cp "$SYNC_B/mod2" "$BATS_TEST_TMPDIR/mod2"

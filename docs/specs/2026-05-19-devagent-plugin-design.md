@@ -743,9 +743,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   filing, ship and step 21's sync wait at most one bound each; a close, at most
   four (two register layers, its own commit, the sync's hold). The sync's hold
   has one clock for its pre-check and its move, so the move may get no retry.
-  A move that git refuses over another process's merge, or over unmerged
-  entries, is not undone: git wrote nothing, and the undo would reset that
-  conflict's index entries.
+  A move that git refuses over another process's merge or cherry-pick, or over
+  unmerged entries, is not undone: git wrote nothing, and the undo would reset
+  that conflict's index entries.
 - **Remedy.** The give-up message names the path and the holder and prints the
   stale-lock removal `rm -f '<path>/holder' && rmdir '<path>'`, to run only when
   no devagent run started at the recorded time is still running on that host,
