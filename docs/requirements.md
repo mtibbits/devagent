@@ -1033,9 +1033,9 @@ Partly delivered. A requirement here that is not built yet starts with
   only after a leak gate (the permission gate, a private-name scan, a red-team record bound
   to the exact text, and the tracker's owner) that fails closed.
   Shipped in part: comments and issue-body edits, through `scripts/post.sh`
-  (#927, #967), which the steps use for comments (#1331) and not yet for edits
-  (#1374), and filings, through `scripts/capture/file.sh` (#968),
-  without the permission check, which the filing gate already is.
+  (#927, #967), which the steps use for both (#1331, #1374), and filings,
+  through `scripts/capture/file.sh` (#968), without the permission check, which
+  the filing gate already is.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
   without filing one twice, and keeps the harvest's ledger in step.

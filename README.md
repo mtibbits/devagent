@@ -445,15 +445,16 @@ or put in a command line. `post-gate.sh hash <file>` prints the value a review
 record must carry. The full contract (the grammar, every cause token, the
 exits and the accepted residuals) is spec §9.1, "Leak gate".
 
-The workflow's steps comment on a tracker without asking you first (#1331).
-Each comment is written to a file, reviewed by a fresh subagent and sent with
-`scripts/post.sh`, which runs the gate. When the gate refuses one, nothing is
-posted and you get one question about it, with the choices that fit the cause,
-such as `release`, `recompose` or `drop`. The step then runs
+The workflow's steps comment on a tracker, and edit the body of a GitHub issue,
+without asking you first (#1331, #1374). Each text is written to a file,
+reviewed by a fresh subagent and sent with `scripts/post.sh`, which runs the
+gate. An edit is written only over the body it was made from: when someone
+changed the issue in the meantime, it is held. When the gate refuses a text,
+nothing is posted and you get one question about it, with the choices that fit
+the cause, such as `release`, `recompose` or `drop`. The step then runs
 `post.sh <project> <issue> --resume`, which acts on your answer once. When a send
-was cut short the question says that the comment may already be on the tracker,
-and only your `resend` sends it again. An edit of an issue's body is still
-asked about first (#1374).
+was cut short the question says that the comment or the edit may already be on
+the tracker, and only your `resend` sends it again.
 
 ### Filing a capture
 

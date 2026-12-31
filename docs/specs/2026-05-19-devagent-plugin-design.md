@@ -219,7 +219,7 @@ devAgent/
 │   ├── commit_template.md   (relocated from ~/src/devAgent/commitMessageTemplate.md)
 │   ├── mr_template.md       (relocated from ~/src/devAgent/PULL_REQUEST_TEMPLATE.md)
 │   ├── redteam_mr.md        (relocated from ~/src/devAgent/pr-redteam-prompt.md)
-│   ├── redteam_post.md      # #1331: the review of a tracker comment before post.sh sends it
+│   ├── redteam_post.md      # #1331, #1374: the review of a tracker comment or an issue-body edit before post.sh sends it
 │   ├── redteam_issue_{shared,light,standard,full}.md   # #443: tier-split issue red-team (shared core + light/standard/full dimension parts, loaded per triage); a monolithic redteam_issue.md override still shadows all tiers
 │   ├── issue_template-bug.md, -feature.md, -docs.md, -perf.md, -chore.md
 │   ├── epic_template.md
@@ -5405,8 +5405,9 @@ neither does the number without its padding. The command a step runs is in
 
 A held post's question is not the step's (#1331): a record whose `## Evidence`
 is a single `posts/<NN>-<kind>.md` path is never returned, and never hides an
-older answer. When a held comment's answer waits, `answer-for-step.sh` names it
-on stderr with the command that acts on it; stdout and the exit do not change.
+older answer. When the answer to a held comment or a held edit waits,
+`answer-for-step.sh` names it on stderr with the command that acts on it; stdout
+and the exit do not change.
 
 **Tracker posts (#1331, operator ruling of 2026-11-08).** A comment that a step
 needs on a tracker goes through `scripts/post.sh` (§9.1), never bare `gh`, and is
@@ -5414,9 +5415,18 @@ never asked about first: the gate, the review and the question of a refused post
 are the control. The step writes the text to a file under `analysis/`, a fresh
 subagent reviews it with `redteam_post` (§12), and the step sends it. A step runs
 `post.sh … --resume` before it reads its own answers; improve, review and redmr
-name the call. An edit of an issue's body is still asked about first, until
-#1374. The model never runs `record-denylist`. The rules a session follows are in
-`skills/next/references/tracker-posts.md`.
+name the call. The model never runs `record-denylist`. The rules a session
+follows are in `skills/next/references/tracker-posts.md`.
+
+An edit of a GitHub issue's body has the same standing answer (#1374). It goes
+through `post.sh --kind edit-body`, never bare `gh`, and is never asked about
+first. The step saves the output of `github.sh issue-body` as the base, edits a
+copy of it, keeps both files at a fixed place under `analysis/`, has the edit
+reviewed, and sends it with `--base`. A step entered again sends the same two
+files; only after a post closes as `superseded`, or when `post-staged.sh` (§9.1)
+says that none was staged from them, does it start again from a fresh
+`issue-body` read. `post.sh` does not refresh the local `issue.md`; a step that
+relies on that file refreshes it.
 
 **A capture's answer (#965).** A capture has no checklist, so its answer is
 read, and marked acted on, in the record alone.
@@ -7098,8 +7108,8 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
 it through `post-comment` or `edit-body` without asking, turns every hold into
 one operator question (§5.3), and
 does not send a text twice on its own, save the first residual below. With
-`--resume` it acts on the operator's answers to held comments. The steps post
-their comments through it (§7.6, #1331); #1374 does both for a body edit.
+`--resume` it acts on the operator's answers to held posts. The steps post their
+comments (#1331) and edit an issue's body (#1374) through it (§7.6).
 
     post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
     post.sh <project> <issue> --resume
@@ -7136,7 +7146,8 @@ never take one number for one kind. The sidecar is header lines (`question_kv`, 
 gate compares), `Base-sha256` (the same of the base, for an edit alone),
 `Cause` (the token, then the gate's detail, such as
 `names-hit hits=2 lines=3,7`), `Question`, `Acted` (the last question whose
-answer was used) and `Url`. A key with no value is
+answer was used), `Unconfirmed` (`yes` for an edit that was ever held
+`post-unconfirmed`, and no other post) and `Url`. A key with no value is
 left out; a sidecar with no `State:` is skipped, and one that cannot be read
 ends the run (exit 1, nothing sent). The text and the base are copied once before
 they are hashed, so the bytes hashed are the bytes staged.
@@ -7150,7 +7161,9 @@ A `superseded` post decides last, and only when `--review` is byte for byte the
 record it was held with: the operator asked for another text, so nothing is sent,
 stderr names the answer's record, and `<NN> closed superseded` is printed again,
 exit 0. The same text under a new record is a new post, and stderr names that
-answer once the new post is staged.
+answer once the new post is staged. An edit rebuilt on an unchanged issue can
+have the same bytes, so the steps put a `Base-read: <time>` line, which the gate
+ignores, in the record of every edit.
 `posted`, `posted-by-hand` or `dropped` prints `<NN> <state> unchanged`, exits
 0 and writes nothing. `staged` is sent under its number, its `Step` now the
 current one. `held` is reported again (below). While the step has a live
@@ -7193,12 +7206,15 @@ the log, the hold reason and stderr say `edit <NN>` where these say `post <NN>`.
 and the gate's detail, never a name; its `## Options` are the cause's, the
 first recommended; its `## Evidence` is `posts/<NN>-<kind>.md` alone. The
 question of a `post-unconfirmed` hold says that the comment, or the edit, may
-already be on the tracker; every other one says that it was not sent.
+already be on the tracker; every other one says that it was not sent. The
+`body-changed` question of an edit with `Unconfirmed` says besides that the edit
+may already have been made, and offers `posted-by-hand` after `recompose`.
 
 | cause | options |
 |---|---|
 | `names-hit` | `recompose`, `release`, `drop` |
 | `body-changed`, `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |
+| `base-damaged` (an edit's alone, from `--resume`) | `recompose`, `drop` |
 | `denylist-missing`, `denylist-missing-unrecorded`, `denylist-empty`, `no-utf8-locale`, `tracker-unavailable`, `gate-error`, `cannot-run` | `release`, `drop` |
 | `denylist-moved` | `release`, `drop` (#1356 changes this row) |
 | `unowned`, `push-mr`, `trust` | `posted-by-hand`, `drop` |
@@ -7216,17 +7232,17 @@ exit 1.
 **A held post sent again** sends, asks and logs nothing. It prints
 `<NN> held <cause>`, then exits 3 with the ASK lines while its question's
 record is open; `leak-held` when that question is an unanswered STUCK, its
-answer is unfinished, unreadable or done (then stderr names `--resume`, or
-#1374 for an edit), or it is gone. A comment of the current step with no question
-is `leak-held` too, and stderr names `--resume`, which asks one; any other post
-with no question is 1. For a comment that another step holds, stderr never names
-`--resume`, which would leave it alone.
+answer is unfinished, unreadable or done (then stderr names `--resume`), or it
+is gone. A post of the current step with no question is `leak-held` too, and
+stderr names `--resume`, which asks one; one that another step holds with no
+question is 1. For a post that another step holds, stderr never names `--resume`,
+which would leave it alone.
 
-**Resume (#1331).** `post.sh <project> <issue> --resume` acts once on the answer
-to each comment the current step holds. It reads every post that is `held`, in
-the order of their names. A comment another step holds, and an edit of any step
-(until #1374), is named on stderr and left alone, with no effect on the exit. A
-sidecar with a missing or malformed `Kind`, `Step`, `Target` or `Sha256`, or a
+**Resume (#1331, #1374).** `post.sh <project> <issue> --resume` acts once on the
+answer to each comment and each edit the current step holds. It reads every post
+that is `held`, in the order of their names. A post another step holds is named
+on stderr and left alone, with no effect on the exit. A sidecar with a missing or
+malformed `Kind`, `Step`, `Target`, `Sha256` or, for an edit, `Base-sha256`, or a
 malformed `Question`, counts as a failure, and the other posts still run. With
 nothing held it prints nothing and exits 0. A `staged` post with the marker of a
 sender that has ended is named on stderr alone: the same file sent again asks
@@ -7258,7 +7274,7 @@ whatever held the post first.
 | `posted-by-hand`, `drop` | the post is `posted-by-hand` or `dropped`; nothing is sent |
 | `recompose`, or a text with no option | the post is `superseded`; the step writes the text again |
 
-Over a marker with no `Url` the comment may be on the tracker, so `release`,
+Over a marker with no `Url` the post may be on the tracker, so `release`,
 `recompose` and a text with no option do none of this: the marker stays, and the
 post is held again as `post-unconfirmed`.
 
@@ -7269,6 +7285,34 @@ a marker and a used answer, and the next run asks. A `host` or quarantine code
 from the verb leaves the post `held` with its answer used. An answer's text is
 named on stderr by its record. A post that has to ask while the step has another
 live question waits behind it and changes nothing.
+
+**An edit (#1374)** is decided by its stored base, `<NN>-edit-body.base.md`, never
+by a newer read. Before a `release` or a `resend` takes the marker, the stored
+base must have the hash `Base-sha256`. When it is missing, unreadable or changed,
+nothing is sent, and the edit is held again as `base-damaged`, on a question that
+names the file. An old marker goes with that hold, so that `recompose` can close
+the edit; `Unconfirmed` keeps what the marker said. The rest is `edit-body`'s
+order, the base first and the names after it: an issue that already has the new
+text closes the edit as `posted` with nothing written, also when the names check
+would hold it; a body that is neither the base nor the new text is held again as
+`body-changed`; only over the base does the rest of the gate decide.
+
+**Was it staged? (#1374)** A step that is entered again and finds its saved base
+and text asks a read-only script, which takes no lock and makes no trust or
+quarantine call:
+
+    post-staged.sh <project> <issue> --base <base> --file <text>
+
+It compares the hashes of both files with `Base-sha256` and `Sha256` of every
+edit in `posts/`.
+
+| stdout | exit | when |
+|---|---|---|
+| `staged <NN> <state>` | 0 | a post was staged from both files; the newest that is not `superseded` |
+| `superseded <NN>` | 0 | only `superseded` posts match; the newest |
+| `none` | 0 | no post matches, or there is no `posts/` |
+| nothing; the cause on stderr | 1 | a file cannot be hashed, or an edit's sidecar cannot be read or has no usable hash or `State`: never `none` |
+| nothing; the usage line on stderr | 2 | a wrong call |
 
 **Output and exits.** Stdout has one line for each post acted on:
 `<NN> posted <url>`, `<NN> held <cause>`, `<NN> <state> unchanged` or
@@ -7307,8 +7351,11 @@ An empty comment and an oversized text fail at the tracker and hold
 `post-unconfirmed`; an edit with no text would clear the issue, so it is refused
 (`file`) and stages nothing. A text of invisible characters alone, such as a byte
 order mark, counts as text.
-A held comment waits for its step's next `--resume`, a held edit until #1374; a
-checklist with no open row cannot post. No script checks that a step used
+A held post waits for its step's next `--resume`; a checklist with no open row
+cannot post. Nothing in post.sh ties a text to the base it was built from: an old
+text sent with a newer base passes the base check and writes over what changed
+between the two. The order in which `tracker-posts.md` has the files written is
+what keeps them together. No script checks that a step used
 `post.sh`: §7.6's rule is text that the steps load. Two sessions that stage posts of different kinds in the
 same instant can share one `NN`: the log tells them apart by `post` and `edit`.
 An edit made again after someone put the issue back to the same base reads as
@@ -8081,7 +8128,7 @@ v1 artifact list:
 | `epic_template` | capture (epic mode), scaffold |
 | `redteam_issue_shared` / `_light` / `_standard` / `_full` | redissue (#443: tier-split; a monolithic `redteam_issue` override, resolved by the same §12 walk, shadows all tiers) |
 | `redteam_mr` | redmr |
-| `redteam_post` | every step that posts a tracker comment (§7.6, #1331) |
+| `redteam_post` | every step that posts a tracker comment or edits an issue's body (§7.6, #1331, #1374) |
 | `imPlan_template` | draft |
 | `actualWork_template` | document |
 | `lessonsLearned_template` | lessonslearned |
