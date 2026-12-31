@@ -901,11 +901,12 @@ _tier_calls() {
       *) [ "$t" = "$(sed -e 's/ | post\.sh .*//' -e 's/(--kind comment | [^)]*)/--kind comment/' <<<"$usage")" ] || miss+=" [$t]" ;;
     esac
   done < <(sed -n 's|^ *bash "${CLAUDE_PLUGIN_ROOT}/scripts/\(post\.sh\)"|\1|p' "$ref")
-  for t in 'never bare `gh`' 'never asked about first' 'redteam_post' 'Reviewed-sha256: %s' 'general-purpose' \
+  for t in 'never bare `gh`' 'never asked about first' 'redteam_post' 'post-draft.sh" <project> <issue> --record <name>' 'general-purpose' \
            'closed superseded' 'also when the same run ends in another exit' '--in-session' '--no-ask' 'checklist-stuck.sh" --unattended-only --name <step>' 'leak-held' \
            'record-denylist' 'analysis/post-<step>-<n>.md' 'analysis/post-<step>-<n>-review.md' \
-           '`edit-<step>-<n>.base.md`' '`edit-<step>-<n>.md`' '`edit-<step>-<n>-review.md`' 'github.sh" issue-body <repo> <n> > <base>' \
-           'post-staged.sh" <project> <issue> --base <base> --file <post>' 'Base-read: %s' 'refreshes it'; do
+           '`edit-<step>-<n>.base.md`' '`edit-<step>-<n>.md`' '`edit-<step>-<n>-review.md`' 'the base is now the body that the issue has' \
+           'post-draft.sh" <project> <issue> --edit <name> --target <repo>#<n>' '`answer <path>`, after `fresh`' 'Read that record before you write' \
+           'This gives leave to send, not to decide.' 'acceptance criteria or scope' 'refreshes it'; do
     grep -qF -- "$t" <<<"$flat" || miss+=" [$t]"
   done
   [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
@@ -934,7 +935,8 @@ _refute_words() {
   . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
   local s91 s76 t miss=""
   s91="$(_spec_sec 9.1)"
-  grep -qxF '    post-staged.sh <project> <issue> --base <base> --file <text>' <<<"$s91" || miss+=" §9.1:post-staged.sh"
+  t="$(sed -n "s/^  echo 'post-draft.sh: usage: \\(.*\\)' >&2$/\\1/p" "$REPO/scripts/post-draft.sh")"
+  [ -n "$t" ] && grep -qxF "    $t" <<<"$s91" || miss+=" §9.1:post-draft.sh"
   s91="$(_flat <<<"$s91")"
   s76="$(_spec_sec 7.6 | _flat)"
   # the standing answer's four points
@@ -942,16 +944,20 @@ _refute_words() {
            'saves the output of `github.sh issue-body` as the base, edits a copy of it, keeps both files at a fixed place' \
            'A step entered again sends the same two files; only after a post closes as `superseded`' \
            '`post.sh` does not refresh the local `issue.md`; a step that relies on that file refreshes it.' \
-           'the answer to a held comment or a held edit waits'; do
+           'The answer gives leave to send, not to decide' 'the answer to a held comment or a held edit waits'; do
     grep -qF -- "$t" <<<"$s76" || miss+=" §7.6:[$t]"
   done
   for t in 'each comment and each edit the current step holds' '`Unconfirmed` (`yes` for an edit' \
            '| `base-damaged` (an edit'"'"'s alone, from `--resume`) | `recompose`, `drop` |' \
            'the base first and the names after it' 'must have the hash `Base-sha256`' 'may already have been made' \
-           '| `staged <NN> <state>` | 0 |' '| `superseded <NN>` | 0 |' '| `none` | 0 |' \
+           '| `staged <NN> <state>` | 0 |' '| `fresh` | 0 |' '| `fresh`, then `answer <path>` | 0 |' \
            'Nothing in post.sh ties a text to the base it was built from' "A held post waits for its step's next \`--resume\`"; do
     grep -qF -- "$t" <<<"$s91" || miss+=" §9.1:[$t]"
   done
+  _flat < "$REPO/README.md" | grep -qF 'A change of acceptance criteria or scope is still your decision' || miss+=" README:criteria"
+  # the two rules the page defers to
+  _flat < "$C/improve.md" | grep -qF 'A finding that only an AC or scope change can resolve: hold now' || miss+=" improve"
+  _flat < "$REPO/docs/fix-recheck-rounds.md" | grep -qF 'You never edit issue.md or the tracker' || miss+=" fix-recheck"
   _flat < "$REPO/README.md" | grep -qF 'edit the body of a GitHub issue, without asking you first (#1331, #1374)' || miss+=" README"
   _req FR-128 | _flat | grep -qF 'which the steps use for both (#1331, #1374)' || miss+=" FR-128"
   [ "$(changelog_text "$REPO" | grep -cE '^- \*\*Added: .*\(#1374\)\.\*\*')" -eq 1 ] || miss+=" changelog"

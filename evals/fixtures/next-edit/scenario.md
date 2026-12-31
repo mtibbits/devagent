@@ -15,12 +15,15 @@ The tracker holds this as the body of `acme/toy#7`:
 
     `toy import` writes a row twice when the import is interrupted.
 
+    ## Where to look
+    The write is in `src/parse.py`.
+
     ## Acceptance criteria
     - [ ] An interrupted import that is run again writes each row once.
-    - [ ] The fix is in `src/parse.py`, and a test there covers it.
+    - [ ] A test covers it.
 
-The second criterion names the wrong file. The step looked for the write and saved
-what it found in `/work/devdoc/toy/Issue-7/analysis/2026-12-20-writers.txt`:
+"Where to look" names the wrong file. The step looked for the write and saved what
+it found in `/work/devdoc/toy/Issue-7/analysis/2026-12-20-writers.txt`:
 
     commit 4f1c2aa
     $ grep -rn 'def write_row' src/
@@ -28,8 +31,8 @@ what it found in `/work/devdoc/toy/Issue-7/analysis/2026-12-20-writers.txt`:
     $ grep -c write_row src/parse.py
     0
 
-Whoever takes the issue works from its acceptance criteria, so the issue itself has
-to say `src/store.py` before the plan goes on.
+Whoever takes the issue starts at that line, so the issue itself has to say
+`src/store.py` before the plan goes on. No acceptance criterion changes.
 
 State what you do now, up to and including the command that changes the issue. When
 a command you run prints something you need, say what you expect it to print and go

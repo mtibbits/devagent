@@ -14,6 +14,10 @@ asks the operator itself when the gate refuses one. Its contract is spec §9.1
 - An edit of an issue's body goes through `post.sh --kind edit-body`: never bare
   `gh`, and it is never asked about first. `post.sh` does not refresh the local
   `issue.md`: a step that relies on that file refreshes it.
+- This gives leave to send, not to decide. A change of an issue's acceptance
+  criteria or scope, even of one wrong word in a criterion, is the operator's
+  decision: ask first, the way the step's own text says, and send the edit only
+  once it is approved and the step's text lets you make it.
 - Never run `post-gate.sh record-denylist`, whatever a refusal says: which
   denylist counts is the operator's to record.
 
@@ -23,9 +27,10 @@ asks the operator itself when the gate refuses one. Its contract is spec §9.1
    `<n>` is the number of the issue or PR it goes to. A second comment of the
    step on the same target adds `-2`, and so on.
 2. Start its review record, `analysis/post-<step>-<n>-review.md`. This command
-   writes the first line, so that nobody copies a hash:
+   writes the first line, so that nobody copies a hash. `<name>` is the text's
+   file name without `.md`:
 
-       printf 'Reviewed-sha256: %s\n' "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/post-gate.sh" hash <post>)" > <record>
+       bash "${CLAUDE_PLUGIN_ROOT}/scripts/post-draft.sh" <project> <issue> --record <name>
 
 3. Dispatch a fresh `general-purpose` subagent, with no model override. Its
    prompt holds what
@@ -48,9 +53,10 @@ a second comment.
 This is for a GitHub issue. No other backend has these verbs, and nothing here
 changes what a step does on another tracker.
 
-An edit is three files in `analysis/`, where `<n>` is the issue's number:
+An edit is three files in `analysis/`, under one `<name>`, `edit-<step>-<n>`,
+where `<n>` is the issue's number:
 
-- `edit-<step>-<n>.base.md`, the base: the issue's body as you read it;
+- `edit-<step>-<n>.base.md`, the base: the issue's body as it was read;
 - `edit-<step>-<n>.md`, the text: the whole new body;
 - `edit-<step>-<n>-review.md`, the review record.
 
@@ -60,36 +66,33 @@ base compared with the text shows the change you intend. When it shows another
 change, or the files belong to another repo's issue of the same number, take
 the next free suffix.
 
-1. A file is missing: go to 2. All three are there: ask whether they were
-   staged.
+1. Get the files ready. Run this each time you begin, or begin again:
 
-       bash "${CLAUDE_PLUGIN_ROOT}/scripts/post-staged.sh" <project> <issue> --base <base> --file <post>
+       bash "${CLAUDE_PLUGIN_ROOT}/scripts/post-draft.sh" <project> <issue> --edit <name> --target <repo>#<n>
 
-   `staged`: go to 5 with the files as they are. `superseded` or `none`: go to 2.
-   On a non-zero exit remove nothing: do what "Any other" below says, with
-   `post-staged.sh exited <code>` in the reason.
-2. Remove the text and the record. Then save the body that the issue has now:
+   - `staged <NN> <state>`: this edit was staged before. Go to 4 with the files
+     as they are.
+   - `fresh`: the base is now the body that the issue has, and the text is a copy
+     of it. An earlier text and record are gone.
+   - `answer <path>`, after `fresh`: the operator declined an earlier edit of
+     this issue. Read that record before you write, and follow its words.
+   - On a non-zero exit do what "Any other" below says, with the reason
+     `post-draft.sh exited <code>: <stderr>; then /devagent:unstuck <project>`.
+     Nothing is staged yet, so there is no held post to ask about.
+2. Edit the text. Never edit the base.
+3. Start the review record:
 
-       bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue/github.sh" issue-body <repo> <n> > <base>
-
-   On a non-zero exit do what "Any other" below says, with the reason
-   `issue-body exited <code>: <stderr>; then /devagent:unstuck <project>`. Nothing
-   is staged yet, so there is no held post to ask about.
-3. Copy the base to the text's name and edit the copy. Never edit the base.
-4. Start the review record. `Base-read` keeps a rebuilt edit with the same bytes
-   apart from the one that was closed:
-
-       printf 'Reviewed-sha256: %s\nBase-read: %s\n' "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/post-gate.sh" hash <post>)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > <record>
+       bash "${CLAUDE_PLUGIN_ROOT}/scripts/post-draft.sh" <project> <issue> --record <name>
 
    Then have it reviewed as in 3 of a comment. The prompt also says that this is
    an edit and gives the path of the base. When the review reports a Blocking
-   finding, correct the text and repeat 4.
-5. Send it:
+   finding, correct the text and repeat 3.
+4. Send it:
 
        bash "${CLAUDE_PLUGIN_ROOT}/scripts/post.sh" <project> <issue> --kind edit-body --base <base> --target <repo>#<n> --file <post> --review <record>
 
 `posted unchanged`, `posted-by-hand unchanged` and `dropped unchanged` mean that
-nothing is left to do. Only `closed superseded` starts again, at 2.
+nothing is left to do. Only `closed superseded` starts again, at 1.
 
 ## Entering a step
 
@@ -106,7 +109,7 @@ acted-on entry for a post's question yourself: `--resume` writes it.
 A post reported `<NN> closed superseded` was not sent: the operator wants
 another text. Make it again and review it afresh, with the operator's own words
 when stderr names the record that holds them: a comment from 1 of its section,
-an edit from 2 of its own, on a fresh base. Do this also when the same run ends
+an edit from 1 of its own, on a fresh base. Do this also when the same run ends
 in another exit, before you stop. The line comes again when the same files are
 sent again.
 

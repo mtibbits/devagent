@@ -5505,10 +5505,15 @@ through `post.sh --kind edit-body`, never bare `gh`, and is never asked about
 first. The step saves the output of `github.sh issue-body` as the base, edits a
 copy of it, keeps both files at a fixed place under `analysis/`, has the edit
 reviewed, and sends it with `--base`. A step entered again sends the same two
-files; only after a post closes as `superseded`, or when `post-staged.sh` (§9.1)
-says that none was staged from them, does it start again from a fresh
-`issue-body` read. `post.sh` does not refresh the local `issue.md`; a step that
-relies on that file refreshes it.
+files; only after a post closes as `superseded`, or when none was staged from
+them, does it start again from a fresh `issue-body` read. `post-draft.sh` (§9.1)
+tells the two apart and writes the files. `post.sh` does not refresh the local
+`issue.md`; a step that relies on that file refreshes it.
+
+The answer gives leave to send, not to decide (operator ruling of 2026-12-31). A
+change of an issue's acceptance criteria or scope is the operator's decision: the
+step asks first, as its own text says (improve step 7; the at-once question of
+`docs/fix-recheck-rounds.md`).
 
 **A capture's answer (#965).** A capture has no checklist, so its answer is
 read, and marked acted on, in the record alone.
@@ -7320,7 +7325,8 @@ first recommended; its `## Evidence` is `posts/<NN>-<kind>.md` alone. The
 question of a `post-unconfirmed` hold says that the comment, or the edit, may
 already be on the tracker; every other one says that it was not sent. The
 `body-changed` question of an edit with `Unconfirmed` says besides that the edit
-may already have been made, and offers `posted-by-hand` after `recompose`.
+may already have been made, and offers `posted-by-hand` after `recompose`; the
+`base-damaged` question of such an edit says it too, with its own options.
 
 | cause | options |
 |---|---|
@@ -7409,28 +7415,35 @@ text closes the edit as `posted` with nothing written, also when the names check
 would hold it; a body that is neither the base nor the new text is held again as
 `body-changed`; only over the base does the rest of the gate decide.
 
-**Was it staged? (#1374)** A step that is entered again and finds its saved base
-and text asks a read-only script, which takes no lock and makes no trust or
-quarantine call:
+**The drafts (#1374).** A step's grant covers a plain call of a plugin script, and
+no redirect or command substitution, so `scripts/post-draft.sh` writes a post's
+draft files:
 
-    post-staged.sh <project> <issue> --base <base> --file <text>
+    post-draft.sh <project> <issue> (--edit <name> --target <repo>#<n> | --record <name>)
 
-It compares the hashes of both files with `Base-sha256` and `Sha256` of every
-edit in `posts/`.
+The files are in the issue's `analysis/`: `<name>.md`, `<name>-review.md` and,
+for an edit, `<name>.base.md`. `<name>` is `edit-<step>-<n>` or `post-<step>-<n>`,
+with a suffix `-<k>` for a further one. It makes the trust entry check and the
+quarantine guard, and takes no lock.
+
+`--edit` compares the hashes of the base and the text with `Base-sha256` and
+`Sha256` of every edit of the target in `posts/`, and prints:
 
 | stdout | exit | when |
 |---|---|---|
-| `staged <NN> <state>` | 0 | a post was staged from both files; the newest that is not `superseded` |
-| `superseded <NN>` | 0 | only `superseded` posts match; the newest |
-| `none` | 0 | no post matches, or there is no `posts/` |
-| nothing; the cause on stderr | 1 | a file cannot be hashed, or an edit's sidecar cannot be read or has no usable hash or `State`: never `none` |
+| `staged <NN> <state>` | 0 | a post was staged from both files; the newest that is not `superseded`. The files are left alone |
+| `fresh` | 0 | there is none, or a file is missing. The record and the text are removed, the issue's body is saved as the base, and the text is a copy of it |
+| `fresh`, then `answer <path>` | 0 | the same, and the target's newest edit is `superseded`: the record of the operator's answer |
+| nothing; the cause on stderr | 1 | a file cannot be hashed, an edit's sidecar cannot be read or has no usable hash, or the body cannot be read: no draft is touched |
 | nothing; the usage line on stderr | 2 | a wrong call |
 
-With `superseded`, and with `none` when the issue's newest edit is `superseded`,
-stderr names the record of the operator's answer, as post.sh does: a rebuild that
-was cut short would otherwise go on without the operator's words, and could send
-the text they declined. A step cut short between removing the old text and writing
-the new one finds a file missing and does not ask; it is not told.
+A trust or quarantine code is `post.sh`'s. A sidecar with no `State` is skipped,
+as there. The `answer` line is read from `posts/`, so a rebuild that was cut short
+at any point gets it on the next call, until a later edit of the same target is
+staged. A post of an unrelated edit of that target ends it too.
+
+`--record` starts the review record of `<name>.md`: its `Reviewed-sha256:` line
+and, for an edit, `Base-read: <time>`.
 
 **Output and exits.** Stdout has one line for each post acted on:
 `<NN> posted <url>`, `<NN> held <cause>`, `<NN> <state> unchanged` or

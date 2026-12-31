@@ -449,9 +449,10 @@ The workflow's steps comment on a tracker, and edit the body of a GitHub issue,
 without asking you first (#1331, #1374). Each text is written to a file,
 reviewed by a fresh subagent and sent with `scripts/post.sh`, which runs the
 gate. An edit is written only over the body it was made from: when someone
-changed the issue in the meantime, it is held. When the gate refuses a text,
-nothing is posted and you get one question about it, with the choices that fit
-the cause, such as `release`, `recompose` or `drop`. The step then runs
+changed the issue in the meantime, it is held. A change of acceptance criteria or
+scope is still your decision, and a step asks you before it makes one. When the
+gate refuses a text, nothing is posted and you get one question about it, with
+the choices that fit the cause, such as `release`, `recompose` or `drop`. The step then runs
 `post.sh <project> <issue> --resume`, which acts on your answer once. When a send
 was cut short the question says that the comment or the edit may already be on
 the tracker, and only your `resend` sends it again.

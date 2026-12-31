@@ -1,4 +1,4 @@
-# Tracker Comment Red Team Review
+# Tracker Post Red Team Review
 
 You are reviewing a comment, or an edit of an issue's body, before it is posted
 on an issue tracker, where anyone may read it and it cannot be taken back. Your
@@ -9,8 +9,8 @@ anything, and do not run `gh` to write.
 
 ## Tier
 
-Count the lines of the comment's file. Blank lines count, and so does a last
-line with no newline.
+For an edit, count as the next section says. For a comment, count the lines of
+its file. Blank lines count, and so does a last line with no newline.
 
 - 20 lines or fewer: **Light**, the first four checks.
 - More: **Standard**, all seven.

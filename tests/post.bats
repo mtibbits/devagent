@@ -206,6 +206,32 @@ $(_ask_block 02)"
   post_clean
 }
 
+@test "resume: an edit drafted by post-draft.sh is held when its stored base changed" {
+  local a="$D/analysis" n=edit-improve-7
+  local -a draft=("$PLUGIN_ROOT/scripts/post-draft.sh" alpha Issue-7 --edit "$n" --target "$POST_TARGET")
+  post_edit_texts
+  pg_run "${draft[@]}"
+  _is 0 fresh
+  cmp "$BASE" "$a/$n.base.md"
+  BASE="$a/$n.base.md" POST="$a/$n.md" RECORD="$a/$n-review.md"
+  printf 'The new line, on %s.\n' "$PG_SENTINEL" >> "$POST"
+  pg_run "$PLUGIN_ROOT/scripts/post-draft.sh" alpha Issue-7 --record "$n"
+  _is 0 ""
+  echo '### Blocking (0)' >> "$RECORD"
+  post_edit
+  _is 3 "01 held names-hit
+$(_ask_block 01)"
+  pg_run "${draft[@]}"
+  _is 0 "staged 01 held"
+  _public
+  echo 'x' >> "$D/posts/01-edit-body.base.md"
+  _reply 01 release
+  _resume
+  _is 3 "01 held base-damaged
+$(_ask_block 02)"
+  [ "$(pg_patches)" -eq 0 ]
+}
+
 @test "post: issue-body gives the stored bytes" {
   printf 'one\r\n\r\ntwo \303\251, no final newline' > "$BATS_TEST_TMPDIR/stored.md"
   pg_issue_body "$BATS_TEST_TMPDIR/stored.md"

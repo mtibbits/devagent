@@ -406,7 +406,7 @@ _question_text() {
   local token="${1%% *}" id rec=" (recommended)" what
   what="was not sent: $token"
   [[ "$token" != post-unconfirmed ]] || what="may already be on the tracker, and no URL was recorded"
-  [[ "$token" != body-changed || -z "$unconfirmed" ]] \
+  [[ "$token" != body-changed && "$token" != base-damaged || -z "$unconfirmed" ]] \
     || what="was not sent again: $token; an earlier attempt was never confirmed, so the edit may already have been made"
   printf '## Question\n\nPost %s, %s, %s. What should be done with it?\n\n' \
     "$nn" "$a_post" "$what"

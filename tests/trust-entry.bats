@@ -115,6 +115,7 @@ _argv_for() {
     review-wave)                 ARGS=(wid Issue-7 mode) ;;
     depends)                     ARGS=(--project wid check Issue-7) ;;
     post)                        ARGS=(wid Issue-7 --kind comment --target acme/widget#5 --file x --review y) ;;
+    post-draft)                  ARGS=(wid Issue-7 --record post-draft-5) ;;
     answer-for-step)             ARGS=(wid --capture idea --acted 01) ;;
     stuck)                       ARGS=(wid "a reason") ;;
     revise)                      ARGS=(wid --no-chain) ;;
@@ -170,7 +171,7 @@ _lib() {
              "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh | sort)
   # positive control: the sweep sees known dispatchers.
   [[ " ${hits[*]} " == *" pull "* && " ${hits[*]} " == *" wbs-init "* ]] || { echo "sweep found: ${hits[*]}" >&2; return 1; }
-  stray="$(comm -23 <(printf '%s\n' "${hits[@]}") <(printf '%s\n' "${TRUST_ENTRY_POINTS[@]}" init | sort))"
+  stray="$(comm -23 <(printf '%s\n' "${hits[@]}" | sort) <(printf '%s\n' "${TRUST_ENTRY_POINTS[@]}" init | sort))"
   [ -z "$stray" ] || { echo "dispatches but is not an entry point: $stray" >&2; return 1; }
 }
 
