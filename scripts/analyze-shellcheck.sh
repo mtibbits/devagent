@@ -15,6 +15,17 @@
 # EXIT trap, and the die line names the artifact (#692). A death before the header
 # writes no artifact.
 #
+# Scope and legs (#1066): the shell scope also holds a file with no extension whose first
+# line is a `#!` for sh, bash or bats. After the main scan, a second pass reports SC2314
+# over the *.bats files, and flake8 lints the *.py files. One `NEW findings:` line, written
+# when every leg has finished, counts them all; each leg's section below it has a status
+# line, `sc2314:` or `flake8:`. A leg with nothing to do, a shellcheck that does not report
+# SC2314, and a flake8 not found on PATH are `not run (<why>)`, and the step passes; the
+# last two also stand in the count line. A leg that failed is a failed scan like the main
+# one: `exit=<rc>` other than 0/1, `output unreadable` or `output names a missing file`,
+# and no count lines. flake8 exits 1 for findings and for its own crash, so its output is
+# unreadable too when stderr holds a traceback, or when an exit of 1 brings no finding.
+#
 # Names and settings (#695): findings are attributed to files whatever the host's
 # locale or code page, because names are read as bytes from JSON. A scan whose output
 # is not a list of findings is recorded as `shellcheck: exit=<rc>, output unreadable`,

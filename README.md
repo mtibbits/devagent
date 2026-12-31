@@ -74,7 +74,8 @@ fails on every run until you raise it. On Windows, `/usr/bin` must come before `
 on PATH, whose `timeout.exe` is another program. A project with
 `analyze = "shellcheck"` also needs `shellcheck` on PATH (step 13 stops without it);
 devAgent is tested against `shellcheck` 0.9.0 or newer, and nothing checks the version
-at run time — `commands/analyze.md` says where it is recorded. The backend and auth
+at run time — `commands/analyze.md` says where it is recorded. `flake8` is optional there:
+without it on PATH, step 13 records that the changed Python was not linted. The backend and auth
 scripts additionally call `gh` (GitHub), `glab` or `curl` (GitLab), or `curl` (JIRA),
 as appropriate for your backend.
 `/devagent:doctor` checks `bash`, `git`, `python3` and `jq` and prints a remedy for

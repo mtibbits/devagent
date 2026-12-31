@@ -17,6 +17,7 @@ Running Claude Code inside WSL counts as Linux.
 - Coreutils `timeout`.
 - Your tracker's command-line tool: `gh` for GitHub.
 - `shellcheck` 0.9.0 or newer, for a project with `analyze = "shellcheck"` (step 13 needs it).
+- Optional: `flake8`, for the same projects. Without it, step 13 records that changed Python was not linted.
 
 GitLab, JIRA, or Python older than 3.11? See [README's Install section (Prerequisites)](../README.md#install).
 Working on devAgent itself? See [CONTRIBUTING.md](../CONTRIBUTING.md).

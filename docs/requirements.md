@@ -392,7 +392,9 @@ tracker.
 - FR-31: The analyze step runs the project's analyzer family over the
   changed lines against the baseline and over new untracked source files
   whole, writes the output under the issue's analysis directory, and reports
-  new findings without failing on them. The shellcheck analyzer attributes
+  new findings without failing on them. The shellcheck analyzer also covers
+  shell scripts that have no extension, SC2314 in bats files, and Python
+  through flake8, and its output says when one of these did not run. It attributes
   findings to files whatever the host's locale or the file's name, and takes
   the changed lines from a diff that ignores the user's diff display
   settings. {refines: SR-3}
@@ -1244,7 +1246,8 @@ Partly delivered. A requirement here that is not built yet starts with
   worker and trusted identities, gates and hardenings from a fixed system or
   user location outside anything it writes.
 - EI-12: Static analyzers and sanitizers: devagent runs the project's
-  analyzer family (C and C++ static tools with sanitizers, or shellcheck)
+  analyzer family (C and C++ static tools with sanitizers, or shellcheck with
+  flake8)
   over the changed lines and reads their findings and versions.
 - EI-13: The secrets store under devagent's home: devagent stores and reads
   each project's tracker and forge tokens in owner-only files.

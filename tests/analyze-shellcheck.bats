@@ -1678,3 +1678,17 @@ STUB
     run_shellcheck_analyzer
     _failed_leg 'flake8: exit=1, output unreadable' 'Traceback'
 }
+
+@test "the docs name the legs, the optional flake8 and the not-run rule (#1066)" {
+    local f text phrase
+    for f in commands/analyze.md scripts/analyze-shellcheck.sh; do
+        text="$(sed 's/^#//' "$DEVAGENT_ROOT/$f" | tr -s '[:space:]' ' ')"
+        for phrase in 'SC2314' 'flake8' 'no extension' 'not found on PATH' 'output unreadable'; do
+            [[ "$text" == *"$phrase"* ]] || { echo "$f lacks: $phrase"; return 1; }
+        done
+    done
+    for f in docs/configuration.md templates/config.toml.skel; do
+        text="$(tr -s '#[:space:]' ' ' < "$DEVAGENT_ROOT/$f")"
+        [[ "$text" == *'flake8 is optional'* ]] || { echo "$f does not say that flake8 is optional"; return 1; }
+    done
+}
