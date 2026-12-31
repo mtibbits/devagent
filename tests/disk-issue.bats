@@ -314,6 +314,44 @@ print("ok", len(cases))'
   [ "${#lines[@]}" -eq 5 ]
 }
 
+@test "di: blocked_by reads, normalises and writes back" {
+  printf '# T\r\nparent: 3\r\nblocked_by: #3, 7\r\nlabels: a\r\n\r\nx\r\n' > "$W/1.md"
+  run --separate-stderr di parse "$W/1.md"
+  [ "$status" -eq 0 ] || { echo "$output$stderr"; return 1; }
+  [ "$(json_get "$output" 'o["keys"]')" = '{"state": "open", "parent": 3, "labels": ["a"], "blocked_by": [3, 7]}' ]
+  # The same list in another spelling writes nothing; a new one changes its line alone.
+  cp "$W/1.md" "$W/1.orig"
+  di set "$W/1.md" 'blocked_by=3,#7'
+  cmp "$W/1.md" "$W/1.orig"
+  printf '# T\nstate: closed\nparent: 3\nlabels: a\n\n## Prompt\nx\n' > "$W/2.md"
+  # Last: a devagent that does not know the key ends the header at it, and loses no key below.
+  di set "$W/2.md" 'blocked_by=3, 7' github=o/r#4
+  [ "$(cat "$W/2.md")" = "$(printf '# T\nstate: closed\nparent: 3\nlabels: a\ngithub: o/r#4\nblocked_by: 3, 7\n\n## Prompt\nx')" ]
+}
+
+@test "di: a bad blocked_by value is refused by name" {
+  local n=0 bad want
+  while IFS='|' read -r bad want; do
+    n=$((n + 1))
+    printf '# T\nblocked_by: %s\n' "$bad" > "$W/1.md"
+    run --separate-stderr di check "$W/1.md"
+    [ "$status" -eq 4 ]
+    [ "$output" = "$W/1.md:2: $want$HINT" ] || { echo "leg $n: $output"; return 1; }
+    cp "$FIX/full.md" "$W/2.md"
+    run --separate-stderr di set "$W/2.md" "blocked_by=$bad"
+    [ "$status" -eq 2 ]
+    [[ "$stderr" == *"disk-issue: $want" ]] || { echo "leg $n: $stderr"; return 1; }
+    cmp "$W/2.md" "$FIX/full.md"
+  done <<'LEGS'
+soon|blocked_by must be a comma-separated list of issue numbers such as 3, 7, got "soon"
+0|blocked_by must be a comma-separated list of issue numbers such as 3, 7, got "0"
+3,,7|blocked_by must be a comma-separated list of issue numbers such as 3, 7, got "3,,7"
+1234567890123456789|blocked_by must be a comma-separated list of issue numbers such as 3, 7, got "1234567890123456789"
+3, 7, #3|blocked_by lists 3 twice
+LEGS
+  [ "$n" -eq 5 ]
+}
+
 @test "di: invalid UTF-8 is a fault" {
   printf '# T\n\nok\nbad \xff byte\n' > "$W/1.md"
   run --separate-stderr di check "$W/1.md"
@@ -1164,7 +1202,7 @@ sys.stdout.write([b for l, b in fences if l == sys.argv[2]][int(sys.argv[3]) - 1
   cmp "$W/b" "$FIX/full.md"
 }
 
-@test "di: the doc lists the five keys, the exit codes and the JSON field names" {
+@test "di: the doc lists the six keys, the exit codes and the JSON field names" {
   cp "$FIX/full.md" "$W/2.md"
   printf '# T\nstate: x\n' > "$W/3.md"
   local fields
@@ -1182,14 +1220,14 @@ for line in sys.stdin: walk(json.loads(line))
 print(" ".join(sorted(names)))' < <(di parse "$W/2.md"; di parse "$W/3.md" || true))"
   [ "$fields" = "comments date faults keys line message n prompt text title warnings" ]
   local tokens=() t found=0
-  for t in state status parent labels github; do tokens+=("| \`$t\` |"); done
+  for t in state status parent blocked_by labels github; do tokens+=("| \`$t\` |"); done
   for t in 0 1 2 3 4; do tokens+=("| $t |"); done
   for t in $fields; do tokens+=("\`$t\`"); done
-  [ "${#tokens[@]}" -eq 21 ]
+  [ "${#tokens[@]}" -eq 22 ]
   for t in "${tokens[@]}"; do
     if grep -qF -- "$t" "$PLUGIN_ROOT/docs/disk-issues.md"; then found=$((found + 1)); else echo "missing: $t"; fi
   done
-  [ "$found" -eq 21 ]
+  [ "$found" -eq 22 ]
 }
 
 @test "di: the doc's CLI block equals the module usage" {

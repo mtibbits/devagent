@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0   # run --separate-stderr
+
 load 'lib/bats-helpers'
 
 setup() {
@@ -443,9 +445,154 @@ _state_class() {
 }
 
 @test "issue-fields: a failed read exits 1 with empty stdout" {
-  bats_require_minimum_version 1.5.0
   export GH_STUB_CASE="fail"
   run --separate-stderr "$PLUGIN_ROOT/scripts/issue/github.sh" issue-fields gnuradio/volk 999
   [ "$status" -eq 1 ]
   [ -z "$output" ]
+}
+
+# ---------------------------------------------------------------- link verbs (#1390)
+# A live probe (gh 2.108.0) recorded the repeat on both paths, the denial and the
+# missing issue on the flag path, and the missing-mutation wording through
+# `gh api`. The other failure texts were not seen live.
+
+OLD_GH='unknown flag: --add-blocked-by'
+
+# link_env: a log of every gh call, and GraphQL answers for the two id lookups
+# and the mutation.
+link_env() {
+  export GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv" GH_STUB_GRAPHQL_DIR="$BATS_TEST_TMPDIR/gql"
+  rm -rf "$GH_STUB_GRAPHQL_DIR"
+  mkdir -p "$GH_STUB_GRAPHQL_DIR"
+  : > "$GH_STUB_ARGV_LOG"
+  echo '{"data":{"repository":{"issue":{"id":"I_seven"}}}}' > "$GH_STUB_GRAPHQL_DIR/1.json"
+  echo '{"data":{"repository":{"issue":{"id":"I_three"}}}}' > "$GH_STUB_GRAPHQL_DIR/2.json"
+  echo '{"data":{"addBlockedBy":{"issue":{"number":7}}}}' > "$GH_STUB_GRAPHQL_DIR/3.json"
+}
+
+link() { run --separate-stderr "$PLUGIN_ROOT/scripts/issue/github.sh" link-blocked-by "$@"; }
+
+@test "link-blocked-by: one gh call with the flag" {
+  link_env
+  GH_HOST=github.com link acme/widgets 7 3
+  [ "$status" -eq 0 ] || { echo "$status $stderr"; return 1; }
+  [ -z "$output$stderr" ]
+  [ "$(cat "$GH_STUB_ARGV_LOG")" = '[issue] [edit] [7] [--repo] [github.com/acme/widgets] [--add-blocked-by] [3] GH_HOST=<unset>' ]
+}
+
+@test "link-blocked-by: a gh without the flag falls back to the mutation" {
+  link_env
+  export GH_STUB_LINK_ERR="$OLD_GH"$'\n\nUsage:  gh issue edit {<numbers> | <urls>} [flags]'
+  link ghe.example.com/acme/widgets 7 3
+  [ "$status" -eq 0 ] || { echo "$status $stderr"; return 1; }
+  [ -z "$output$stderr" ]
+  [ "$(sed 1d "$GH_STUB_ARGV_LOG" | sort -u)" = '[api] [graphql] [--hostname] [ghe.example.com] [--input] [-] GH_HOST=<unset>' ]
+  [ "$(cat "$GH_STUB_GRAPHQL_DIR/count")" = 3 ]
+  [ "$(jq -c .variables "$GH_STUB_GRAPHQL_DIR/1.in")" = '{"owner":"acme","name":"widgets","number":7}' ]
+  [ "$(jq -c .variables "$GH_STUB_GRAPHQL_DIR/2.in")" = '{"owner":"acme","name":"widgets","number":3}' ]
+  [ "$(jq -c .variables "$GH_STUB_GRAPHQL_DIR/3.in")" = '{"issue":"I_seven","blocker":"I_three"}' ]
+  jq -r .query "$GH_STUB_GRAPHQL_DIR/3.in" | grep -qF 'addBlockedBy(input: {issueId: $issue, blockingIssueId: $blocker})'
+}
+
+@test "link-blocked-by: no other failure falls back" {
+  local n=0 text
+  while IFS= read -r text; do
+    n=$((n + 1))
+    link_env
+    GH_STUB_LINK_ERR="$text" link acme/widgets 7 3
+    [ "$status" -ne 0 ] || { echo "leg $n: exit 0"; return 1; }
+    [ "$(wc -l < "$GH_STUB_ARGV_LOG")" -eq 1 ] || { echo "leg $n:"; cat "$GH_STUB_ARGV_LOG"; return 1; }
+  done <<'LEGS'
+unknown flag: --repo
+HTTP 401: Bad credentials (https://api.github.com/graphql)
+GraphQL: someone does not have the correct permissions to execute `AddBlockedBy` (addBlockedBy)
+LEGS
+  [ "$n" -eq 3 ]
+  # A lookup that fails sends no mutation.
+  link_env
+  echo 'gh: HTTP 502' > "$GH_STUB_GRAPHQL_DIR/2.err"; echo 1 > "$GH_STUB_GRAPHQL_DIR/2.rc"
+  GH_STUB_LINK_ERR="$OLD_GH" link acme/widgets 7 3
+  [ "$status" -eq 1 ]
+  [ "$(cat "$GH_STUB_GRAPHQL_DIR/count")" = 2 ]
+  [[ "$stderr" == *"HTTP 502"* ]]
+}
+
+@test "link-blocked-by: denied 3, no mutation 2, already linked 0, anything else 1" {
+  local n=0 want text path
+  while IFS='|' read -r want text; do
+    for path in flag mutation; do
+      n=$((n + 1))
+      link_env
+      if [ "$path" = flag ]; then
+        GH_STUB_LINK_ERR="$text" link acme/widgets 7 3
+      else
+        printf '%s\n' "gh: $text" > "$GH_STUB_GRAPHQL_DIR/3.err"
+        echo 1 > "$GH_STUB_GRAPHQL_DIR/3.rc"
+        GH_STUB_LINK_ERR="$OLD_GH" link acme/widgets 7 3
+        [ "$(cat "$GH_STUB_GRAPHQL_DIR/count")" = 3 ]
+      fi
+      [ "$status" -eq "$want" ] || { echo "$path, want $want: $status $stderr"; return 1; }
+      [ -z "$output" ]
+      # gh's words reach the caller in each failing case, and only then.
+      if [ "$want" -eq 0 ]; then [ -z "$stderr" ]; else [[ "$stderr" == *"$text"* ]]; fi
+    done
+  done <<'LEGS'
+0|An error occurred while adding the blocking issue to the issue. Validation failed: Target issue has already been taken
+2|Field 'addBlockedBy' doesn't exist on type 'Mutation'
+2|AddBlockedByInput isn't a defined input type (on $input)
+3|someone does not have the correct permissions to execute `AddBlockedBy` (addBlockedBy)
+3|Resource not accessible by personal access token (addBlockedBy)
+1|Could not resolve to an Issue with the number of 3. (repository.issue)
+1|HTTP 401: Bad credentials (https://api.github.com/graphql)
+1|API rate limit exceeded for user ID 1.
+LEGS
+  [ "$n" -eq 16 ]
+}
+
+@test "link verbs: a hostile repo or number never reaches gh" {
+  link_env
+  export GH_STUB_VIEWER_PERMISSION=WRITE
+  local gh="$PLUGIN_ROOT/scripts/issue/github.sh" n=0 r args
+  for r in ../.. -x/y o/r/../x '' 'o/r x' "o/r"$'\n'"x"; do
+    n=$((n + 1))
+    link "$r" 7 3
+    [ "$status" -eq 1 ] || { echo "repo '$r': $status"; return 1; }
+    run "$gh" viewer-permission "$r"
+    [ "$status" -eq 1 ] || { echo "viewer-permission '$r': $status"; return 1; }
+  done
+  for args in '0 3' '7 0' '5x 3' '7 5x' '12345678901 3' '7 12345678901' '7' '7 3 4' '-7 3' '7 --web'; do
+    n=$((n + 1))
+    # shellcheck disable=SC2086  # the words of a leg are its arguments
+    link o/r $args
+    [ "$status" -eq 1 ] || { echo "numbers '$args': $status"; return 1; }
+  done
+  GH_HOST=ghe.example.com link o/r 7 3
+  [ "$status" -eq 1 ]
+  GH_HOST=ghe.example.com run "$gh" viewer-permission o/r
+  [ "$status" -eq 1 ]
+  [ "$n" -eq 16 ]
+  [ ! -s "$GH_STUB_ARGV_LOG" ] || { cat "$GH_STUB_ARGV_LOG"; return 1; }
+  # control: a good call is logged
+  link o/r 7 3
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$GH_STUB_ARGV_LOG")" -eq 1 ]
+}
+
+@test "viewer-permission: prints the word, exit 1 on failure, empty or odd output" {
+  link_env
+  local gh="$PLUGIN_ROOT/scripts/issue/github.sh" word
+  GH_STUB_VIEWER_PERMISSION=TRIAGE run --separate-stderr "$gh" viewer-permission acme/widgets
+  [ "$status" -eq 0 ] || { echo "$status $stderr"; return 1; }
+  [ "$output" = TRIAGE ]
+  [ "$(cat "$GH_STUB_ARGV_LOG")" = '[repo] [view] [github.com/acme/widgets] [--json] [viewerPermission] GH_HOST=<unset>' ]
+  GH_STUB_VIEWER_FAIL=1 run --separate-stderr "$gh" viewer-permission acme/widgets
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"HTTP 401"* ]]
+  for word in '' write 'ADMIN X' ADMIN1 ABCDEFGHIJKLMNOPQRSTU; do
+    GH_STUB_VIEWER_PERMISSION="$word" run --separate-stderr "$gh" viewer-permission acme/widgets
+    [ "$status" -eq 1 ] || { echo "'$word': $status"; return 1; }
+    [ -z "$output" ]
+    [ -n "$stderr" ]
+  done
 }

@@ -8,6 +8,7 @@
 #   GH_STUB_CASE   standard | nocomments | fail | noisy   (issue-view payload)
 #   GH_STUB_CREATE_URL   URL printed by `gh issue create` (default …/issues/85)
 #   GH_STUB_ARGS_LOG     if set, `gh issue create` appends its argv here (#89)
+#   GH_STUB_CREATE_BODY=<file>  `gh issue create` copies its --body-file here (#1390)
 #   GH_STUB_BODY_JSON     if set, issue-view body — a JSON-encoded STRING (#537)
 #   GH_STUB_COMMENTS_JSON if set, issue-view comments — a JSON array (#537)
 #   GH_STUB_LABELS_JSON   if set, issue-view labels — a JSON array (#561)
@@ -44,6 +45,13 @@
 #                         stub answers with every label and the caller matches.
 #   GH_STUB_LABEL_LIST_FAIL=1  `gh label list` fails as gh does on HTTP 401
 #   GH_STUB_EDIT_FAIL=<code>   `gh issue edit` fails with `HTTP <code>` (#710)
+#   GH_STUB_LINK_ERR=<text>  `gh issue edit … --add-blocked-by` prints <text>
+#                         to stderr and exits 1 (#1390): an old gh, a denial, a
+#                         repeat. Its argv is logged with GH_HOST, as `api`'s is.
+#   GH_STUB_VIEWER_PERMISSION=<word>  `gh repo view --json viewerPermission`
+#                         answers <word> (#1390); unset, that call is a stub
+#                         assertion failure
+#   GH_STUB_VIEWER_FAIL=1  that call fails as gh does on HTTP 401
 #   GH_STUB_PR_CHECKS_FILE  `gh pr view --json headRefOid,state,statusCheckRollup`
 #                         payload file (#782; required when that call is made)
 #   GH_STUB_PR_CHECKS_LOG  if set, that call appends `pr-checks` here, so a
@@ -334,6 +342,13 @@ sub2="${2:-}"
 # `gh issue create` — preserve prior behavior (argv log, URL, fail case).
 if [ "$sub" = "issue" ] && [ "$sub2" = "create" ]; then
   [ -n "${GH_STUB_ARGS_LOG:-}" ] && printf '%s\n' "$*" >> "$GH_STUB_ARGS_LOG"
+  if [ -n "${GH_STUB_CREATE_BODY:-}" ]; then
+    _prev=""
+    for _a in "$@"; do
+      [ "$_prev" != --body-file ] || cp "$_a" "$GH_STUB_CREATE_BODY"
+      _prev="$_a"
+    done
+  fi
   case "${GH_STUB_CASE:-}" in
     fail) echo "stub-gh: simulated create failure" >&2; exit 1 ;;
     *)    printf '%s\n' "${GH_STUB_CREATE_URL:-https://github.com/gnuradio/volk/issues/85}" ;;
@@ -398,11 +413,31 @@ case "$sub $sub2" in
     cat "$GH_STUB_ISSUE_LIST_FILE"
     ;;
 
+  "repo view")
+    # issue/github.sh viewer-permission (#1390).
+    _api_log "$@"
+    _has_flag viewerPermission -- "$@" || _assert_fail "repo view: want --json viewerPermission: $*"
+    if [ "${GH_STUB_VIEWER_FAIL:-}" = 1 ]; then
+      echo "gh: HTTP 401: Bad credentials" >&2
+      exit 1
+    fi
+    [ -n "${GH_STUB_VIEWER_PERMISSION+x}" ] || _assert_fail "repo view: GH_STUB_VIEWER_PERMISSION unset"
+    printf '{"viewerPermission":"%s"}\n' "$GH_STUB_VIEWER_PERMISSION"
+    ;;
+
   "issue edit")
     num="${3:-}"
     [ -n "$num" ] || _assert_fail "issue edit: missing issue number"
     _has_flag --repo -- "$@" || _assert_fail "issue edit: missing --repo"
-    _has_flag --add-label -- "$@" || _assert_fail "issue edit: missing --add-label"
+    if _has_flag --add-blocked-by -- "$@"; then
+      _api_log "$@"
+      if [ -n "${GH_STUB_LINK_ERR:-}" ]; then
+        printf '%s\n' "$GH_STUB_LINK_ERR" >&2
+        exit 1
+      fi
+      exit 0
+    fi
+    _has_flag --add-label -- "$@" || _assert_fail "issue edit: missing --add-label or --add-blocked-by"
     # #87: log the invocation (parity with `issue create`) so a test can assert
     # whether the label step ran at all, and simulate labels that are absent
     # from the repo so the fail-safe-skip path is observable.
@@ -517,11 +552,18 @@ case "$sub $sub2" in
     _api_log "$@"
     _q=0
     for _a in "$@"; do case "$_a" in query=?*) _q=1 ;; esac; done
+    # #1390: a request body on stdin, kept as <dir>/<k>.in.
+    _in=""
+    if _has_flag --input -- "$@"; then
+      _in="$(cat)"
+      case "$_in" in *'"query"'*) _q=1 ;; esac
+    fi
     [ "$_q" = 1 ] || _assert_fail "api graphql: missing -f query=...: $*"
     [ -n "${GH_STUB_GRAPHQL_DIR:-}" ] || _assert_fail "api graphql: GH_STUB_GRAPHQL_DIR unset"
     _cnt="${GH_STUB_GRAPHQL_COUNT:-$GH_STUB_GRAPHQL_DIR/count}"
     _k=$(( $(cat "$_cnt" 2>/dev/null || echo 0) + 1 ))
     printf '%s\n' "$_k" > "$_cnt"
+    [ -z "$_in" ] || printf '%s\n' "$_in" > "$GH_STUB_GRAPHQL_DIR/$_k.in"
     if [ -n "${GH_STUB_ARGS_LOG:-}" ]; then
       _line=""
       for _a in "$@"; do _line+="[$_a] "; done

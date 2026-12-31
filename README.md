@@ -489,6 +489,13 @@ Before those checks, `/devagent:file` reads the draft's `## Dependencies` block 
 that still holds the template's placeholder or is malformed; a draft with no block is filed with a
 warning (#1105).
 
+On GitHub and disk, each `Blocked by:` entry in the repo you file to becomes a native blocked-by link
+of the new issue (#1390). The others are filed as text, `Blocked by (not linked):`, and your
+`draft.md` is not changed. On GitHub the account needs `TRIAGE` or above; with less, and on any host
+with a trust policy, every entry stays as text. A link that fails leaves the issue filed, and until it
+is written the dependency is recorded only in the capture's `filed.toml`: write what is left with
+`/devagent:file --links-only <slug>`.
+
 ## Trust policy
 
 On a shared queue, a trust policy (`policy.toml`, #711) names the trusted
@@ -616,7 +623,7 @@ To add a new backend:
 Every issue backend MUST implement `fetch`, `create`, `transition`, `state`
 and `comment-list`, and MAY implement `state-list`, `issue-list`,
 `state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`,
-and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (spec §9.1):
+filing's `link-blocked-by` and `viewer-permission`, and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (spec §9.1):
 
 | Verb           | Args                                            | Output / exit       |
 |----------------|-------------------------------------------------|---------------------|
@@ -628,11 +635,13 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (
 | `state-list`   | `<repo>`                                        | `<id>\t<class>` lines (optional; read by `wbs update`; absent = exit 78, or 2 for an unknown verb) |
 | `issue-list`   | `<repo>`                                        | one JSON record per issue (optional; read by `wbs init --from-tracker` and `--merge`; absent = exit 78, or 2) |
 | `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`, and by `pull` under a trust policy, which refuses with exit 9 without it; absent = exit 78, or 2) |
-| `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` and `depends check` for a dependency; absent = exit 78, or 2) |
+| `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr`, `ship` and `depends check` for a dependency; absent = exit 78, or 2) |
 | `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`, which exit 10 when no record is a `created` one; absent = exit 78, or 2; spec §9.3.1) |
 | `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |
 | `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
 | `issue-fields` | `<repo> <num>`                                  | one JSON object: the raw title and body, and the header's state, author, labels, URL and created date (optional; read by `pull` under a trust policy in place of `fetch`; 1 = a failed read; absent = exit 78, or 2) |
+| `link-blocked-by` | `<repo> <num> <blocker>`                     | exit 0 once `<blocker>` blocks `<num>`, 3 permission denied, 2 or 78 unsupported, else failed (optional; GitHub and disk; called by `/devagent:file`, which never asks a custom backend) |
+| `viewer-permission` | `<repo>`                                   | the account's permission in GitHub's words, such as `WRITE` (optional; GitHub only; read by `/devagent:file` before it links; absent = exit 2) |
 | `repo-owner`   | `<repo>`                                        | `<owner-id>\t<owner-login>` from one repository call (optional; read by the leak gate's tracker check; GitHub only; absent = exit 78, or 2) |
 | `post-comment` | `<repo> <num> --project <name> (--issue <issue-dir-name> \| --capture <slug>) --file <post> --review <record>` | the new comment's URL, after the leak gate passes inside the verb (optional; GitHub only; a hold exits the `leak-held` code; the other backends answer 2) |
 | `issue-body`   | `<repo> <num>`                                  | the issue's body, byte for byte, the base of a body edit (optional; GitHub only; exit 9 under a trust policy in scope; the other backends answer 2) |
@@ -649,7 +658,7 @@ Every code backend MUST implement `push-branch`, `create-mr`, `mr-state`,
 | `mr-state`    | `<mr-url>`                                                    | `open|merged|closed|draft` |
 | `mr-comments` | `<mr-url>`                                                    | markdown to stdout     |
 | `merge-mr`    | `<mr-url> [--method squash|merge|rebase] [--match-head-commit <sha>] [--subject <s>] [--body <b>]`, or `<mr-url> --disable-auto` | exit 0 |
-| `issue-mrs`   | `<repo> <id>...`                                              | `issue`/`mr` lines per id (optional; read by `wbs update`, `milestones`, `mergemr` and `depends check`; absent = exit 78, or 2 for an unknown verb) |
+| `issue-mrs`   | `<repo> <id>...`                                              | `issue`/`mr` lines per id (optional; read by `wbs update`, `milestones`, `mergemr`, `ship` and `depends check`; absent = exit 78, or 2 for an unknown verb) |
 | `mr-checks`   | `<mr-url>`                                                    | `state`, `head` and one line per CI check, a `pass` line ending in its conclusion (optional; read by `next` and `mergetoall`, #782; conclusion #1097) |
 | `mr-view`     | `<mr-url>`                                                    | the `mr-checks` lines plus the merge facts (optional; read by `mergemr`, #885) |
 | `mr-behind`   | `<mr-url> <base-branch> <head-sha>`                           | `behind`, how many base commits the head lacks, and the base's tip (optional; GitHub only; read by `mergemr`, #1077) |
@@ -718,8 +727,9 @@ behind — the first only for a suite that references file modes, as this repo's
 (#600, below). The third it RECORDS, and `preship-evidence.sh` refuses on the recorded value.
 A minimal container running these tests must provide all three. A fourth fact is
 recorded but not required: the platform the suite ran on (`platform:`, #654), which
-`preship-evidence.sh` refuses on only when the checking config declares
-`evidence_platforms` (below).
+`preship-evidence.sh` refuses on when the checking config declares
+`evidence_platforms`, or, declared or not, when the run did not exercise file modes
+and the MR leaves the line out (#697; both below).
 
 **A POSIX filesystem where `chmod` actually changes the mode.**
 `tests/auth_security.bats` and its siblings pin 0700/0600 modes on the secrets
@@ -872,9 +882,11 @@ A malformed declaration stops the check before anything is decided. The
 
 The third is the operator's decision, never the preship verifier's, and the PASS
 line records it. Without a declaration no platform is refused: it is only echoed,
-and an Evidence block without a `platform:` line is not checked. The line is a
-claim the artifact makes: a hand-written artifact can carry any well-formed
-`platform:` line.
+and an Evidence block without a `platform:` line passes, with one exception
+(#697): a run whose `file_modes:` line starts `no-op` or `(unknown)` makes the
+`platform:` line mandatory, and an `mr.md` with no Evidence block then fails. The
+line is a claim the artifact makes: a hand-written artifact can carry any
+well-formed `platform:` line.
 
 **A UTF-8 locale.** Many `@test` names in this repo carry non-ASCII characters
 (em dash, `§`, `⇒`). bats encodes each name into a shell function name in a

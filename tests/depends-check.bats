@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # tests/depends-check.bats — #1092: depends_decide (lib/depends.sh), the one decision on
-# whether an issue's dependencies are satisfied, and its two callers: rule 7 of the merge
-# step and `depends.sh check`. The merge step's own rule-7 tests stay in
+# whether an issue's dependencies are satisfied, and two of its three callers: rule 7 of
+# the merge step and `depends.sh check`. The third, ship's preflight (#828), is tested in
+# lib_depends.bats and ship.bats. The merge step's own rule-7 tests stay in
 # mergemr-rules.bats and mergemr-gates.bats; the fixture and stubs are theirs.
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr

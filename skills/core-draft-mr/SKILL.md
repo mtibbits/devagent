@@ -169,8 +169,8 @@ untrue.
    An mr.md with no Evidence block is left alone, with a warning (the checker warns and
    passes it for back-compat, unless the checking config declares `evidence_platforms`,
    which requires the block: #654; it still fails on a step-13 artifact taken on another
-   branch: #689, and on an unfinished shellcheck scan while that family is configured:
-   #692).
+   branch: #689, on an unfinished shellcheck scan while that family is configured:
+   #692, and on a suite run that did not exercise file modes: #697, below).
 
    What the stamper writes, from the newest `analysis/<date>-suite-count.txt`: a
    `suite:` line naming ONLY the frameworks the artifact reports present (#466). A
@@ -201,7 +201,10 @@ untrue.
    scripts. Never keep two `platform:` lines: that fails preship, declared or not. This
    checked line is also the #600 disclosure: a mode-UNVERIFIED run (a `file_modes:`
    line starting `file_modes: no-op;`, where chmod was a no-op) records `modes=no-op`
-   in it, from the same probe, so nothing needs quoting in prose.
+   in it, from the same probe, so nothing needs quoting in prose. preship enforces
+   that disclosure, declared or not (#697): a run whose `file_modes:` line starts
+   `no-op` or `(unknown)` makes the `platform:` line mandatory, and an `mr.md` with no
+   Evidence block then fails.
    It also writes `files: <n> changed`
    (n = `git diff --name-only <baseline_sha>..HEAD | wc -l`), counted in the issue's
    tree. A check by hand takes the tree and the baseline from

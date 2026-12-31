@@ -151,6 +151,14 @@ EOF2
   [ ! -e "$GH_STUB_ARGS_LOG" ]
 }
 
+# _other_project <devdoc>: a second project on the host, which no policy covers, with
+# an empty capture $SLUG.
+_other_project() {
+  mkdir -p "$1/Captures/$SLUG"
+  printf '%s\n' '' '[project.other]' "source_dir = \"$BATS_TEST_TMPDIR/other\"" "devdoc_dir = \"$1\"" '' \
+    '[project.other.issue_source]' 'backend = "github"' 'repo = "other/repo"' 'dir_prefix = "Issue-"' >> "$DA_HOME/config.toml"
+}
+
 @test "gates: file.sh under trust files to the config repo through the config backend" {
   _file_fixture true
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
@@ -158,6 +166,51 @@ EOF2
   grep -q -- '--repo acme/widgets' "$GH_STUB_ARGS_LOG"
   run grep -c 'evil/repo' "$GH_STUB_ARGS_LOG"
   [ "$output" = 0 ]
+}
+
+@test "gates: under a policy every dependency stays text (#1390)" {
+  _file_fixture true
+  export GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv" GH_STUB_CREATE_BODY="$BATS_TEST_TMPDIR/body.md"
+  local other="$BATS_TEST_TMPDIR/devDoc/other" d n=0
+  _other_project "$other"
+  # in scope, then a project the policy does not cover on the same host
+  for d in "$DEVDOC" "$other"; do
+    n=$((n + 1))
+    printf '%s\n' '# A title' '' '## Dependencies' 'Blocked by: #1042' > "$d/Captures/$SLUG/draft.md"
+    fg_stamp "$SLUG" "$d"
+    rm -f "$GH_STUB_CREATE_BODY"
+    DEVAGENT_DEVDOC_DIR="$d" DEVAGENT_PERMISSION_PUSH_MR=true \
+      run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
+    [ "$status" -eq 0 ] || { echo "leg $n: $status $stderr" >&2; false; }
+    grep -qxF 'Blocked by (not linked): #1042' "$GH_STUB_CREATE_BODY"
+    run grep -c blocked_by "$d/Captures/$SLUG/filed.toml"
+    [ "$output" = 0 ]
+  done
+  [ "$n" -eq 2 ]
+  run grep -cE '^\[repo\] \[view\]|--add-blocked-by|graphql' "$GH_STUB_ARGV_LOG"
+  [ "$output" = 0 ] || { cat "$GH_STUB_ARGV_LOG" >&2; false; }
+}
+
+@test "links-only: a policy on the host exits 9" {
+  _file_fixture true
+  export GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv"
+  local other="$BATS_TEST_TMPDIR/devDoc/other" d n=0
+  _other_project "$other"
+  printf '%s\n' 'issue_num = "7"' 'repo = "acme/widgets"' 'target = "origin"' 'backend = "github"' '' \
+    '[blocked_by]' '"1042" = "pending"' > "$BATS_TEST_TMPDIR/filed"
+  # in scope, then a project the policy does not cover on the same host
+  for d in "$DEVDOC" "$other"; do
+    n=$((n + 1))
+    cp "$BATS_TEST_TMPDIR/filed" "$d/Captures/$SLUG/filed.toml"
+    DEVAGENT_DEVDOC_DIR="$d" DEVAGENT_PERMISSION_PUSH_MR=true \
+      run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --links-only --slug "$SLUG" --yes
+    [ "$status" -eq 9 ] || { echo "leg $n: $status $stderr" >&2; false; }
+    [ -z "$output" ]
+    [[ "$stderr" == *"file.sh: trust: links are not written under a trust policy "* ]] || { echo "$stderr" >&2; false; }
+    cmp "$BATS_TEST_TMPDIR/filed" "$d/Captures/$SLUG/filed.toml"
+  done
+  [ "$n" -eq 2 ]
+  [ ! -e "$GH_STUB_ARGV_LOG" ] || { cat "$GH_STUB_ARGV_LOG" >&2; false; }
 }
 
 # _leak_refused <cause>: the last run held on this cause alone, created nothing,
@@ -211,20 +264,9 @@ _leak_refused() {
   # repo with --yes.
   _file_fixture false
   local other="$BATS_TEST_TMPDIR/devDoc/other"
-  mkdir -p "$other/Captures/$SLUG"
+  _other_project "$other"
   cp "$DEVDOC/Captures/$SLUG/draft.md" "$other/Captures/$SLUG/"
   fg_stamp "$SLUG" "$other"
-  cat >> "$DA_HOME/config.toml" <<EOF2
-
-[project.other]
-source_dir = "$BATS_TEST_TMPDIR/other"
-devdoc_dir = "$other"
-
-[project.other.issue_source]
-backend = "github"
-repo = "other/repo"
-dir_prefix = "Issue-"
-EOF2
   export DEVAGENT_DEVDOC_DIR="$other" DEVAGENT_REPO_ORIGIN=acme/widgets DEVAGENT_ISSUE_BACKEND=github
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }

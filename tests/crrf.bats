@@ -215,3 +215,15 @@ setup() { DOC="$(<"$F")"; }
   [[ "$sec" == *'never runs `record-denylist`'* ]]
   [[ "$sec" == *'never adds an owner to `auto_post_owners`'* ]]
 }
+
+@test "crrf: the manifest copies each file.sh link line (#1390)" {
+  local s4 s5
+  s4="$(sed -n '/^## 4\. File$/,/^## 5\. Manifest$/p' "$F" | tr '\n' ' ')"
+  s5="$(sed -n '/^## 5\. Manifest$/,/^## Env contract$/p' "$F" | tr '\n' ' ')"
+  [ -n "$s4" ]
+  [ -n "$s5" ]
+  [[ "$s4" == *'`file.sh: link'* ]] || { echo "no link prefix in section 4" >&2; false; }
+  [[ "$s4" == *'a failed or refused link still counts as filed'* ]] || { echo "no filed rule in section 4" >&2; false; }
+  [[ "$s5" == *'filed, `<tracker URL>`; link #1042: linked'* ]] || { echo "no example in section 5" >&2; false; }
+  [[ "$s5" == *'The Outcome cell'*'each `file.sh: link'* ]] || { echo "no Outcome rule in section 5" >&2; false; }
+}

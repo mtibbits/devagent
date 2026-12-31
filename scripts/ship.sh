@@ -75,7 +75,9 @@ issue_dir="$(issue_context_dir "$project" "$issue_arg" 2>/dev/null || true)"
 # issue — branch/mr routing now read ITS [context] table; an issue with no
 # recorded branch dies loudly below.)
 
-# Phase 9 dependency pre-flight (warn unless --strict-deps was passed).
+# Phase 9 dependency pre-flight (warn unless --strict-deps was passed). It asks the forge
+# (#828), and the INT trap below need not move above it: each read runs in $(…), so after
+# a Ctrl-C bash ends ship when that bounded read returns.
 export DEVAGENT_STATE_DIR="$(devagent_home)/state"
 if ! depends_ship_preflight "$project" "$issue_arg" "$strict_deps"; then
     exit 2
@@ -171,7 +173,7 @@ code_sh="$DEVAGENT_CODE_BACKEND_DIR/$code_backend.sh"
 command -v timeout >/dev/null 2>&1 \
     || die "timeout(1) not on PATH, so ship's push and forge calls cannot be bounded; install GNU coreutils and re-run ship (#1064)"
 # #843: the #26 pre-flight's fetches read DEVAGENT_FETCH_TIMEOUT; a bad value stops ship
-# here, before the first forge read.
+# here, before its first push or fetch.
 if [ "$fork_first" = "true" ] && [ -n "$fork_repo" ]; then fetch_timeout_resolve; fi
 # timeout(1) runs its command in a process group of its own, so Ctrl-C reaches ship and
 # not the call. Without a trap ship would go on when that call returned, and open the PR

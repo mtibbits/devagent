@@ -32,7 +32,7 @@
 # message are in commands/mergemr.md.
 #
 # Knobs: DEVAGENT_MERGEMR_READ_SECS (20; the PR read, the re-read after a merge, each
-# dependency read (depends.sh check's too), rule 14's behind read),
+# dependency read (depends.sh check's and ship.sh's too), rule 14's behind read),
 # DEVAGENT_MERGEMR_MERGE_SECS (30; the merge
 # call and the auto-merge disable), DEVAGENT_MERGEMR_FETCH_SECS (20; rule 14's base
 # fetch, #1125, and the self-certification scan's fetch of a commit its tree lacks, #1097),
@@ -436,8 +436,9 @@ default_base="$(printf '%s' "$default_baseline_raw" | sed 's|^[^/]*/||')"
 [ "$MV_BASE" = "$default_base" ] || _wait 6 "stacked on $MV_BASE"                       # rule 6
 
 # rule 7. The decision is lib/depends.sh's depends_decide (#1092), which
-# `depends.sh check` shares. Any failed read waits at once: it decides nothing. A
-# tracker with no state-class cannot answer: wait with the remedy, never merge.
+# `depends.sh check` and ship's preflight share. Any failed read waits at once: it
+# decides nothing. A tracker with no state-class cannot answer: wait with the remedy,
+# never merge.
 _deps_rule() {
     local dep line
     local -a unsat=()

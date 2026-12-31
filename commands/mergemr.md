@@ -109,7 +109,8 @@ any other `issue_source`:
 
 A dependency is readable only with a GitHub tracker or a recorded `mr_url`;
 on any other tracker (no `state-class`) the step waits and names the remedy.
-`/devagent:depends check <issue>` gives the same answer without this step.
+`/devagent:depends check <issue>` gives the same answer without this step, and
+`/devagent:ship` warns by it for each recorded dependency (#828).
 
 ## Merge gates (rule gate)
 
@@ -317,7 +318,8 @@ and mark this step [x] with /devagent:checklist-mark`.
 - `DEVAGENT_MERGEMR_READ_SECS` (20): the bound on the PR read, the re-read
   after a merge, each dependency read and rule 14's behind read. Dependency reads (rule 7) run on
   every re-check of a waiting row, whatever `merge_mr` says. It also bounds
-  each read of `/devagent:depends check`.
+  each read of `/devagent:depends check` and each dependency read of
+  `/devagent:ship`.
 - `DEVAGENT_MERGEMR_MERGE_SECS` (30): the bound on the merge call and on the
   auto-merge disable.
 - `DEVAGENT_CI_GRACE_SECS` (120): #782's grace before "no checks" counts, and

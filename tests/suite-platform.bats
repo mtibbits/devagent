@@ -7,8 +7,8 @@
 # [platform=...]. With [project.<name>] evidence_platforms in the CHECKING config, an
 # artifact from any other platform fails PLATFORM UNATTESTED unless the operator passes a
 # per-run --attest-platform, and an artifact with no platform: line fails. mr.md's Evidence
-# block carries the same line, compared byte for byte; under a declaration it must (b',
-# intent.md ## Answers). Platforms are
+# block carries the same line, compared byte for byte; it must under a declaration (b',
+# intent.md ## Answers), or when the run did not exercise file modes (#697). Platforms are
 # SIMULATED with PATH shims for uname and df (the #565 binstub idiom of
 # tests/suite-fs-preflight.bats), with the values measured at draft (imPlan U1/U2); the
 # suite is never run on an undeclared platform on purpose (#550 was an accident).
@@ -862,6 +862,236 @@ _declare() {
     [[ "$output" == *"has 2 platform: lines"* ]]
 }
 
+# ---- #697: an artifact whose file modes were not exercised needs its platform: line ----
+# The trigger is the artifact's own `file_modes:` line, never `modes=` in platform:. The
+# #654 pins above (the back-compat, WARN and AC3 ones) still hold as they stand, because
+# _art654 writes no file_modes: line, so the trigger never fires there.
+
+# The no-op body run-suite.sh writes after "file_modes: ".
+NOOP697='no-op; no test file references a file mode (scanned: tests/ + root conftest.py)'
+WARN149="preship-evidence: WARN $D mr.md has no '## Evidence' block; skipping evidence checks (#149 absent"$'\xe2\x87\x92'"no-gate)"
+# _art697 <text after "file_modes:"> <platform body>: _art654 plus one file_modes: line. The
+# caller supplies the padding after the colon.
+_art697() { _art654 "$2"; printf 'file_modes:%s\n' "$1" >> "$(_art)"; }
+# _git_bash697: the GIT_BASH platform, with the #565 no-op chmod/stat pair behind its modes=.
+_git_bash697() {
+    _platform MINGW64_NT-10.0-26200 3.6.9-b4195d69.x86_64 ntfs
+    _shim chmod 'exit 0'
+    _shim stat 'echo 644; exit 0'
+}
+_mr697_none() { { echo '## Summary'; echo 'no evidence block here'; } > "$DEVDOC_DIR/Issue-1/mr.md"; }
+
+@test "#697 lib: evidence_modes_unexercised reads the first token of the first file_modes: line" {
+    # Every artifact also holds a second file_modes: line and a modes=no-op platform: line,
+    # so a parse that reads past the first, or reads modes=, answers no-op where it must not.
+    _lib; . "$DEVAGENT_ROOT/scripts/lib/evidence.sh"
+    type evidence_modes_unexercised
+    local f="$DEVAGENT_TMP/a.txt" row text want got n=0
+    local -a rows=(
+        ' no-op; y|no-op' '   no-op; y|no-op' 'no-op; y|no-op' ' no-op|no-op'
+        ' (unknown); mktemp failed under /x|(unknown)'
+        ' posix|' ' (none)|' ' no-opx; y|' ' posix; no-op|'
+    )
+    for row in "${rows[@]}"; do
+        text="${row%|*}"; want="${row##*|}"
+        printf 'head: x\nfile_modes:%s\nfile_modes: no-op; second\nplatform: %s\n' "$text" "$GIT_BASH" > "$f"
+        got="$(evidence_modes_unexercised "$f")" || { echo "rc non-zero: [$text]"; return 1; }
+        [ "$got" = "$want" ] || { echo "[$text]: got [$got], want [$want]"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -eq 9 ]
+    printf 'head: x\nplatform: %s\n' "$GIT_BASH" > "$f"                # no file_modes: line at all
+    got="$(evidence_modes_unexercised "$f")"
+    [ -z "$got" ]
+    # A path that is not valid UTF-8 after the token: in a UTF-8 locale sed's `.` skips such a byte.
+    printf 'file_modes: (unknown); mktemp failed under /caf\351/x\n' > "$f"
+    got="$(LC_ALL=C.UTF-8 evidence_modes_unexercised "$f")"
+    [ "$got" = "(unknown)" ]
+}
+
+@test "#697 declared path: failure entries are unchanged (pin)" {
+    # Whole outputs, written out here and never read from the script, over a no-op artifact:
+    # evidence_platforms already forces the line, so #697 must change no byte under it.
+    local where="[project.testproj] evidence_platforms in $CFG"
+    _art697 " $NOOP697" "$GIT_BASH"
+    _declare '["os=MINGW64_NT-10.0-26200"]'                          # it matches: the line alone is missing
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - Evidence platform line missing: $where is declared, so mr.md's Evidence block must say where its evidence was produced, acknowledged or not (#654). Add this line to the block: platform: $GIT_BASH" ]
+    _declare '["os=Linux fs=ext4"]'                                  # it does not match: the rung, then the line
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - PLATFORM UNATTESTED $D the artifact was produced on '$GIT_BASH', which matches no entry of [project.testproj] evidence_platforms ('os=Linux fs=ext4') in $CFG, so this check does not accept it as evidence (#654). (1) re-run run-suite on a declared platform, then re-run this check; (2) if this platform is in fact supported for testproj, add an entry naming it to evidence_platforms in that file; (3) to accept THIS artifact anyway (an operator's decision, not a fix, and never one an agent makes on its own), re-run this check adding --attest-platform 'head=$(_head) platform=$GIT_BASH'. The PASS line then records the acknowledgment, which binds to this artifact's head: and platform:, so every new artifact needs a new one.
+  - Evidence platform line missing: $where is declared, so mr.md's Evidence block must say where its evidence was produced, acknowledged or not (#654). Add this line to the block: platform: $GIT_BASH" ]
+    local unstamped="artifact has no 'platform:' line, and $where declares which platforms count, so an unstamped artifact is refused (#654). It predates #654, or came from a run-suite that does not stamp one (a clone running old plugin scripts). Re-run run-suite with this plugin's scripts, on a declared platform."
+    _art697 " $NOOP697" ""                                           # unstamped, on the #149 exit
+    _mr697_none
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - mr.md has no '## Evidence' block, and $where is declared, so the MR body must say where its evidence was produced (#654). Give mr.md its ## Evidence block (/devagent:draftmr writes it from templates/mr_template.md), carrying suite:, files: and the platform: line of an artifact re-run by run-suite
+  - $unstamped" ]
+    _mr654 "$GIT_BASH"                                               # unstamped, with an Evidence line it does not back
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$output" = "preship-evidence: FAIL
+  - $unstamped
+  - Evidence platform line without an artifact line: mr.md has 'platform: $GIT_BASH', but the artifact has no platform: line to back it (#654). Re-run run-suite with this plugin's scripts and copy the platform: line it writes; with no evidence_platforms declared, deleting the Evidence line also clears this" ]
+}
+
+@test "#697 controls: (none) and posix runs need no platform: line (pin)" {
+    # Each over a modes=no-op platform body: the trigger is file_modes:, not modes=.
+    local v n=0
+    for v in ' (none)' ' posix'; do
+        _art697 "$v" "$GIT_BASH"
+        [ "$(grep -c "^file_modes:$v\$" "$(_art)")" -eq 1 ]
+        _mr654
+        _pe
+        [ "$status" -eq 0 ] || { echo "refused with a block: [$v] $output"; return 1; }
+        [ "$output" = "preship-evidence: PASS $D mr.md Evidence matches $(_art) (1/1 bats @ $(_head); files=1) [tree=checked] [upstream=no-origin] [platform=undeclared: $GIT_BASH]" ] \
+            || { echo "output changed: [$v] $output"; return 1; }
+        _mr697_none
+        _pe
+        [ "$status" -eq 0 ] || { echo "refused with no block: [$v] $output"; return 1; }
+        [ "$output" = "$WARN149" ] || { echo "WARN changed: [$v] $output"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -eq 2 ]
+}
+
+@test "#697 end to end: a suite-less run needs no platform: line (pin)" {
+    _git_bash697
+    git -C "$SOURCE_DIR" rm -q -r tests
+    git -C "$SOURCE_DIR" commit -q -m "no tests"
+    _rs
+    [ "$status" -eq 0 ]
+    [ "$(_line file_modes)" = "(none)" ]
+    [[ " $(_line platform) " == *" modes=no-op "* ]]
+    local files
+    files="$(git -C "$SOURCE_DIR" diff --name-only HEAD~2..HEAD | grep -c . || true)"   # setup's baseline, one commit on
+    { echo '## Summary'; echo x; echo '## Evidence'
+      echo "suite: none @ $(_head)"; echo "files: $files changed"; } > "$DEVDOC_DIR/Issue-1/mr.md"
+    _pe
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"preship-evidence: PASS"* ]]
+}
+
+@test "#697 main path: an undisclosed no-op run fails naming the line, and each printed remedy clears it" {
+    _art697 " $NOOP697" "$GIT_BASH"
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^  - ' <<<"$output")" -eq 1 ]                      # one entry, this one
+    [[ "$output" == *"Evidence platform line missing: "*"'file_modes: no-op'"* ]]
+    [[ "$output" != *"preship-evidence: PASS"* ]]
+    local line
+    line="$(sed -n 's/.*add this line to the block: \(platform: .*\)$/\1/p' <<<"$output")"
+    [ "$line" = "platform: $GIT_BASH" ]
+    _pe --attestable-exit                                            # nothing here for a verifier to attest
+    [ "$status" -eq 1 ]
+    # Each printed remedy, executed (register Fork-132): the stamper, then the paste.
+    [[ "$output" == *"scripts/evidence-stamp.sh\" $TEST_PROJECT Issue-1"* ]]
+    run "$DEVAGENT_ROOT/scripts/evidence-stamp.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    _pe
+    [ "$status" -eq 0 ]
+    _mr654
+    printf '%s\n' "$line" >> "$DEVDOC_DIR/Issue-1/mr.md"
+    _pe
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[platform=undeclared: $GIT_BASH]" ]]
+}
+
+@test "#697 main path: an unstamped no-op artifact fails, and re-running run-suite clears it" {
+    _art697 " $NOOP697" ""
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'file_modes: no-op'"* ]]
+    [[ "$output" == *"re-run run-suite with this plugin's scripts"* ]]
+    [[ "$output" == *"add this line to the block: the platform: line of an artifact re-run by run-suite"* ]]
+    _git_bash697
+    DEVAGENT_DATE_OVERRIDE=2099-01-01 _rs
+    [ "$status" -eq 0 ]
+    _mr654 "$(_line platform)"
+    _pe
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[platform=undeclared: $GIT_BASH]" ]]
+}
+
+@test "#697 main path: an unbacked Evidence line on an unstamped no-op artifact is not told to delete it" {
+    # Deleting it would only reach the refusal above. The #654 b' test of the same arm is the
+    # control: without the trigger the clause still prints.
+    _art697 " $NOOP697" ""
+    _mr654 "$GIT_BASH"
+    _pe
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Evidence platform line without an artifact line"* ]]
+    [[ "$output" == *"copy the platform: line it writes"* ]]
+    [[ "$output" != *"deleting the Evidence line"* ]]
+}
+
+@test "#697 end to end: a no-op run fails without the platform: line and passes with it" {
+    _git_bash697
+    _rs
+    [ "$status" -eq 0 ]
+    [ "$(_line file_modes)" = "$NOOP697" ]                           # the fixtures' body is the producer's
+    _mr654
+    _pe
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'file_modes: no-op'"* ]]
+    [[ "$output" == *"add this line to the block: platform: $GIT_BASH"* ]]
+    _mr654 "$(_line platform)"
+    _pe
+    [ "$status" -eq 0 ]
+}
+
+@test "#697 cross-exit: one no-op artifact fails on the main path and on the #149 exit" {
+    # One artifact, both exits: deleting the Evidence block is no way round the line.
+    local row pad body n=0
+    for row in " |$GIT_BASH" ' |' "   |$GIT_BASH"; do                # stamped; unstamped; stamped, padded
+        pad="${row%%|*}"; body="${row#*|}"
+        _art697 "$pad$NOOP697" "$body"
+        _mr654
+        _pe
+        [ "$status" -eq 1 ] || { echo "main path passed: [$row]"; return 1; }
+        [[ "$output" == *"file_modes: no-op"* ]] || { echo "main path, trigger unnamed: [$row] $output"; return 1; }
+        _mr697_none
+        _pe
+        [ "$status" -eq 1 ] || { echo "#149 exit passed: [$row]"; return 1; }
+        [[ "$output" == *"file_modes: no-op"* ]] || { echo "#149 exit, trigger unnamed: [$row] $output"; return 1; }
+        [[ "$output" != *"skipping evidence checks"* ]] || { echo "WARN printed: [$row]"; return 1; }
+        [[ "$(sed -n '2p' <<<"$output")" == "  - mr.md has no '## Evidence' block, and "* ]] || { echo "not first: $output"; return 1; }
+        [[ "$output" == *"add one by hand"* ]] || { echo "no by-hand remedy: $output"; return 1; }
+        if [ -n "$body" ]; then
+            [[ "$output" == *"carrying suite:, files: and platform: $GIT_BASH" ]] || { echo "line unnamed: $output"; return 1; }
+        else
+            [[ "$output" == *"carrying suite:, files: and the platform: line of an artifact re-run by run-suite" ]] || { echo "no hint: $output"; return 1; }
+            [[ "$output" == *"re-run run-suite with this plugin's scripts"* ]] || { echo "no re-run remedy: $output"; return 1; }
+        fi
+        n=$((n + 1))
+    done
+    [ "$n" -eq 3 ]
+    _pe --attestable-exit
+    [ "$status" -eq 1 ]                                              # never 4: no attestation covers it
+}
+
+@test "#697 #149 exit: the named remedy clears it" {
+    _art697 " $NOOP697" "$GIT_BASH"
+    _mr697_none
+    _pe
+    [ "$status" -eq 1 ]
+    local line
+    line="$(sed -n 's/.*carrying suite:, files: and \(platform: .*\)$/\1/p' <<<"$output")"
+    [ "$line" = "platform: $GIT_BASH" ]
+    _mr654 "${line#platform: }"                                      # the block, with the line as named
+    _pe
+    [ "$status" -eq 0 ]
+}
+
 # ---- documentation ----------------------------------------------------------------
 
 @test "#654 sweep: every docs home names evidence_platforms, and every home naming TREE UNATTESTED names PLATFORM UNATTESTED" {
@@ -924,4 +1154,48 @@ _declare() {
     _pe
     [ "$status" -eq 1 ]
     [[ "$output" == *"PLATFORM UNATTESTED"* ]]
+}
+
+# Prose as one line: comment marks and backticks dropped, blanks squeezed, so a sentence
+# that wraps, or that sits in a `#` comment, reads the same in every home.
+_norm697() { tr -d '#`' | tr -s '[:space:]' ' '; }
+
+@test "#697 sweep: every home that describes the undeclared omission names the file_modes: exception" {
+    # register Issue-458/461/583: one contract, eight homes, one sentence.
+    local want='a run whose file_modes: line starts no-op or (unknown) makes the platform: line mandatory, and an mr.md with no Evidence block then fails'
+    local -a homes=(skills/core-draft-mr/SKILL.md README.md docs/specs/2026-05-19-devagent-plugin-design.md
+                    templates/mr_template.md agents/preship-verifier.md docs/configuration.md
+                    templates/config.toml.skel scripts/preship-evidence.sh)
+    # What the homes said before #697, each untrue now.
+    local -a stale=('platform: line is not checked' 'unchecked while nothing is declared'
+                    'platform: line, or drop it:' 'platform: line, or delete it.'
+                    'refuses on only when the checking config declares')
+    local f t w n=0 planted
+    planted="$(printf '%s\n' '# x: a run whose `file_modes:` line starts `no-op`' '#   or `(unknown)` makes the `platform:` line mandatory,' \
+        '# and an `mr.md` with no Evidence' '# block then fails. y' | _norm697)"
+    [[ "$planted" == *"$want"* ]]                                    # control: the wrap and the marks do not hide it
+    for w in "${stale[@]}"; do                                       # control: each stale wording is seen when wrapped
+        planted="$(printf '# a `%s\n#   %s b\n' "${w% * *}" "${w#"${w% * *}" }" | _norm697)"
+        [[ "$planted" == *"$w"* ]] || { echo "control missed: [$w] in [$planted]"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -eq 5 ]
+    n=0
+    for f in "${homes[@]}"; do
+        t="$(_norm697 < "$DEVAGENT_ROOT/$f")"
+        [[ "$t" == *"$want"* ]] || { echo "no #697 sentence in $f"; return 1; }
+        for w in "${stale[@]}"; do
+            [[ "$t" != *"$w"* ]] || { echo "$f still says: $w"; return 1; }
+        done
+        n=$((n + 1))
+    done
+    [ "$n" -eq 8 ]
+}
+
+@test "#697 changelog: a Fixed entry with its migration" {
+    . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
+    local cl entry
+    cl="$(changelog_text "$DEVAGENT_ROOT")"
+    entry="$(_cl_entry '**Fixed: ' '(#697)' 'Migration: ' 'platform:' <<<"$cl")"
+    [ "$(grep -c '^- \*\*Fixed: ' <<<"$entry")" -eq 1 ]
 }

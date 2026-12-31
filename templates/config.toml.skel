@@ -288,9 +288,11 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # other platform (PLATFORM UNATTESTED), one with no platform: line, and an mr.md whose
 # Evidence block lacks the artifact's platform: line. Without it, the platform is only
 # echoed. A malformed value or an empty list stops the check. Declared or not, an
-# mr.md drafted from the template must fill its platform: line, or delete it. (Editor
-# note: this comment does not spell the release key: tests/generic-templates.bats #136
-# refuses that token here.)
+# mr.md drafted from the template must not keep the unfilled platform: line. While
+# nothing is declared it may leave the line out, with one exception (#697): a run whose
+# file_modes: line starts no-op or (unknown) makes the platform: line mandatory, and an
+# mr.md with no Evidence block then fails. (Editor note: this comment does not spell
+# the release key: tests/generic-templates.bats #136 refuses that token here.)
 # (tests/suite-platform.bats runs the next line as written.)
 # evidence_platforms = ["os=Linux fs=ext4 modes=posix"]
 #

@@ -134,7 +134,10 @@ them. Nor has it passed the leak gate: copy the plan's `leak gate:` lines into
 that capture's Outcome cell. `file.sh` validates `tiers.toml` BEFORE the gate, so a gate-closed
 draft has passed that check; an invalid one exits 3. After filing it prints
 one `file.sh: tier …` line per proposed class on stderr; the manifest copies
-them. Exit 9 (a trust policy refused — the host, identity or `--yes`, #713)
+them. It also prints one `file.sh: link #<N>: …` line per dependency it writes
+as a native link (#1390): copy each into that capture's Outcome cell. The issue
+exists by then, so a failed or refused link still counts as filed; do not retry
+it. Exit 9 (a trust policy refused — the host, identity or `--yes`, #713)
 and exit 10 (a trust check could not run) halt the same way: stop, do not
 retry, and report the refusal line verbatim. The `leak-held` exit (its code is
 that id's row of `trust_exit_table`, `scripts/lib/refusals.sh`; stderr says
@@ -207,8 +210,12 @@ End every run — halted or complete — with:
 | Artifact | Outcome | Tier proposal |
 |---|---|---|
 | `Captures/<epic-slug>` | filed, `<tracker URL>` — or unfiled, `<halt reason>` | none (epic) |
-| ↳ `Captures/<child>` | filed, `<tracker URL>` | thinking `opus` (reason): matches project tier; checking `fable` (reason): applied as `tier:check-fable` |
+| ↳ `Captures/<child>` | filed, `<tracker URL>`; link #1042: linked | thinking `opus` (reason): matches project tier; checking `fable` (reason): applied as `tier:check-fable` |
 | ↳ `Captures/<child2>` | unfiled, gate closed | checking `fable` (reason): would apply as `tier:check-fable` |
+
+The Outcome cell of a filed capture holds each `file.sh: link …` line it got,
+without the `file.sh:` prefix and otherwise whole: a failed or refused one names
+what the operator has to do.
 
 The Tier proposal cell lists each proposed class with its token, its reason
 and `file.sh`'s outcome, copied from its `file.sh: tier …` line:

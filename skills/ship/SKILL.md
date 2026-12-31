@@ -16,10 +16,9 @@ The script honors all permission gates from `[project.<name>.permissions]`.
 With `--auto`, the chaining layer suppresses the inter-step prompt but does
 **not** suppress permission gates (spec §7.2).
 
-Before opening the MR, `ship.sh` calls Phase 9's `depends_ship_preflight`.
-By default it warns when the active issue has unmerged dependencies.
-Pass `--strict-deps` to escalate the warning to a hard block (exit 2,
-no MR opened).
+Before opening the MR, `ship.sh` checks each recorded dependency by the merge
+step's rule, and warns for each that is not satisfied or could not be read.
+`--strict-deps` makes that a hard block (exit 2, no MR opened).
 
 ## Fork targeting
 
@@ -73,10 +72,11 @@ then re-run ship.
 ## Time limits (#1064)
 
 Run ship with the longest Bash tool timeout (600000 ms); it refuses without
-`timeout(1)`. Bounds in seconds: `DEVAGENT_SHIP_READ_SECS` (20, each
-stacked-parent read), `DEVAGENT_SHIP_PUSH_SECS` (420, each push with its
-pre-push hook), `DEVAGENT_SHIP_CREATE_SECS` (120, opening the PR), `DEVAGENT_FETCH_TIMEOUT` (30, each
-fork-first fetch; it only warns). A push cannot
+`timeout(1)`. Bounds in seconds: `DEVAGENT_MERGEMR_READ_SECS` (20, each
+dependency read), `DEVAGENT_SHIP_READ_SECS` (20, each stacked-parent read),
+`DEVAGENT_SHIP_PUSH_SECS` (420, each push and its hook),
+`DEVAGENT_SHIP_CREATE_SECS` (120, opening the PR), `DEVAGENT_FETCH_TIMEOUT`
+(30, each fork-first fetch; it only warns). A push cannot
 prompt: load the ssh key or credential helper first. If `create-mr` timed out,
 or ship was killed, the PR may exist: check before a re-run.
 
