@@ -64,15 +64,19 @@ mode="$(config_analyze_family "$project")" \
 # just written: the newest one, because a run can cross midnight (#1066). Nothing when there
 # is no artifact, or one that names no legs. It only words the log, so it never fails.
 _shellcheck_legs() {
-    local art="" f sc sc2314 fl
+    local art="" f line sc="" sc2314="" fl=""
     for f in "$issue_dir"/analysis/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-shellcheck.txt; do
         [ ! -f "$f" ] || art="$f"
     done
-    [ -n "$art" ] || return 0
+    [ -r "$art" ] || return 0
     # The sections stand below the findings, so the last match is the section's own line.
-    sc="$(sed -n '/^shellcheck: /{s///p;q;}' "$art" 2>/dev/null)" || return 0
-    sc2314="$(sed -n 's/^sc2314: //p' "$art" 2>/dev/null | tail -n 1)" || return 0
-    fl="$(sed -n 's/^flake8: //p' "$art" 2>/dev/null | tail -n 1)" || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            'shellcheck: '*) sc="${sc:-${line#shellcheck: }}" ;;
+            'sc2314: '*) sc2314="${line#sc2314: }" ;;
+            'flake8: '*) fl="${line#flake8: }" ;;
+        esac
+    done < "$art"
     [ -n "$sc2314" ] && [ -n "$fl" ] || return 0
     printf ' legs: shellcheck %s, sc2314 %s, flake8 %s;' \
         "${sc:-not run (no shell file changed)}" "$sc2314" "$fl"

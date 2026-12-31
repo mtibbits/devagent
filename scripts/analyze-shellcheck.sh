@@ -260,6 +260,15 @@ _shown() {
     shown="$1"
     case "${1//$'\t'/}" in *[[:cntrl:]]*) printf -v shown '%q' "$1" ;; esac
 }
+# _names_line <label> <name>... - one line: the label and the names as shown, space-joined.
+# Nothing when there is no name.
+_names_line() {
+    local name
+    [ "$#" -gt 1 ] || return 0
+    printf '%s' "$1"; shift
+    for name in "$@"; do _shown "$name"; printf ' %s' "$shown"; done
+    echo
+}
 
 {
     echo "=== shellcheck (diff-scoped + untracked) ==="
@@ -277,26 +286,15 @@ _shown() {
     # `Untracked files (whole-file scope):` progress line) and
     # tests/analyze-shellcheck.bats pins it exactly — one line, space-joined, no
     # trailing space.
-    if [ "${#untracked[@]}" -gt 0 ]; then
-        printf 'untracked (whole-file scope):'
-        for f in "${untracked[@]}"; do _shown "$f"; printf ' %s' "$shown"; done
-        echo
-    fi
+    _names_line 'untracked (whole-file scope):' "${untracked[@]}"
+    _names_line 'not read (no extension, first line unreadable):' "${unread_files[@]}"
 } > "$out"
-
-# _unread_line - name the files _scope_kind could not open; nothing when there is none.
-_unread_line() {
-    [ "${#unread_files[@]}" -gt 0 ] || return 0
-    printf 'not read (no extension, first line unreadable):'
-    for f in "${unread_files[@]}"; do _shown "$f"; printf ' %s' "$shown"; done
-    echo
-}
 
 # The SC2314 and Python legs (#1066) run after the main scan and before any count is
 # written. Each adds its lines to $sections, which follow the counts, and its findings to
-# the same arrays, so that one `NEW findings:` line speaks for every leg and none is written over a leg that
-# failed. No line of $sections may start like one that scripts/preship-evidence.sh reads
-# (`shellcheck:`, `analyzer:`, `scope:`, `NEW findings:`).
+# the same arrays, so that one `NEW findings:` line speaks for every leg and none is
+# written over a leg that failed. No line of $sections may start like one that
+# scripts/preship-evidence.sh reads (`shellcheck:`, `analyzer:`, `scope:`, `NEW findings:`).
 sections="" not_checked=""
 
 # _run_tool <program> <arg>... - run it in the measured tree; sets run_out and run_rc, and
@@ -312,7 +310,8 @@ _run_tool() {
 
 # _read_hits <python program> <arg>... - give run_out to a reader that writes NAME, LINE and
 # TEXT per finding, NUL-terminated; sets render_rc and adds the findings. A finding already
-# held is not added again: two passes may report the same one.
+# held is not added again: two passes may report the same one, and with `-a` in
+# SHELLCHECK_OPTS one pass repeats those of a sourced file.
 hit_line=() hit_text=()
 declare -A hits_of=()     # name -> its indexes into the two arrays above
 declare -A held=()
@@ -340,6 +339,7 @@ _read_hits() {
 _classify() {
     scan_status="exit=$run_rc" scan_why=""
     case "$run_rc:$render_rc" in
+        "$cd_failed":*) scan_status="not run (cd into the measured tree failed)"; scan_why=no-tree ;;
         0:0|1:0) ;;
         0:4|1:4) scan_status+=", output names a missing file"; scan_why=missing ;;
         0:*|1:*) scan_status+=", output unreadable"; scan_why=unreadable ;;
@@ -347,13 +347,17 @@ _classify() {
     esac
 }
 
-# _leg_failed <tool> <status> <remedy> - a leg after the main scan failed: write the sections
-# so far, then its output and stderr, and die with no count written. The tool's text is
-# indented, so that no line of it reads as a count or a status.
-_leg_failed() {
+# _leg_finish <tool> <status> <remedy> - the end of a leg after the main scan. Completed
+# ($scan_why is empty): pass its stderr on. Failed: write the sections so far, then its
+# output and stderr, and die with no count written. The tool's text is indented, so that no
+# line of it reads as a count or a status.
+_leg_finish() {
+    if [ -z "$scan_why" ]; then
+        [ ! -s "$sc_err" ] || cat "$sc_err" >&2
+        return 0
+    fi
     {
         printf '%s' "$sections"
-        _unread_line
         { [ -z "$run_out" ] || printf '%s\n' "$run_out"; cat "$sc_err"; } \
             | LC_ALL=C tr -d '\036' | LC_ALL=C sed 's/^/  /'
     } >> "$out"
@@ -376,9 +380,6 @@ _sc2314_leg() {
     scan_stage="SC2314 self-test"
     _run_tool "$sc_bin" --norc -s bats -S style -i SC2314 -f json - <<< '@test t { ! grep -q x /dev/null; }'
     case "$run_rc" in
-        "$cd_failed")
-            sections+="sc2314: not run (cd into the measured tree failed)"$'\n'
-            _leg_failed SC2314 "cd into '$tree_dir' failed" "$sc2314_fix" ;;
         0|1|3|4)
             if [[ "$run_out" != *'"code":2314'* ]]; then
                 sections+="sc2314: not run (this shellcheck does not report SC2314; self-test exit=$run_rc)"$'\n'
@@ -386,31 +387,28 @@ _sc2314_leg() {
                 return 0
             fi ;;
         *)
+            scan_why=failed
             sections+="sc2314: self-test exit=$run_rc"$'\n'
-            _leg_failed SC2314 "self-test exit=$run_rc" "$sc2314_fix" ;;
+            _leg_finish SC2314 "self-test exit=$run_rc" "$sc2314_fix" ;;
     esac
     scan_stage="SC2314 pass"
     _run_tool "$sc_bin" -S style -i SC2314 -f json -- "${bats_files[@]}"
-    if [ "$run_rc" -eq "$cd_failed" ]; then
-        sections+="sc2314: not run (cd into the measured tree failed)"$'\n'
-        _leg_failed SC2314 "cd into '$tree_dir' failed" "$sc2314_fix"
-    fi
     _read_hits "$scan_render" "$run_rc" 2314
     _classify
     sections+="sc2314: $scan_status"$'\n'
-    [ -z "$scan_why" ] || _leg_failed SC2314 "$scan_status" "$sc2314_fix"
-    cat "$sc_err" >&2
+    _leg_finish SC2314 "$scan_status" "$sc2314_fix"
 }
 
 # py_render reads flake8's output on stdin, with the measured tree as its cwd. Its arguments
-# are flake8's status and the names flake8 was given. $fl_format starts every finding with a
-# record separator, so a name may hold a colon or a line break, and what the project's own
-# settings add between findings (count, statistics, show-source) is passed over. It writes
-# what scan_render writes, and nothing until it has checked every record.
+# are flake8's status and the names flake8 was given. $fl_format puts a record separator on
+# each side of the name, so a name may hold a colon or a line break, and what the project's
+# own settings add between findings (count, statistics, show-source) comes after a line
+# break in the second half, where it is passed over. It writes what scan_render writes, and
+# nothing until it has checked every record.
 #   exit 3: a record that cannot be read, or status 1 with no finding at all
 #   exit 4: a finding in a file that is not there or cannot be read (flake8's E902 at line 0,
 #           which no changed line would ever match)
-fl_format=$'\036''%(path)s:%(row)d:%(col)d: %(code)s %(text)s'
+fl_format=$'\036%(path)s\036:%(row)d:%(col)d: %(code)s %(text)s'
 # shellcheck disable=SC2016  # Python text, not shell
 py_render='
 import os, re, sys
@@ -420,22 +418,19 @@ def stop(code, text):
     sys.exit(code)
 
 status = int(sys.argv[1])
-names = sorted((os.fsencode(n) for n in sys.argv[2:]), key=len, reverse=True)
-records = sys.stdin.buffer.read().split(b"\036")[1:]
+names = {os.fsencode(n) for n in sys.argv[2:]}
+parts = sys.stdin.buffer.read().split(b"\036")[1:]
 if status > 1:
     sys.exit(0)
-if status == 1 and not records:
+if status == 1 and not parts:
     stop(3, "exit 1 with no finding in it: the scan died, or a setting of the project"
             " (quiet, output-file) hides the findings")
 out = []
-for record in records:
-    for name in names:
-        rest = record[len(name):]
-        m = record.startswith(name) and re.match(rb":(\d+):(\d+: (\S+)[^\r\n]*)", rest)
-        if m:
-            break
-    else:
-        stop(3, "not a finding in a scanned file: " + ascii(record)[1:])
+for i in range(0, len(parts), 2):
+    name, rest = parts[i], b"".join(parts[i + 1:i + 2])
+    m = re.match(rb":(\d+):(\d+: (\S+)[^\r\n]*)", rest)
+    if name not in names or not m:
+        stop(3, "not a finding in a scanned file: " + ascii(name + rest)[1:])
     line, text, code = m.groups()
     if (code == b"E902" and int(line) == 0) or not os.access(name, os.R_OK):
         stop(4, "names a file that is not there or cannot be read: " + ascii(name)[1:])
@@ -452,9 +447,7 @@ _python_leg() {
     sections+="python scope: ${#py_files[@]} file(s)"$'\n'
     for f in "${py_files[@]}"; do _shown "$f"; sections+="  $shown"$'\n'; done
     if [ "${#py_untracked[@]}" -gt 0 ]; then
-        sections+="untracked python (whole-file scope):"
-        for f in "${py_untracked[@]}"; do _shown "$f"; sections+=" $shown"; done
-        sections+=$'\n'
+        sections+="$(_names_line 'untracked python (whole-file scope):' "${py_untracked[@]}")"$'\n'
     fi
     if [ -z "$fl_bin" ]; then
         sections+="flake8: not run (flake8 not found on PATH)"$'\n'
@@ -464,27 +457,21 @@ _python_leg() {
     # The project's own flake8 settings apply, except the two given here.
     scan_stage="flake8"
     _run_tool "$fl_bin" --max-line-length=90 --format="$fl_format" -- "${py_files[@]}"
-    if [ "$run_rc" -eq "$cd_failed" ]; then
-        sections+="flake8: not run (cd into the measured tree failed)"$'\n'
-        _leg_failed flake8 "cd into '$tree_dir' failed" "$fl_fix"
-    fi
     _read_hits "$py_render" "$run_rc" "${py_files[@]}"
     # flake8 exits 1 for findings and for its own crash, after which the findings it did
     # print are only part of them.
-    if [ "$render_rc" -eq 0 ] && grep -q '^Traceback (most recent call last):' "$sc_err"; then
+    if [ -s "$sc_err" ] && [ "$render_rc" -eq 0 ] && grep -q '^Traceback (most recent call last):' "$sc_err"; then
         render_rc=3
     fi
     _classify
     sections+="flake8: $scan_status"$'\n'
-    [ -z "$scan_why" ] || _leg_failed flake8 "$scan_status" "$fl_fix"
-    cat "$sc_err" >&2
+    _leg_finish flake8 "$scan_status" "$fl_fix"
 }
 
 if [ "${#files[@]}" -eq 0 ] && [ "${#py_files[@]}" -eq 0 ]; then
     _sc2314_leg
     _python_leg
-    counts="$(echo "NEW findings: 0 (empty scope)"; printf '%s' "$sections"; _unread_line)"
-    printf '%s\n' "$counts" >> "$out"
+    printf '%s\n%s' "NEW findings: 0 (empty scope)" "$sections" >> "$out"
     _scan_recorded
     exit 0
 fi
@@ -548,15 +535,12 @@ try:
     found = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogatepass"))
     if type(found) is not list:
         raise TypeError("not a list")
-    done, out = set(), []
+    out = []
     for c in found:
         if len(sys.argv) > 2 and c["code"] != int(sys.argv[2]):
             continue
-        key = tuple(c[k] for k in ("file", "line", "column", "level", "code", "message"))
-        if key in done:
-            continue
-        done.add(key)
-        name, line, column, level, code, message = key
+        name, line, column, level, code, message = (
+            c[k] for k in ("file", "line", "column", "level", "code", "message"))
         name = raw(name)
         if not os.path.exists(name):
             why("names a file that is not there: " + ascii(name)[1:])
@@ -677,7 +661,6 @@ counts="$(
         echo "-- review before the commit gate"
     fi
     printf '%s' "$sections"
-    _unread_line
 )"
 printf '%s\n' "$counts" >> "$out"
 _scan_recorded

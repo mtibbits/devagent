@@ -1494,47 +1494,81 @@ E305='E305 expected 2 blank lines after class or function definition, found 1'
 }
 
 @test "a flake8 that fails is a failed scan with no counts (#1066)" {
-    local with
     printf 'x = 1\n' > "$SOURCE_DIR/m.py"
-    for with in no yes; do
-        [ "$with" = no ] || printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    _stub_flake8_body <<< 'echo "bad option" >&2; exit 2'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=2' 'bad option'
 
-        _stub_flake8_body <<< 'echo "bad option" >&2; exit 2'
-        run_shellcheck_analyzer
-        _failed_leg 'flake8: exit=2' 'bad option'
+    # A bad value in the project's settings: a traceback and nothing else.
+    _stub_flake8_body <<< 'printf "Traceback (most recent call last):\nValueError: boom\n" >&2; exit 1'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'ValueError: boom'
 
-        # A bad value in the project's settings: a traceback and nothing else.
-        _stub_flake8_body <<< 'printf "Traceback (most recent call last):\nValueError: boom\n" >&2; exit 1'
-        run_shellcheck_analyzer
-        _failed_leg 'flake8: exit=1, output unreadable' 'ValueError: boom'
+    # It died part-way: the finding it printed is not the whole story.
+    _stub_flake8_body <<< 'finding m.py 1 1 "E1 x"; printf "Traceback (most recent call last):\nUnicodeEncodeError: boom\n" >&2; exit 1'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'UnicodeEncodeError: boom'
 
-        # It died part-way: the finding it printed is not the whole story.
-        _stub_flake8_body <<< 'finding m.py 1 1 "E1 x"; printf "Traceback (most recent call last):\nUnicodeEncodeError: boom\n" >&2; exit 1'
-        run_shellcheck_analyzer
-        _failed_leg 'flake8: exit=1, output unreadable' 'UnicodeEncodeError: boom'
+    # `quiet` in the project's settings: file names, no findings, no word on stderr.
+    _stub_flake8_body <<< 'echo m.py; exit 1'
+    run_shellcheck_analyzer
+    [[ "$(grep 'flake8 scan FAILED' <<< "$output")" == *'`quiet`'* ]]
+    _failed_leg 'flake8: exit=1, output unreadable' 'quiet'
 
-        # `quiet` in the project's settings: file names, no findings, no word on stderr.
-        _stub_flake8_body <<< 'echo m.py; exit 1'
-        run_shellcheck_analyzer
-        _failed_leg 'flake8: exit=1, output unreadable' 'quiet'
-        run_shellcheck_analyzer      # _failed_leg clobbered $output
-        [[ "$(grep 'flake8 scan FAILED' <<< "$output")" == *'`quiet`'* ]]
+    _stub_flake8 1 m.py 0 1 "E902 FileNotFoundError: [Errno 2] No such file or directory: 'm.py'"
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output names a missing file' 'E902 FileNotFoundError'
 
-        _stub_flake8 1 m.py 0 1 "E902 FileNotFoundError: [Errno 2] No such file or directory: 'm.py'"
-        run_shellcheck_analyzer
-        _failed_leg 'flake8: exit=1, output names a missing file' 'E902 FileNotFoundError'
+    _stub_flake8 1 other.py 1 1 'E1 x'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'other.py'
 
-        _stub_flake8 1 other.py 1 1 'E1 x'
-        run_shellcheck_analyzer
-        _failed_leg 'flake8: exit=1, output unreadable' 'other.py'
+    # Its interpreter is gone: 126 or 127, as the bash version has it.
+    _stub_flake8_body < /dev/null
+    sed -i "1s|.*|#!$DEVAGENT_TMP/no-such-python|" "$DEVAGENT_STUB_BIN/flake8"
+    run_shellcheck_analyzer
+    _failed_leg "$(grep -xE 'flake8: exit=12[67]' "$(_artifact)")" "$DEVAGENT_STUB_BIN/flake8"
+    grep -qxF 'analyzer: flake8 (version unknown)' "$(_artifact)"
 
-        # Its interpreter is gone: 126 or 127, as the bash version has it.
-        _stub_flake8_body < /dev/null
-        sed -i "1s|.*|#!$DEVAGENT_TMP/no-such-python|" "$DEVAGENT_STUB_BIN/flake8"
-        run_shellcheck_analyzer
-        _failed_leg "$(grep -xE 'flake8: exit=12[67]' "$(_artifact)")" "$DEVAGENT_STUB_BIN/flake8"
-        grep -qxF 'analyzer: flake8 (version unknown)' "$(_artifact)"
-    done
+    # After a main scan that completed: its status stands, and still nothing is counted.
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    _stub_flake8_body <<< 'echo "bad option" >&2; exit 2'
+    run_shellcheck_analyzer
+    grep -qx 'shellcheck: exit=1' "$(_artifact)"
+    _failed_leg 'flake8: exit=2' 'bad option'
+}
+
+@test "a leg that cannot enter the measured tree says so and counts nothing (#1066)" {
+    # Only a Python file changed, so the flake8 leg makes the first cd (see the #675 test).
+    # Tracked: an untracked one is looked for on disk after the tree has gone.
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    git -C "$SOURCE_DIR" add m.py
+    _stub_flake8 0
+    local real_git
+    real_git="$(command -v git)"
+    cat > "$DEVAGENT_STUB_BIN/git" <<STUB
+#!/usr/bin/env bash
+"$real_git" "\$@"
+rc=\$?
+case " \$* " in
+    *" ls-files "*)
+        if [ -d "$SOURCE_DIR" ]; then mv "$SOURCE_DIR" "$SOURCE_DIR.gone"; fi ;;
+esac
+exit \$rc
+STUB
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: not run (cd into the measured tree failed)' "$SOURCE_DIR"
+    [ ! -e "$DEVAGENT_TMP/flake8.log" ]
+}
+
+@test "what a completed leg wrote to stderr reaches the operator (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8_body <<< 'echo "a plugin is deprecated" >&2'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"a plugin is deprecated"* ]]
+    grep -qx 'flake8: exit=0' "$(_artifact)"
 }
 
 @test "a file that vanishes during the flake8 run is a failed scan (#1066)" {
