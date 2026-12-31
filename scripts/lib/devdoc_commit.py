@@ -12,7 +12,7 @@ The run directory holds `items` and `holds` (the caller's names) and `log`, a co
 every record printed here. A repo directory holds, from the script, `repo` (key=value),
 `projects` (devdoc_dir, name, why, text), `status`, `errors` and `files` (git's output),
 and, from judge, `names`, `verdicts`, `due`, `held`, `unseen` and per item `scope.<i>`,
-`specs.<i>`, `path.<i>`, `subject.<i>`, `units.<i>` and `tracked.<i>`. Lists are
+`specs.<i>`, `paths.<i>`, `subject.<i>`, `units.<i>` and `tracked.<i>`. Lists are
 NUL-terminated bytes, because a path may hold anything else and Windows rewrites
 arguments. judge runs with the repository's top as its working directory, a folder other
 sessions write to, so every start is `python3 -I`. Python 3.8 or later, stdlib only.
@@ -308,7 +308,7 @@ def write_specs(d, i, item, home, files, changed, projects):
     is_dir = os.path.isdir(item)
     put("%s/scope.%d" % (d, i), scope)
     put("%s/specs.%d" % (d, i), specs)
-    put("%s/path.%d" % (d, i), [p for _, p in changed[:1]])
+    put("%s/paths.%d" % (d, i), [p for _, p in changed])
     put("%s/subject.%d" % (d, i), ["devdoc: %s devdoc-commit" % sanitize(item)])
     put("%s/units.%d" % (d, i),
         [w for p in projects.get(home, ()) if is_dir for w in (p[0], unit + "/")])

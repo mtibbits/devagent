@@ -918,8 +918,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   from the nearest folder that still exists. Only file times count, so a file that
   keeps an old time when it arrives (`mv`, `cp -p`, `rsync -a`) does not make its
   item busy. Each item is judged again under the lock, just before its commit. One
-  that another session committed meanwhile gives no record; one that is still
-  changed but that git did not find again is held as `failed`.
+  that another session committed meanwhile gives no record, or `unknown` when the
+  caller named it; one that is still changed but that git did not find again is
+  held as `failed`.
 
   The answer is one JSON object per line, ASCII, each written as soon as it is
   known:

@@ -322,6 +322,37 @@ _stub_git() {
     [ "$(_new)" -eq 0 ]
 }
 
+@test "#1388 an item is still changed when only its first path was committed meanwhile" {
+    _put a/Issue-1/a.md '2 hours'
+    _put a/Issue-1/b.md '2 hours'
+    _stub_git "*\"status --porcelain -z\"*\":(top,literal)a/Issue-1\"*) cd '$R' && git add a/Issue-1/a.md && git commit -q -m other -- a/Issue-1/a.md; exit 0 ;;"
+    PATH="$DEVAGENT_TMP/gbin:$PATH" _commit
+    [ "$(_files)" = a/Issue-1/a.md ]
+    _is 3 'held|a/Issue-1|failed' 'end|incomplete'
+}
+
+@test "#1388 an item another session commits meanwhile gives no record, or unknown when named" {
+    _put a/Issue-1/plan.md '2 hours'
+    _stub_git "*\"status --porcelain -z\"*\":(top,literal)a/Issue-1\"*) ( cd '$R' && git add a/Issue-1 && git commit -q -m other -- a/Issue-1 ) >/dev/null ;;"
+    PATH="$DEVAGENT_TMP/gbin:$PATH" _commit
+    [ "$(_new)" -eq 1 ]
+    _is 0 'end|done'
+    _put a/Issue-1/plan.md '2 hours' again
+    PATH="$DEVAGENT_TMP/gbin:$PATH" _commit --item a/Issue-1
+    [ "$(_new)" -eq 2 ]
+    _is 3 'held|a/Issue-1|unknown' 'end|incomplete'
+}
+
+@test "#1388 a lock that git cannot place holds the item with that reason" {
+    _put a/Issue-1/plan.md '2 hours'
+    _stub_git "*\"status --porcelain\"*) touch '$DEVAGENT_TMP/scanned' ;;
+*--git-common-dir*) [ ! -e '$DEVAGENT_TMP/scanned' ] || exit 128 ;;"
+    PATH="$DEVAGENT_TMP/gbin:$PATH" _commit
+    _is 3 'held|a/Issue-1|failed' 'end|incomplete'
+    _text failed 'git cannot say where the devDoc lock is'
+    [ "$(_new)" -eq 0 ]
+}
+
 @test "#1388 a listing past its time limit names the items it did not look at" {
     _put a/Issue-1/plan.md '2 hours'
     _put a/Issue-2/plan.md '1 minute'
@@ -566,6 +597,18 @@ ROWS
     [ "$status" -eq 1 ] || { echo "status $status"; return 1; }
     [ "$(_new)" -eq 1 ]
     [[ "$stderr" != *Traceback* ]]
+}
+
+@test "#1388 a lock message nobody can read ends the run, not the item as failed" {
+    local lock
+    _put a/Issue-1/plan.md '2 hours'
+    lock="$(devdoc_lock_stub_holder "$R" Issue-9)"
+    # shellcheck disable=SC2016
+    DEVAGENT_DEVDOC_LOCK_TIMEOUT=1 run bash -c '{ sleep 1; bash "$1" v1 commit 90 300 2>&1 >"$2"; } | true; exit "${PIPESTATUS[0]}"' _ "$T" "$DEVAGENT_TMP/out"
+    output="$(cat "$DEVAGENT_TMP/out")"
+    _is 1 'failed|crash'
+    [ -d "$lock" ]
+    rm -rf "$lock"
 }
 
 @test "#1388 two repositories with the same path give two names" {

@@ -210,19 +210,20 @@ _rules names ${dirs[@]+"${dirs[@]}"} || { (( $? != 4 )) || ENDED=1; exit 1; }   
 # --- the items --------------------------------------------------------------
 # _commit_one <repo index> <i>: one due item, judged again under the lock.
 _commit_one() {
-  local k="$1" i="$2" top="${TOPS[$1]}" d="$D/$1" n="$D/$1.$2" rc=0 wait="$lock_wait" scope=() path still
+  local k="$1" i="$2" top="${TOPS[$1]}" d="$D/$1" n="$D/$1.$2" rc=0 wait="$lock_wait" scope=() still
   mapfile -d '' scope < "$d/scope.$i"
   (( LEFT >= wait )) || wait="$LEFT"
   (
     trap devdoc_lock_release EXIT
+    trap 'exit 11' PIPE               # a subshell drops the handler set above
     mkdir -p "$n" || exit 9
     DEVAGENT_DEVDOC_LOCK_TIMEOUT="$wait" devdoc_lock_acquire "$top" - "the devDoc commit" || rc=$?
     (( rc != 1 )) || exit 5
     (( rc == 0 )) || { echo "git cannot say where the devDoc lock is" > "$n/why"; exit 9; }
     _inspect "$k" "$n" "${scope[@]}" || exit $(( $? == 1 ? 6 : 10 ))
     if [[ ! -s "$n/names" ]]; then      # another session committed it, or the scope missed it
-      IFS= read -r -d '' path < "$d/path.$i"
-      still="$(devdoc_git_ro --literal-pathspecs -C "$top" status --porcelain -- "$path")" || exit 6
+      still="$(GIT_OPTIONAL_LOCKS=0 xargs -0 "$DEVAGENT_GIT" --literal-pathspecs -C "$top" \
+        status --porcelain -- < "$d/paths.$i")" || exit 6
       [[ -n "$still" ]] || exit 7
       echo "it is still changed, but git did not find it under the lock" > "$n/why"
       exit 9
@@ -241,15 +242,17 @@ _commit_one() {
     5) lock_wait=0; _rules show "$d" "$i" held lock <<<"the devDoc lock is held by another run" ;;
     7) [[ ! -s "$D/items" ]] || _rules show "$d" "$i" held unknown <<<"no changed item has that name" ;;
     8) _rules show "$n" 0 held ;;
-    10) exit 1 ;;       # the rules failed: a crash here as in the scan
+    10|11) exit 1 ;;    # the rules failed, or a reader went away: as in the scan
     *) { cat "$n/why" 2>/dev/null || echo "git could not read it under the lock"; } | _rules show "$d" "$i" held failed ;;
   esac || exit 1
 }
 _flight() {   # <repo dir> <i>: `flight` or `quiet`, for a listing
-  local p unit
-  while IFS= read -r -d '' p && IFS= read -r -d '' unit; do
-    if _devdoc_unit_in_flight "$p" "$(config_get_project_field "$p" devdoc_dir)" "$unit" </dev/null; then echo flight; return; fi
-  done < "$1/units.$2"
+  local units=() u p
+  mapfile -d '' units < "$1/units.$2"
+  for (( u = 0; u + 1 < ${#units[@]}; u += 2 )); do
+    p="${units[u]}"
+    if _devdoc_unit_in_flight "$p" "$(config_get_project_field "$p" devdoc_dir)" "${units[u+1]}"; then echo flight; return; fi
+  done
   echo quiet
 }
 late="the time limit passed"
