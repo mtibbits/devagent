@@ -4,6 +4,7 @@
 load 'helpers/common'
 load 'helpers/potholes-fixture'
 load 'helpers/devdoc-repo'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 setup()    { potholes_fixture_setup; }
 teardown() { devagent_test_teardown; }
 
@@ -452,7 +453,7 @@ teardown() { devagent_test_teardown; }
     run env GIT_AUTHOR_NAME='' GIT_AUTHOR_EMAIL='' GIT_COMMITTER_NAME='' GIT_COMMITTER_EMAIL='' EMAIL='' \
         bash "$PP" "$TEST_PROJECT" "$ID" --apply
     [ "$status" -eq 1 ]
-    [[ "$output" == *"restored"* ]]
+    [[ "$output" == *"git commit failed — project register removed, Issue-1 stays pending (git identity/hooks; fix, then re-run --apply)"* ]]
     [ ! -e "$PROJ_REG" ]; [ ! -d "$DEVDOC_DIR/templates" ]
     run bash -c "cd '$DEVDOC_REPO' && git status --porcelain"
     [[ "$output" == "?? testproj/Issue-1/"* ]]
@@ -546,4 +547,112 @@ teardown() { devagent_test_teardown; }
     run awk -F'\t' '$1 == "commit" { print $7 " " $8 }' "$DEVAGENT_TMP/git.log"
     [ "$output" = "Issue-1 promote-potholes.sh" ]
     [ ! -e "$(devdoc_lock_test_path "$DEVDOC_REPO")" ]
+}
+
+# --- #1056: the shared devDoc commit, its index.lock wait and the undo ---------
+
+PP_LINE='- a neutral line (Issue-1).'
+_stage_line() { bash "$PP" "$TEST_PROJECT" "$ID" --add --layer project "Docs / edit-neighborhood hygiene" "$PP_LINE"; }
+# _gate_pp <sub> <n> <bound ms> — $W finds index.lock held for the first <n> <sub> calls.
+_gate_pp() {
+    rm -rf "$DEVAGENT_TMP/gate"
+    W="$(devdoc_git_gate_wrapper "$DEVAGENT_TMP/gate" "$1" "$2")"
+    export DEVAGENT_DEVDOC_INDEX_WAIT_MS="$3" DEVAGENT_DEVDOC_INDEX_POLL_MS=10
+}
+_reg_status() { git -C "$DEVDOC_REPO" status --porcelain -- testproj/templates; }
+# _assert_applied — the last run applied, in one signed-off commit by the repository's identity.
+_assert_applied() {
+    [ "$status" -eq 0 ]
+    grep -qxF -- "$PP_LINE" "$PROJ_REG"
+    grep -qx "status: applied $(git -C "$DEVDOC_REPO" rev-parse --short HEAD)" "$ID/potholes-promotion.md"
+    [ "$(git -C "$DEVDOC_REPO" show --name-only --format= HEAD)" = testproj/templates/potholes.md ]
+    [ "$(git -C "$DEVDOC_REPO" log -1 --format='%an <%ae>')" = "Tester <t@example.com>" ]
+    [[ "$(git -C "$DEVDOC_REPO" log -1 --format=%B)" == *"Signed-off-by: Tester <t@example.com>"* ]]
+    [ -z "$(_reg_status)" ]
+}
+
+@test "#1056 --apply waits out an index.lock, bootstrapped and existing layer" {
+    _stage_line
+    _gate_pp add 2 30000
+    DEVAGENT_GIT="$W" run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    _assert_applied
+    PP_LINE='- a second line (Issue-1).'
+    rm -f "$ID/potholes-promotion.md"
+    _stage_line
+    _gate_pp commit 2 30000
+    DEVAGENT_GIT="$W" run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    _assert_applied
+    [ "$(cat "$DEVAGENT_TMP/gate/index-lock-tries.count")" -eq 3 ]
+}
+
+@test "#1056 --apply with a lock held past the bound removes a bootstrapped register" {
+    _stage_line
+    _gate_pp any 999 50
+    DEVAGENT_GIT="$W" run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"--apply: commit failed in "*": git add failed (another git process still holds "*".git/index.lock after 50 ms; "* ]]
+    [[ "$output" != *"rm --cached"* ]]                       # a failed add staged nothing
+    [[ "$output" == *" — project register removed, "*"(fix, then re-run --apply)"* ]]   # no identity/hooks hint: the reason is named
+    [ ! -e "$PROJ_REG" ]
+    [ ! -d "$DEVDOC_DIR/templates" ]
+    grep -q '^status: pending' "$ID/potholes-promotion.md"
+    rm -f "$DEVDOC_REPO/.git/index.lock"
+    [ -z "$(_reg_status)" ]
+    run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    _assert_applied
+}
+
+@test "#1056 --apply with a lock held past the bound restores an existing register" {
+    seed_project_layer
+    cp "$PROJ_REG" "$DEVAGENT_TMP/reg.before"
+    _stage_line
+    _gate_pp any 999 50
+    DEVAGENT_GIT="$W" run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"git commit failed (another git process still holds "*".git/index.lock after 50 ms; "*" — project register restored, "* ]]
+    cmp "$PROJ_REG" "$DEVAGENT_TMP/reg.before"
+    rm -f "$DEVDOC_REPO/.git/index.lock"
+    [ -z "$(_reg_status)" ]
+    grep -q '^status: pending' "$ID/potholes-promotion.md"
+}
+
+@test "#1056 --apply names the hand command when the index entry cannot be removed" {
+    _stage_line
+    _gate_pp commit 999 50
+    DEVAGENT_GIT="$W" run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    [ "$status" -eq 1 ]
+    [ ! -e "$PROJ_REG" ]
+    [[ "$output" == *"; its index entry is left: run git -C "*" rm --cached --ignore-unmatch -- 'testproj/templates/potholes.md'"* ]]
+    rm -f "$DEVDOC_REPO/.git/index.lock"
+    [ -n "$(_reg_status)" ]                                  # the leftover the command is for
+    run_printed "$output" "git -C '[^']*' rm --cached --ignore-unmatch -- '[^']*'"
+    [ -z "$(_reg_status)" ]
+    run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    _assert_applied
+}
+
+@test "#1056 --apply on an ignored register path fails and leaves no file" {
+    printf 'potholes.md\n' >> "$DEVDOC_REPO/.git/info/exclude"
+    _stage_line
+    before="$(git -C "$DEVDOC_REPO" rev-parse HEAD)"
+    run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"is the path ignored?"* ]]
+    [ ! -e "$PROJ_REG" ]
+    grep -q '^status: pending' "$ID/potholes-promotion.md"
+    [ "$(git -C "$DEVDOC_REPO" rev-parse HEAD)" = "$before" ]
+}
+
+@test "#1056 --apply refuses a path git cannot place in the repo" {
+    seed_project_layer
+    cp "$PROJ_REG" "$DEVAGENT_TMP/reg.before"
+    _stage_line
+    printf '#!/usr/bin/env bash\ncase " $* " in *" --show-prefix "*) exit 128 ;; esac\nexec git "$@"\n' > "$DEVAGENT_TMP/noprefix"
+    chmod +x "$DEVAGENT_TMP/noprefix"
+    DEVAGENT_GIT="$DEVAGENT_TMP/noprefix" run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"not inside the git repo holding devdoc_dir"* ]]
+    cmp "$PROJ_REG" "$DEVAGENT_TMP/reg.before"
+    [ ! -e "$PROJ_REG.lock" ]
+    grep -q '^status: pending' "$ID/potholes-promotion.md"
 }

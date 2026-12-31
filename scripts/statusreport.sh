@@ -263,14 +263,15 @@ if [[ "$commit_devdoc" == "true" ]]; then
         *) _sr_commit_failed "lock location unknown" ;;
       esac
       devdoc_mid_merge "$devdoc_dir" && _sr_commit_failed "mid-merge (MERGE_HEAD present)"
-      # add AND commit name the report only — a pathspec-less commit would also
-      # take whatever another session had staged in the shared devDoc repo.
-      if [[ -n "$(devdoc_git_ro -C "$devdoc_dir" status --porcelain -- "StatusReports/${report_date}.md")" ]]; then
-        "$DEVAGENT_GIT" -C "$devdoc_dir" add -- "StatusReports/${report_date}.md" \
-          || _sr_commit_failed "git add failed"
-        "$DEVAGENT_GIT" -C "$devdoc_dir" commit -s -m "statusreport(${project}): ${report_date}" \
-          -- "StatusReports/${report_date}.md" || _sr_commit_failed "git commit failed"
-      fi
+      # The report alone, through the shared devDoc commit (#1056). The pin moves only
+      # when it is committed or there is nothing to commit.
+      sr_rc=0
+      devdoc_commit_paths "$devdoc_dir" -s -m "statusreport(${project}): ${report_date}" \
+        -- "StatusReports/${report_date}.md" || sr_rc=$?
+      case "$sr_rc" in
+        0|2) ;;
+        *) _sr_commit_failed "$DEVDOC_COMMIT_WHY" ;;
+      esac
       devdoc_lock_release
       ;;
     1) warn "statusreport: commit requested but devdoc is not a git repo" ;;

@@ -724,8 +724,28 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   `DEVAGENT_DEVDOC_LOCK_DEADLINE` (epoch seconds, now + the bound, or an
   earlier one already set) before its first lock section. Every acquire in
   that run and its children gives up at the earlier of its own bound and that
-  deadline, always after at least one attempt, so the run's waits total at
-  most the bound and stay under a caller's 120 s command timeout.
+  deadline, always after at least one attempt, so the run's waits for this lock
+  total at most the bound and stay under a caller's 120 s command timeout.
+- **Index lock (#1056).** Any git process (an IDE, a hand command) can hold the
+  repository's own `index.lock` for a moment, and does not take the devDoc lock.
+  A devDoc `git add`, `git commit` or `git rm --cached` that fails on it, and the
+  sync's move, is repeated every 0.2 s for up to `DEVAGENT_DEVDOC_INDEX_WAIT_MS`
+  milliseconds (`^[0-9]{1,5}$`, default 3000, `0` = one attempt; any other value
+  warns once and uses 3000). `DEVAGENT_DEVDOC_INDEX_POLL_MS` (same form, default
+  200) is that pause, a test seam that `scripts/lib/devdoc-repo.sh` reads on every
+  run; the last pause is cut to the time left. The clock starts at the first such
+  failure. Only git's `'<path>index.lock': File exists` is repeated, read from its
+  stderr under `LC_ALL=C`, which a devDoc commit hook sees too: a `Permission
+  denied`, a failing hook or anything else is reported at once. The wait happens
+  under the devDoc lock, which is why it is short, and the shared deadline above
+  does not cap it. An `index.lock` is never removed;
+  past the bound the failure names it. `statusreport`, `efficiency --close`,
+  filing, ship and step 21's sync wait at most one bound each; a close, at most
+  four (two register layers, its own commit, the sync's hold). The sync's hold
+  has one clock for its pre-check and its move, so the move may get no retry.
+  A move that git refuses over another process's merge or cherry-pick, or over
+  unmerged entries, is not undone: git wrote nothing, and the undo would reset
+  that conflict's index entries.
 - **Remedy.** The give-up message names the path and the holder and prints the
   stale-lock removal `rm -f '<path>/holder' && rmdir '<path>'`, to run only when
   no devagent run started at the recorded time is still running on that host,
@@ -748,9 +768,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   in microseconds, lock waits excluded, and no call starts with under 1 s left
   (`timeout 0` means no bound). `bounded_call`'s 5 s kill grace makes the worst
   case the knob plus 5 s (whole seconds under bash < 5). A close's bounded parts
-  then stay inside its 120 s command timeout: 60 s of lock waits plus 35 s of
-  sync, leaving 25 s for the WBS reconcile's tracker calls, which are not
-  bounded. This variable is defined here and in `commands/cleanup.md`; it also
+  then stay inside its 120 s command timeout: 60 s of lock waits, 35 s of
+  sync and up to 12 s of index-lock waits, leaving 13 s for the WBS reconcile's
+  tracker calls, which are not bounded. This variable is defined here and in `commands/cleanup.md`; it also
   bounds step 21's sync, as a budget of its own (`commands/updatewbs.md`).
 - **Step-21 sync (#1149).** `wbs update` (step 21, and a hand-run
   `/devagent:wbs update`; never cleanup's own reconcile) runs the same
@@ -852,8 +872,10 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   - efficiency: its review, by pathspec under the lock (`--close`, #1168);
   - the register drain: the pothole register layers.
 
-  Every commit runs under this lock and is pathspec-scoped to its own paths,
-  so another session's staged or dirty paths stay as they were. Filing and
+  Every commit goes through `devdoc_commit_paths` (#1056), runs under this lock
+  and is pathspec-scoped to its own paths, so another session's staged or dirty
+  paths stay as they were. A `git status` that fails there is a failure of the
+  commit, never "nothing to commit". Filing and
   ship commit as `devagent <devagent@local>` with no sign-off, through
   `devdoc_commit_dir`, under cleanup's gate (`commit_devdoc = true`, read
   through `permission_value`, and the devDoc in git; outside git is a silent

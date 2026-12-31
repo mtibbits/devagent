@@ -322,28 +322,30 @@ if [ "$commit_devdoc" = "true" ]; then
     unset _dc _lp _lpc _lp_pr _lp_wf
     # #749: the commit carries ONLY the paths this cleanup owns (the issue dir,
     # plus WBS.md when it changed) — never another issue's dir, a capture, or
-    # another project's staged edit. Both the add and the commit are
-    # pathspec-scoped: a pathspec-less commit would also take whatever another
-    # session had staged. devdoc_owned_pathspecs is the one definition of the set.
+    # another project's staged edit. devdoc_owned_pathspecs is the one definition
+    # of the set; devdoc_commit_paths (#1056) probes, adds and commits those paths
+    # alone, and waits out a briefly held index.lock. A `git status` that fails, in
+    # either, leaves the close open: it is never "nothing to commit".
     _own_rc=0
     devdoc_owned_pathspecs "$devdoc_dir" "$issue_dir" || _own_rc=$?
     # #749 item 5: what this cleanup does NOT own is reported, never swept —
     # one line, a warning only for stale work no session is carrying. Not
-    # printed when there is no owned set (rc 1/2), where it would list the
+    # printed when there is no owned set (rc 1/2/3), where it would list the
     # issue's own dir.
     [ "$_own_rc" -ne 0 ] || devdoc_unowned_report "$project" "$devdoc_dir" "$issue_arg" "${excl[@]}"
     if [ "$_own_rc" -eq 2 ]; then
         warn "cleanup: issue dir $issue_dir is not inside the git repository holding $devdoc_dir - devdoc commit skipped; commit it by hand"
-    elif [ "$_own_rc" -eq 0 ] \
-        && [ -n "$(devdoc_git_ro status --porcelain -- "${DEVDOC_OWNED[@]}")" ]; then
-        if devdoc_mid_merge .; then
-            warn "cleanup: devdoc repository $(devdoc_repo_top .) is mid-merge (MERGE_HEAD present) - finish or abort the merge"
-            _cleanup_leave_open "devdoc repository mid-merge (MERGE_HEAD present)"
-        fi
-        "$DEVAGENT_GIT" add -A -- "${DEVDOC_OWNED[@]}" || _cleanup_leave_open "devdoc commit failed"
-        "$DEVAGENT_GIT" -c user.email=devagent@local -c user.name=devagent \
-            commit -m "devdoc: $issue_arg cleanup" -- "${DEVDOC_OWNED[@]}" \
-            || _cleanup_leave_open "devdoc commit failed"
+    elif [ "$_own_rc" -eq 3 ]; then
+        _cleanup_leave_open "devdoc commit failed: git status failed"
+    elif [ "$_own_rc" -eq 0 ]; then
+        _dc_rc=0
+        devdoc_commit_paths . --as-devagent -m "devdoc: $issue_arg cleanup" -- "${DEVDOC_OWNED[@]}" || _dc_rc=$?
+        case "$_dc_rc" in
+            0|2) ;;                                          # committed, or nothing to commit
+            3) warn "cleanup: devdoc repository $(devdoc_repo_top .) is mid-merge (MERGE_HEAD present) - finish or abort the merge"
+               _cleanup_leave_open "devdoc repository mid-merge (MERGE_HEAD present)" ;;
+            *) _cleanup_leave_open "devdoc commit failed: $DEVDOC_COMMIT_WHY" ;;
+        esac
     fi
 fi
 

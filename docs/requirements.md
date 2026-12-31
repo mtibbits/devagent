@@ -549,8 +549,10 @@ tracker.
   the issue's context, parked and pulled entries; an archive failure does not
   stop it. Its devdoc commit carries only the paths
   the cleanup owns, reports the rest, and is serialised with every other
-  session's devdoc writes; a close whose lock or commit fails leaves the step
-  in progress with the issue's state kept, ready to re-run. With an `origin`,
+  session's devdoc writes; a close whose lock, `git status` or commit fails
+  leaves the step in progress with the issue's state kept, ready to re-run (an
+  `index.lock` another git process holds is first waited out within a short
+  bound, #1056). With an `origin`,
   it then syncs the devdoc repository with it (fetch, merge, push, #1148),
   merging WBS rows, ownership records and pothole entries by entry when only
   those conflict (#1365), and carrying commits it did not make; a failed or
@@ -677,7 +679,9 @@ tracker.
   work-breakdown roll-up and velocity with an estimate labelled as noisy,
   commits the report file alone only when the devdoc commit is permitted,
   and moves the pin, unless told not to, only after the report is committed
-  or needed no commit; a failed commit exits non-zero and leaves the pin.
+  or needed no commit; a failed `git status` or commit exits non-zero and
+  leaves the pin (an `index.lock` another git process holds is first waited
+  out within a short bound, #1056).
   {refines: SR-9}
 
 ### The portfolio

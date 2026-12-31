@@ -173,7 +173,18 @@ sync_run() {
 #                           ref … but expected …`, `[remote rejected] … (failed to
 #                           update ref)`) and exit 1, without the real push
 #   switch-before-lock      after ls-remote: checkout -q -b other in the repo
-#   lock-at-merge           on merge: create <git dir>/index.lock, then the real merge
+#   lock-merges:<n>         (#1056) the first <n> merges find <git dir>/index.lock created, the
+#                           next one removes it first; 999 means never
+#   unlock-at:<sub>:<n>     (#1056) the <n>th <sub> call removes index.lock, then runs
+#   lock-then:<commit|merging>  (#1056) the first merge fails on a created index.lock.
+#                           The second symbolic-ref after it (the re-check that follows
+#                           the wait; the first classifies the failure) finds the lock
+#                           gone and late.txt committed, or a merge in progress
+#   foreign-merge:<n>[:bare]  (#1056) another process's `git merge side` ends in a conflict
+#                           just before the <n>th merge runs; :bare drops its MERGE_HEAD, as
+#                           after a conflicted `git stash pop`. Put it after a lock mode.
+#   foreign-revert          (#1056) on merge: another process's clean `git revert -n HEAD`
+#                           is in progress. Put it before partway, which ends the call.
 #   slow:<sub>=<s>[,…]      sleep <s> on each named <sub>, network or not;
 #                           slow:<s> sleeps on every network call only.
 #                           TERM logs `end … term` (network) and `call … term`, exits 143
@@ -261,7 +272,32 @@ for m in "${ms[@]}"; do
                 _fin 1
             fi ;;
         switch-before-lock) [ "$sub" = ls-remote ] && post=switch ;;
-        lock-at-merge) [ "$sub" = merge ] && : > "$(_real -C "$dir" rev-parse --absolute-git-dir)/index.lock" ;;
+        lock-merges:*)
+            if [ "$sub" = merge ]; then
+                n="${m#lock-merges:}"; k="$(grep -cx merge "$d/calls")"     # this call is already logged
+                il="$(_real -C "$dir" rev-parse --absolute-git-dir)/index.lock"
+                if [ "$k" -le "$n" ]; then : > "$il"; elif [ "$k" -eq $((n + 1)) ]; then rm -f "$il"; fi
+            fi ;;
+        unlock-at:*)
+            spec="${m#unlock-at:}"
+            if [ "$sub" = "${spec%%:*}" ] && [ "$(grep -cx -- "$sub" "$d/calls")" -eq "${spec#*:}" ]; then
+                rm -f "$(_real -C "$dir" rev-parse --absolute-git-dir)/index.lock"
+            fi ;;
+        lock-then:*)
+            gd="$(_real -C "$dir" rev-parse --absolute-git-dir)"
+            if [ "$sub" = merge ] && [ "$(grep -cx merge "$d/calls")" -eq 1 ]; then : > "$gd/index.lock"; fi
+            if [ "$sub" = symbolic-ref ] && [ "$(sed -n '/^merge$/,$p' "$d/calls" | grep -cx symbolic-ref)" -eq 2 ]; then
+                rm -f "$gd/index.lock"
+                if [ "${m#lock-then:}" = merging ]; then _real -C "$dir" rev-parse HEAD > "$gd/MERGE_HEAD"
+                else printf 'late\n' > "$dir/late.txt"; _real -C "$dir" add late.txt && _real -C "$dir" commit -q -m late; fi
+            fi ;;
+        foreign-merge:*)
+            spec="${m#foreign-merge:}"
+            if [ "$sub" = merge ] && [ "$(grep -cx merge "$d/calls")" -eq "${spec%%:*}" ]; then
+                _real -C "$dir" merge -q side >/dev/null 2>&1 || true
+                case "$spec" in *:bare) rm -f "$(_real -C "$dir" rev-parse --absolute-git-dir)/MERGE_HEAD" ;; esac
+            fi ;;
+        foreign-revert) [ "$sub" = merge ] && { _real -C "$dir" revert -n HEAD || _fin 99; } ;;
         slow:*)
             spec="${m#slow:}"; secs=""
             case "$spec" in
