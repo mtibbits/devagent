@@ -888,21 +888,24 @@ _tier_calls() {
 }
 
 # --- #1331: where a step's comments go, and what each exit asks for -----------------
-@test "#1331 the reference states the rule, both forms, the exits and the rebuild" {
+@test "#1331 the reference states the rule, every form, the exits and the rebuild" {
   local ref="$REPO/skills/next/references/tracker-posts.md" flat usage t miss=""
   flat="$(_flat < "$ref")"
   usage="$(sed -n "s/^POST_USAGE='\\(.*\\)'$/\\1/p" "$REPO/scripts/post.sh")"
-  # both documented forms, less the plugin path, are forms of the script's usage
-  [ "$(grep -cE '^ +bash .*/scripts/post\.sh"' "$ref")" -eq 2 ]
+  # the documented forms, less the plugin path, are forms of the script's usage
+  [ "$(grep -cE '^ +bash .*/scripts/post\.sh"' "$ref")" -eq 3 ]
   while IFS= read -r t; do
     case "$t" in
       *--resume) [[ "$usage" == *" | $t" ]] || miss+=" [$t]" ;;
+      *--kind\ edit-body*) [ "$t" = "$(sed -e 's/ | post\.sh .*//' -e 's/(--kind comment | \([^)]*\))/\1/' <<<"$usage")" ] || miss+=" [$t]" ;;
       *) [ "$t" = "$(sed -e 's/ | post\.sh .*//' -e 's/(--kind comment | [^)]*)/--kind comment/' <<<"$usage")" ] || miss+=" [$t]" ;;
     esac
   done < <(sed -n 's|^ *bash "${CLAUDE_PLUGIN_ROOT}/scripts/\(post\.sh\)"|\1|p' "$ref")
-  for t in 'never bare `gh`' 'never asked about first' '#1374' 'redteam_post' 'Reviewed-sha256: %s' 'general-purpose' \
+  for t in 'never bare `gh`' 'never asked about first' 'redteam_post' 'Reviewed-sha256: %s' 'general-purpose' \
            'closed superseded' 'also when the same run ends in another exit' '--in-session' '--no-ask' 'checklist-stuck.sh" --unattended-only --name <step>' 'leak-held' \
-           'record-denylist' 'analysis/post-<step>-<n>.md' 'analysis/post-<step>-<n>-review.md'; do
+           'record-denylist' 'analysis/post-<step>-<n>.md' 'analysis/post-<step>-<n>-review.md' \
+           '`edit-<step>-<n>.base.md`' '`edit-<step>-<n>.md`' '`edit-<step>-<n>-review.md`' 'github.sh" issue-body <repo> <n> > <base>' \
+           'post-staged.sh" <project> <issue> --base <base> --file <post>' 'Base-read: %s' 'refreshes it'; do
     grep -qF -- "$t" <<<"$flat" || miss+=" [$t]"
   done
   [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
@@ -911,7 +914,37 @@ _tier_calls() {
   [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
   # every invocation of next loads the pointer
   awk '/^---$/{c++; next} c>=2{print}' "$REPO/skills/next/SKILL.md" \
-    | grep -qxF 'Tracker comments go through `scripts/post.sh`, never bare `gh`, and are never asked about first. Rules: references/tracker-posts.md.'
+    | grep -qxF 'Tracker comments and issue-body edits: `scripts/post.sh`, never bare `gh`, never asked about first. Rules: references/tracker-posts.md.'
+}
+
+# _refute_words <file> <ERE>...: no text of <file> matches, a phrase wrapped over
+# two lines included: the file is read whole, and between two words the pattern has
+# [[:space:]]+. A grep that could not run is not "no match".
+_refute_words() {
+  local f="$1" re rc
+  shift
+  for re in "$@"; do
+    rc=0
+    grep -qzE -- "$re" "$f" || rc=$?
+    [ "$rc" -eq 1 ] || { echo "$f (rc $rc): $re" >&2; return 1; }
+  done
+}
+
+@test "#1374 no home still asks before a body edit" {
+  local f
+  local -a gone=(
+    'until[[:space:]#]+1374'
+    'still[[:space:]]+asked[[:space:]]+about[[:space:]]+first'
+  )
+  for f in "$REPO/skills/next/references/tracker-posts.md" "$REPO/skills/next/SKILL.md"; do
+    _refute_words "$f" "${gone[@]}"
+  done
+  # control: a wrapped phrase is seen
+  printf 'It is still\nasked about first, until\n#1374.\n' > "$BATS_TEST_TMPDIR/old.md"
+  for f in "${gone[@]}"; do
+    run _refute_words "$BATS_TEST_TMPDIR/old.md" "$f"
+    [ "$status" -eq 1 ]
+  done
 }
 
 @test "#1331 the spec states --resume's lines, order and rules, and no home still promises them" {

@@ -469,3 +469,47 @@ _staged() {
     [ "$stderr" = 'post-staged.sh: usage: post-staged.sh <project> <issue> --base <base> --file <text>' ] || { echo "call: $c: $stderr" >&2; false; }
   done
 }
+
+# ---- the page (skills/next/references/tracker-posts.md) ------------------------------
+
+@test "edit: the page's own commands, run in order, send an edit" {
+  local page="$PLUGIN_ROOT/skills/next/references/tracker-posts.md" a="$D/analysis" i c
+  local -a cmd
+  mapfile -t cmd < <(sed -n "/^## Sending an edit of an issue's body\$/,/^## Entering/p" "$page" | sed -nE 's/^       (bash|printf) /\1 /p')
+  [ "${#cmd[@]}" -eq 4 ] || { printf '%s\n' "${cmd[@]}" >&2; false; }
+  for i in 0 1 2 3; do
+    c="${cmd[$i]}"
+    c="${c//<project>/alpha}" c="${c//<issue>/Issue-7}" c="${c//<repo>/acme/widgets}" c="${c//<n>/7}"
+    c="${c//<base>/$a/edit-improve-7.base.md}" c="${c//<post>/$a/edit-improve-7.md}" c="${c//<record>/$a/edit-improve-7-review.md}"
+    [[ "$c" != *\<* ]] || { echo "a placeholder is left: $c" >&2; false; }
+    cmd[i]="$c"
+  done
+  export CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT"
+  post_edit_texts
+  mkdir -p "$a"
+  # 2: the base is the issue's body as it is
+  pg_run bash -c "${cmd[1]}"
+  _is 0 ""
+  cmp "$BASE" "$a/edit-improve-7.base.md"
+  # 3
+  sed 's/old line/new line/' "$a/edit-improve-7.base.md" > "$a/edit-improve-7.md"
+  # 4: the record, then the lines the template makes the reviewer return
+  pg_run bash -c "${cmd[2]}"
+  _is 0 ""
+  sed -n 's/^    //p' "$PLUGIN_ROOT/templates/redteam_post.md" | sed -e 's/<Light|Standard>/Light/' -e 's/<N>/0/' \
+    >> "$a/edit-improve-7-review.md"
+  # 1: all three are there and were never staged
+  pg_run bash -c "${cmd[0]}"
+  _is 0 none
+  # 5
+  pg_run bash -c "${cmd[3]}"
+  _is 0 "01 posted $POST_EDIT_URL"
+  [ "$(pg_patches)" -eq 1 ]
+  cmp "$a/edit-improve-7.md" "$GH_STUB_GATE_DIR/issue.body"
+  # entered again
+  pg_run bash -c "${cmd[0]}"
+  _is 0 "staged 01 posted"
+  pg_run bash -c "${cmd[3]}"
+  _is 0 "01 posted unchanged"
+  [ "$(pg_patches)" -eq 1 ]
+}
