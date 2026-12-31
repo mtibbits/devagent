@@ -1,5 +1,7 @@
 # tests/lib/flake8-stub.bash - a stand-in flake8 (#1066), because the suite's hosts need not
 # have the real one. Load it from a bats file that has loaded helpers/common.
+# shellcheck shell=bash
+. "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322, #338)
 
 # _stub_flake8_body: put a flake8 on PATH that answers --version with the real tool's
 # two-line text and runs the body on stdin for any other call. Its cwd and arguments are
