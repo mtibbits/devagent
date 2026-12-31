@@ -206,8 +206,9 @@ potholes_file_check() {
 }
 
 # potholes_curation_check <layer> <base-file> <to-file> <seed-file> [<label>] — did a
-# hand edit of a register layer lose anything (#912)? Prints a report, then one line per
-# failure, all on stdout:
+# hand edit of a register layer lose a citation or a seed twin, or break the file (#912)?
+# The text of an own entry is not compared. Prints a report, then one line per failure,
+# all on stdout:
 #   missing token: <tok> (was on: <base line>)   a citation token of any base bullet, Retired
 #                                                ones included, that no <to> bullet carries;
 #                                                compared whole and case-insensitively

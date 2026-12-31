@@ -4,7 +4,6 @@
 bats_require_minimum_version 1.5.0
 load 'helpers/common'
 load 'helpers/potholes-fixture'
-load 'helpers/devdoc-repo'
 
 H='## Docs / edit-neighborhood hygiene'
 # The base layer: two twins of the seed (one with two tokens) and four own lines.
@@ -338,6 +337,21 @@ refused() { [ "$status" -eq 2 ] && [ -z "$output" ] && [[ "$stderr" == *"--check
     refused "$rel does not exist at --base $first: pass a later --base"
     mode --layer workflow --to "$first"
     refused "$rel does not exist at --to $first"
+    git -C "$DEVDOC_REPO" checkout -q "$first"            # the directory is there, the file is nowhere
+    mkdir -p "${WF%/*}"
+    [ ! -e "$WF" ]
+    mode --layer workflow
+    refused "$WF exists neither in the working tree nor in the last commit"
+}
+
+@test "a layer path that looks like pathspec magic is read as a path" {
+    export TEMPLATE_PATHS_OVERRIDE_potholes_workflow="$DEVDOC_REPO/:x/potholes.md"
+    mkdir "$DEVDOC_REPO/:x"
+    cp "$WF" "$DEVDOC_REPO/:x/potholes.md"
+    devdoc_commit base
+    mode --layer workflow
+    [ "$status" -eq 0 ]
+    [ "$output" = 'no change between HEAD and the working tree' ]
 }
 
 @test "a layer gone from the working tree exits 2" {

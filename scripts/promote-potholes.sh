@@ -21,8 +21,9 @@
 #   <project> <issue-dir> --check                              claim vs union
 #   <project> --list-pending                                   undrained backlog
 #   <project> --check-curation --layer project|workflow [--base <rev>] [--to <rev>]
-#       did a hand edit of the layer file lose anything (#912)? Read-only: --to
-#       (default the working tree) against --base (default HEAD).
+#       did a hand edit of the layer file lose a citation or a seed twin, or break
+#       its format (#912)? Read-only: --to (default the working tree) against
+#       --base (default HEAD).
 #
 # Grammar (#612, scripts/lib/potholes.sh): every line ends `(<tok>[; <tok>]*).`,
 # each token in its layer's form; retire rewrites a line as `- [<section>] <text>
@@ -163,6 +164,7 @@ if [ "${1:-}" = "--check-curation" ]; then
         case "$entry" in
             "100644 "*|"100755 "*) ;;
             "") [ "$1" = --base ] || _cc_stop "$cc_rel does not exist at $1 $2"
+                [ "$2" != HEAD ] || [ -f "$TARGET" ] || _cc_stop "$TARGET exists neither in the working tree nor in the last commit"
                 [ "$2" != HEAD ] || _cc_stop "$cc_rel is not in the last commit, so there is nothing to compare it with: commit it first"
                 _cc_stop "$cc_rel does not exist at --base $2: pass a later --base" ;;
             *)  _cc_stop "$cc_rel is not a regular file at $1 $2" ;;
