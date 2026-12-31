@@ -1181,3 +1181,566 @@ _swapped_functions() {
         done
     done
 }
+
+# ---- #1066: extensionless shell scripts, SC2314 in bats files, flake8 over Python ----
+
+# _scoped: the names under scope:, sorted. They are printed before any scan runs.
+_scoped() { sed -n '/^scope:/,/^[^ ]/{/^  /s/^  //p;}' "$(_artifact)" | LC_ALL=C sort; }
+
+# _absent <basic regex>: no line of the artifact matches it. An unreadable artifact is not
+# an absence: grep's status has to be 1. It uses `run`, so call it last.
+_absent() {
+    run grep -c -- "$1" "$(_artifact)"
+    [ "$status" -eq 1 ]
+}
+
+@test "a committed change to an extensionless bash script is scoped and its finding is NEW (#1066)" {
+    printf '#!/usr/bin/env bash\necho one\n' > "$SOURCE_DIR/hook"
+    _rebaseline
+    printf 'cd /x\n' >> "$SOURCE_DIR/hook"
+    _commit_all
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'scope: 1 file(s)' "$(_artifact)"
+    grep -qx '  hook' "$(_artifact)"
+    grep -q '^hook:3:.*SC2164' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}
+
+@test "an extensionless file is scoped by its shebang alone (#1066)" {
+    local name
+    printf '#!/bin/sh\necho a\n' > "$SOURCE_DIR/run"
+    printf '#!/usr/bin/env bats\n@test "t" { true; }\n' > "$SOURCE_DIR/suite"
+    printf '#!/bin/bash\necho a\n' > "$SOURCE_DIR/.profile"
+    printf '#!/usr/bin/env python3\nprint(1)\n' > "$SOURCE_DIR/pytool"
+    printf 'plain text\n' > "$SOURCE_DIR/notes"
+    printf '#!/bin/bash\necho a\n' > "$SOURCE_DIR/x.in"
+    ln -s run "$SOURCE_DIR/link"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'scope: 3 file(s)' "$(_artifact)"
+    [ "$(_scoped)" = "$(printf '%s\n' .profile run suite)" ]
+    for name in pytool notes 'x\.in' link; do _absent "$name"; done
+}
+
+@test "the shebang rule accepts and refuses the listed first lines (#1066)" {
+    local -a accept refuse
+    local i want=""
+    accept=(
+        '#!/usr/bin/env bash\n'
+        '#!/bin/sh\n'
+        '#!/bin/bash -e\n'
+        '#! /bin/sh\n'
+        '#!/usr/bin/env -S bash -e\n'
+        '#!/usr/bin/env -i A=1 bash\n'
+        '#!/usr/bin/env bats\n'
+        '#!/usr/local/bin/bats\n'
+        '#!bash\n'
+        '#!/bin/sh\r\n'
+        '#!/bin/sh'
+        '#!/bin/bash #\xff\n'
+        '#!/opt/\xff/bash\n'
+    )
+    refuse=(
+        '#!/usr/bin/env python3\n'
+        '#!/bin/dash\n'
+        '#!/usr/bin/fish\n'
+        '#!/bin/zsh\n'
+        '#!/usr/bin/env bashful\n'
+        '#!/opt/bash/python3\n'
+        '#!/usr/bin/env python3 bash\n'
+        '# /bin/sh\n'
+        ' #!/bin/sh\n'
+        ''
+        '#!/usr/bin/perl -w sh\n'
+        '#!/usr/bin/env FOO=/bin/sh python3\n'
+        'text\n#!/bin/sh\n'
+    )
+    for i in "${!accept[@]}"; do
+        printf '%b' "${accept[i]}" > "$SOURCE_DIR/$(printf 'yes%02d' "$i")"
+        want+="$(printf 'yes%02d' "$i")"$'\n'
+    done
+    for i in "${!refuse[@]}"; do
+        printf '%b' "${refuse[i]}" > "$SOURCE_DIR/$(printf 'no%02d' "$i")"
+    done
+    run_shellcheck_analyzer
+    [ -f "$(_artifact)" ]
+    diff <(printf '%s' "$want") <(_scoped)
+    _absent '^not read ('
+}
+
+@test "an extensionless file that cannot be read is named, not skipped in silence (#1066)" {
+    printf '#!/bin/sh\n' > "$SOURCE_DIR/locked"
+    chmod 000 "$SOURCE_DIR/locked"
+    [ ! -r "$SOURCE_DIR/locked" ] || skip "this user or filesystem reads a mode 000 file"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qxF 'not read (no extension; first line unreadable, or the name is -): locked' "$(_artifact)"
+    [[ "$output" == *"locked"* ]]
+    grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
+}
+
+# The one-line bats test whose bare `!` SC2314 names. Data, never run.
+BANG='@test t { ! grep -q x /dev/null; }'
+
+# _bats_baseline <line>...: t.bats, a bats file with a clean test and the given lines, is
+# part of the baseline.
+_bats_baseline() {
+    printf '%s\n' '#!/usr/bin/env bats' '@test "ok" { true; }' "$@" > "$SOURCE_DIR/t.bats"
+    _rebaseline
+}
+
+@test "a script named - is named, not scanned from stdin (#1066)" {
+    # ShellCheck takes the name - for its stdin, also after --.
+    printf '#!/bin/sh\ncd /brand-new\n' > "$SOURCE_DIR/-"
+    run_shellcheck_analyzer <<< $'#!/bin/sh\ncd /from-stdin'
+    [ "$status" -eq 0 ]
+    grep -qxF 'not read (no extension; first line unreadable, or the name is -): -' "$(_artifact)"
+    grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
+    _absent 'SC2164'
+}
+
+@test "a changed bats line with a bare ! gives one NEW SC2314 finding (#1066)" {
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'shellcheck: exit=0' "$(_artifact)"    # the main pass keeps its own severity
+    grep -qx 'sc2314: exit=1' "$(_artifact)"
+    grep -q '^NEW findings: 1 (on changed lines vs baseline, or anywhere in an untracked file)$' "$(_artifact)"
+    [[ "$(_new_lines)" =~ ^t\.bats:3:[0-9]+:\ style:\ .*\[SC2314\]$ ]]
+}
+
+@test "the same bats line unchanged since baseline is not NEW (#1066)" {
+    _bats_baseline "$BANG"
+    printf '%s\n' '@test "two" { true; }' >> "$SOURCE_DIR/t.bats"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'sc2314: exit=1' "$(_artifact)"
+    grep -qx 'total findings in scoped files: 1' "$(_artifact)"
+    grep -q '^NEW findings: 0 ' "$(_artifact)"
+}
+
+@test "a shellcheck that does not report SC2314 skips the pass and says so (#1066)" {
+    local rc
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    for rc in 0 3; do     # 3: a shellcheck that does not know one of the options
+        rm -f "$DEVAGENT_STUB_BIN/shellcheck"
+        _stub_shellcheck <<STUB
+case " \$* " in *" -i SC2314 "*) [ $rc -ne 0 ] || echo '[]'; exit $rc ;; esac
+exec "\$REAL" "\$@"
+STUB
+        run_shellcheck_analyzer
+        [ "$status" -eq 0 ]
+        grep -qxF "sc2314: not run (this shellcheck does not report SC2314; self-test exit=$rc)" "$(_artifact)"
+        grep -qxF 'NEW findings: 0 (on changed lines vs baseline, or anywhere in an untracked file; SC2314 not checked)' "$(_artifact)"
+    done
+}
+
+@test "a project that disables SC2314 is not taken for an old shellcheck (#1066)" {
+    _bats_baseline
+    printf 'disable=SC2314\n' > "$SOURCE_DIR/.shellcheckrc"
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'sc2314: exit=0' "$(_artifact)"
+    grep -qxF 'NEW findings: 0 (on changed lines vs baseline, or anywhere in an untracked file)' "$(_artifact)"
+}
+
+# _failed_leg <status line> <text>: the run failed on that leg, which the artifact names
+# with its status and the tool's own text, and nothing is counted.
+_failed_leg() {
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"FAILED"* ]]
+    [[ "$output" != *"ABORTED"* ]]
+    grep -qxF -- "$1" "$(_artifact)"
+    grep -qF -- "$2" "$(_artifact)"
+    _no_count_lines
+}
+
+@test "a failed SC2314 pass is a failed scan (#1066)" {
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    # The self-test itself breaks: no version answers 2 to a one-line test on stdin.
+    _stub_shellcheck <<'STUB'
+case " $* " in *" --norc "*) echo "self-test boom" >&2; exit 2 ;; esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    _failed_leg 'sc2314: self-test exit=2' 'self-test boom'
+    # The pass breaks after a good self-test. Its text cannot forge a count line.
+    rm "$DEVAGENT_STUB_BIN/shellcheck"
+    _stub_shellcheck <<'STUB'
+case " $* " in
+    *" --norc "*) ;;
+    *" -i SC2314 "*) printf 'pass boom\nNEW findings: 0\n' >&2; exit 2 ;;
+esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    _failed_leg 'sc2314: exit=2' 'pass boom'
+    [ "$(grep -c '^shellcheck: ' "$(_artifact)")" -eq 1 ]
+    # The pass is cut off, with an exit status that says it was not.
+    rm "$DEVAGENT_STUB_BIN/shellcheck"
+    _stub_shellcheck <<'STUB'
+case " $* " in
+    *" --norc "*) ;;
+    *" -i SC2314 "*) "$REAL" "$@" | head -c 40; exit 1 ;;
+esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    _failed_leg 'sc2314: exit=1, output unreadable' 'is not a list of findings'
+}
+
+@test "SC2314 reported by both passes counts once (#1066)" {
+    _bats_baseline
+    printf '%s\n' "$BANG" >> "$SOURCE_DIR/t.bats"
+    # A later shellcheck may raise SC2314 to a warning; then the main pass reports it too.
+    _stub_shellcheck <<'STUB'
+case "$1" in --severity=warning) shift; exec "$REAL" -S style -i SC2314 "$@" ;; esac
+exec "$REAL" "$@"
+STUB
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'shellcheck: exit=1' "$(_artifact)"
+    grep -qx 'sc2314: exit=1' "$(_artifact)"
+    grep -qx 'total findings in scoped files: 1' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}
+
+@test "a branch with no *.py and no *.bats keeps the shellcheck section byte for byte (#1066)" {
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    local found
+    found="$(shellcheck --severity=warning -f gcc "$SOURCE_DIR/tool.sh" | sed "s#^$SOURCE_DIR/##" | grep '^tool.sh:4:')"
+    [ -n "$found" ]
+    diff - "$(_artifact)" <<EXPECTED
+=== shellcheck (diff-scoped + untracked) ===
+date: $DEVAGENT_DATE_OVERRIDE
+baseline: $BASELINE_SHA
+analyzer: shellcheck $(shellcheck --version | sed -n 's/^version: //p')
+$(sed -n '/^head: /p;/^tree: /p;/^branch: /p' "$(_artifact)")
+scope: 1 file(s)
+  tool.sh
+shellcheck: exit=1
+total findings in scoped files: 2
+NEW findings: 1 (on changed lines vs baseline, or anywhere in an untracked file)
+$found
+-- review before the commit gate
+=== SC2314 (*.bats, shellcheck -S style -i SC2314) ===
+sc2314: not run (no *.bats changed)
+=== Python (flake8 --max-line-length=90) ===
+flake8: not run (no *.py changed)
+EXPECTED
+}
+
+@test "an empty scope still names both legs as not run (#1066)" {
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
+    grep -qxF 'sc2314: not run (no *.bats changed)' "$(_artifact)"
+    grep -qxF 'flake8: not run (no *.py changed)' "$(_artifact)"
+}
+
+load 'lib/flake8-stub'
+
+E305='E305 expected 2 blank lines after class or function definition, found 1'
+
+@test "a changed Python line with an E305 gives one NEW flake8 finding (#1066)" {
+    printf 'def f():\n    return 1\n' > "$SOURCE_DIR/m.py"
+    _rebaseline
+    printf 'x = 1\n' >> "$SOURCE_DIR/m.py"
+    _stub_flake8 1 m.py 3 1 "$E305"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [ "$(_new_lines)" = "m.py:3:1: $E305" ]
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+    grep -qx 'flake8: exit=1' "$(_artifact)"
+    grep -qx 'python scope: 1 file(s)' "$(_artifact)"
+    grep -qx 'scope: 0 file(s)' "$(_artifact)"
+    [ "$(sed -n '/^scope:/q;/^analyzer: /p' "$(_artifact)" | tail -n 1)" = 'analyzer: flake8 7.3.0' ]
+    grep -qx "cwd=$SOURCE_DIR" "$DEVAGENT_TMP/flake8.log"
+    grep -qx -- 'arg=--max-line-length=90' "$DEVAGENT_TMP/flake8.log"
+    [ "$(tail -n 2 "$DEVAGENT_TMP/flake8.log")" = $'arg=--\narg=m.py' ]
+    # No shell file was scanned, so no line says that one was.
+    _absent '^shellcheck: '
+}
+
+@test "the same E305 on an unchanged line is not NEW (#1066)" {
+    printf 'def f():\n    return 1\nx = 1\n' > "$SOURCE_DIR/m.py"
+    _rebaseline
+    printf 'y = 2\n' >> "$SOURCE_DIR/m.py"
+    _stub_flake8 1 m.py 3 1 "$E305"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'total findings in scoped files: 1' "$(_artifact)"
+    grep -q '^NEW findings: 0 ' "$(_artifact)"
+}
+
+@test "an untracked Python file is linted whole (#1066)" {
+    printf 'def f():\n    return 1\nx = 1\n' > "$SOURCE_DIR/fresh.py"
+    _stub_flake8 1 fresh.py 3 1 "$E305"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [ "$(_new_lines)" = "fresh.py:3:1: $E305" ]
+    grep -qx 'untracked python (whole-file scope): fresh.py' "$(_artifact)"
+    _absent '^untracked (whole-file scope):'
+}
+
+@test "flake8 missing from PATH: the Python leg is recorded as not run (#1066)" {
+    load 'lib/doctor-harness'
+    curated_path_without flake8
+    if command -v flake8; then false; fi
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx '  m.py' "$(_artifact)"
+    grep -qxF 'flake8: not run (flake8 not found on PATH)' "$(_artifact)"
+    [ "$(sed -n '/^scope:/q;/^analyzer: /p' "$(_artifact)" | tail -n 1)" = 'analyzer: flake8 not run (not found on PATH)' ]
+    grep -qxF 'NEW findings: 0 (on changed lines vs baseline, or anywhere in an untracked file; Python not linted: flake8 not found on PATH)' "$(_artifact)"
+}
+
+@test "a flake8 that fails is a failed scan with no counts (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8_body <<< 'echo "bad option" >&2; exit 2'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=2' 'bad option'
+
+    # A bad value in the project's settings: a traceback and nothing else.
+    _stub_flake8_body <<< 'printf "Traceback (most recent call last):\nValueError: boom\n" >&2; exit 1'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'ValueError: boom'
+
+    # It died part-way: the finding it printed is not the whole story.
+    _stub_flake8_body <<< 'finding m.py 1 1 "E1 x"; printf "Traceback (most recent call last):\nUnicodeEncodeError: boom\n" >&2; exit 1'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'UnicodeEncodeError: boom'
+
+    # `quiet` in the project's settings: file names, no findings, no word on stderr.
+    _stub_flake8_body <<< 'echo m.py; exit 1'
+    run_shellcheck_analyzer
+    [[ "$(grep 'flake8 scan FAILED' <<< "$output")" == *'`quiet`'* ]]
+    _failed_leg 'flake8: exit=1, output unreadable' 'quiet'
+
+    _stub_flake8 1 m.py 0 1 "E902 FileNotFoundError: [Errno 2] No such file or directory: 'm.py'"
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output names a missing file' 'E902 FileNotFoundError'
+
+    _stub_flake8 1 other.py 1 1 'E1 x'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'other.py'
+
+    # Its interpreter is gone: 126 or 127, as the bash version has it.
+    _stub_flake8_body < /dev/null
+    sed -i "1s|.*|#!$DEVAGENT_TMP/no-such-python|" "$DEVAGENT_STUB_BIN/flake8"
+    run_shellcheck_analyzer
+    _failed_leg "$(grep -xE 'flake8: exit=12[67]' "$(_artifact)")" "$DEVAGENT_STUB_BIN/flake8"
+    grep -qxF 'analyzer: flake8 (version unknown)' "$(_artifact)"
+
+    # After a main scan that completed: its status stands, and still nothing is counted.
+    printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+    _stub_flake8_body <<< 'echo "bad option" >&2; exit 2'
+    run_shellcheck_analyzer
+    grep -qx 'shellcheck: exit=1' "$(_artifact)"
+    _failed_leg 'flake8: exit=2' 'bad option'
+}
+
+@test "a name with the separator byte fails the flake8 leg and is named as the cause (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/"$'a\036b.py'
+    _stub_flake8 1 $'a\036b.py' 1 1 'E1 x'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'byte 0x1E'
+    _absent $'\036'
+}
+
+@test "a leg that cannot enter the measured tree says so and counts nothing (#1066)" {
+    # Only a Python file changed, so the flake8 leg makes the first cd (see the #675 test).
+    # Tracked: an untracked one is looked for on disk after the tree has gone.
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    git -C "$SOURCE_DIR" add m.py
+    _stub_flake8 0
+    local real_git
+    real_git="$(command -v git)"
+    cat > "$DEVAGENT_STUB_BIN/git" <<STUB
+#!/usr/bin/env bash
+"$real_git" "\$@"
+rc=\$?
+case " \$* " in
+    *" ls-files "*)
+        if [ -d "$SOURCE_DIR" ]; then mv "$SOURCE_DIR" "$SOURCE_DIR.gone"; fi ;;
+esac
+exit \$rc
+STUB
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: not run (cd into the measured tree failed)' "$SOURCE_DIR"
+    [ ! -e "$DEVAGENT_TMP/flake8.log" ]
+}
+
+@test "what a completed leg wrote to stderr reaches the operator (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8_body <<< 'echo "a plugin is deprecated" >&2'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"a plugin is deprecated"* ]]
+    grep -qx 'flake8: exit=0' "$(_artifact)"
+}
+
+@test "a file that vanishes during the flake8 run is a failed scan (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8_body <<< 'rm -f m.py; finding m.py 1 1 "E1 x"; exit 1'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output names a missing file' 'm.py'
+}
+
+@test "project flake8 settings that print extra lines do not disturb the findings (#1066)" {
+    printf 'x=1\ny=2\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8_body <<'STUB'
+finding m.py 1 2 'E225 missing whitespace around operator'
+printf 'x=1\n ^\n'
+finding m.py 2 2 'E225 missing whitespace around operator'
+printf 'y=2\n ^\n2     E225 missing whitespace around operator\n2\n'
+exit 1
+STUB
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [ "$(_new_lines)" = "$(printf 'm.py:%s:2: E225 missing whitespace around operator\n' 1 2)" ]
+    grep -q '^NEW findings: 2 ' "$(_artifact)"
+}
+
+# _py_file <name>: an untracked Python file, or a skip where the filesystem refuses the name.
+_py_file() {
+    { printf 'x=1\n' > "$SOURCE_DIR/$1"; } 2>/dev/null && [ -f "$SOURCE_DIR/$1" ] \
+        || skip "this filesystem refuses the name"
+}
+
+@test "Python names with a colon, a line break, a leading dash or a non-ASCII letter keep their findings (#1066)" {
+    local name nl=$'a\nNEW findings: 9.py'
+    local -a names=('a:1:2: b.py' "$nl" '-x.py' "caf$E_ACUTE.py") rows=()
+    for name in "${names[@]}"; do
+        _py_file "$name"
+        rows+=("$name" 1 2 'E225 missing whitespace')
+    done
+    _stub_flake8 1 "${rows[@]}"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -q '^NEW findings: 4 ' "$(_artifact)"
+    [ "$(grep -c '^NEW findings:' "$(_artifact)")" -eq 1 ]
+    grep -qxF 'a:1:2: b.py:1:2: E225 missing whitespace' "$(_artifact)"
+    grep -qxF -- '-x.py:1:2: E225 missing whitespace' "$(_artifact)"
+    grep -qxF "caf$E_ACUTE.py:1:2: E225 missing whitespace" "$(_artifact)"
+    grep -qF "\$'a\\nNEW findings: 9.py':1:2: E225" "$(_artifact)"
+}
+
+@test "an unreadable flake8 --version stamps (version unknown) and the leg still runs (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8 1 m.py 1 1 'E1 x'
+    sed -i "s/^    printf '7\.3\.0 .*/    echo 'no version here'/" "$DEVAGENT_STUB_BIN/flake8"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qxF 'analyzer: flake8 (version unknown)' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}
+
+@test "a relative PATH entry runs the stamped flake8 after the cd (#1066)" {
+    local rel="$DEVAGENT_TMP/relpath"
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8 1 m.py 1 1 'E1 x'
+    mkdir -p "$rel/bin"
+    mv "$DEVAGENT_STUB_BIN/flake8" "$rel/bin/flake8"
+    # shellcheck disable=SC2016  # $1 is bash -c's own positional, expanded there
+    run bash -c 'cd "$1" && shift && exec env "$@"' _ "$rel" \
+        PATH="bin:$PATH" \
+        HOME="$HOME" \
+        DEVAGENT_ROOT="$DEVAGENT_ROOT" \
+        bash "$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    grep -qx 'analyzer: flake8 7.3.0' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}
+
+@test "a TERM during flake8 leaves a marked artifact (#1066)" {
+    local pidf="$DEVAGENT_TMP/scan.pid" an rc=0
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    _stub_flake8_body <<STUB
+echo "\$\$" > "$pidf.tmp"; mv "$pidf.tmp" "$pidf"
+exec sleep 60
+STUB
+    bash "$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh" "$TEST_PROJECT" Issue-1 \
+        > "$DEVAGENT_TMP/an.log" 2>&1 3>&- &
+    an=$!
+    for _ in $(seq 1 200); do [ ! -s "$pidf" ] || break; sleep 0.1; done
+    [ -s "$pidf" ] || { kill "$an"; cat "$DEVAGENT_TMP/an.log"; return 1; }
+    kill -TERM "$an"
+    wait "$an" || rc=$?
+    kill "$(cat "$pidf")" 2>/dev/null || true
+    [ "$rc" -ne 0 ]
+    [ "$(grep -c '^shellcheck: aborted (flake8)$' "$(_artifact)")" -eq 1 ]
+    _no_count_lines
+}
+
+@test "the scan's temp file is gone after a flake8 run and after a failed one (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/m.py"
+    export TMPDIR="$DEVAGENT_TMP/private-tmp"
+    mkdir -p "$TMPDIR"
+    _stub_flake8 1 m.py 1 1 'E1 x'
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+    [ -z "$(ls -A "$TMPDIR")" ]
+    _stub_flake8 2
+    run_shellcheck_analyzer
+    [ "$status" -eq 1 ]
+    grep -qx 'flake8: exit=2' "$(_artifact)"
+    [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "the real flake8 agrees with the analyzer's reading (#1066)" {
+    command -v flake8 || skip "no flake8 on PATH"
+    local nl=$'a\nb.py' long
+    printf 'def f():\n    return 1\n' > "$SOURCE_DIR/m.py"
+    printf 'def f():\n    return 1\nx = 1\n' > "$SOURCE_DIR/old.py"
+    _rebaseline
+    printf 'x = 1\n' >> "$SOURCE_DIR/m.py"
+    printf 'y = 2\n' >> "$SOURCE_DIR/old.py"
+    long="$(printf 'a%.0s' {1..86})"                     # with ` = 1`: 90 columns
+    printf '%s = 1\n%sa = 1\n' "$long" "$long" > "$SOURCE_DIR/wide.py"
+    _py_file 'a:1:2: b.py'; _py_file "$nl"; _py_file '-x.py'; _py_file "caf$E_ACUTE.py"
+    printf '[flake8]\ncount = true\nstatistics = true\nshow-source = true\nformat = pylint\n' > "$SOURCE_DIR/.flake8"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'flake8: exit=1' "$(_artifact)"
+    grep -qE '^analyzer: flake8 [0-9]' "$(_artifact)"
+    grep -q '^m\.py:3:1: E305 ' "$(_artifact)"
+    grep -q '^wide\.py:2:91: E501 ' "$(_artifact)"
+    grep -q '^a:1:2: b\.py:1:2: E225 ' "$(_artifact)"
+    grep -q '^-x\.py:1:2: E225 ' "$(_artifact)"
+    grep -q "^caf$E_ACUTE\\.py:1:2: E225 " "$(_artifact)"
+    grep -qF "\$'a\\nb.py':1:2: E225 " "$(_artifact)"
+    grep -qx 'total findings in scoped files: 7' "$(_artifact)"    # old.py's E305 is the seventh
+    grep -q '^NEW findings: 6 ' "$(_artifact)"
+    # A setting that hides the findings, and one that is not valid: both exit 1.
+    printf '[flake8]\nquiet = 1\n' > "$SOURCE_DIR/.flake8"
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'quiet'
+    printf '[flake8]\nmax-complexity = many\n' > "$SOURCE_DIR/.flake8"
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'Traceback'
+}
+
+@test "the docs name the legs, the optional flake8 and the not-run rule (#1066)" {
+    local f text phrase
+    for f in commands/analyze.md scripts/analyze-shellcheck.sh; do
+        text="$(sed 's/^#//' "$DEVAGENT_ROOT/$f" | tr -s '[:space:]' ' ')"
+        for phrase in 'SC2314' 'flake8' 'no extension' 'not found on PATH' 'output unreadable'; do
+            [[ "$text" == *"$phrase"* ]] || { echo "$f lacks: $phrase"; return 1; }
+        done
+    done
+    for f in docs/configuration.md templates/config.toml.skel; do
+        text="$(tr -s '#[:space:]' ' ' < "$DEVAGENT_ROOT/$f")"
+        [[ "$text" == *'flake8 is optional'* ]] || { echo "$f does not say that flake8 is optional"; return 1; }
+    done
+}

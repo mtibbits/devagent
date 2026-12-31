@@ -9590,6 +9590,11 @@ list, and anything under the analyzer's own build dirs (`build_dir`, its
   JSON output, so neither the locale nor a file's name can hide a finding, and a scan
   whose output is unreadable or names a missing file is a failed one; its range diff
   ignores the user's git diff settings, `GIT_*` diff variables and `diff` attributes (#695).
+  Since #1066 the scope also takes a file with no extension whose shebang names `sh`,
+  `bash` or `bats`, and two more legs run: SC2314 over the `*.bats` files, and flake8 over
+  the `*.py` files. One `NEW findings:` line, written after every leg has finished, counts
+  them all. A leg that did not run says so and does not fail the step; one that failed
+  makes the whole scan a failed one, with no counts.
 - **`none`** — the step self-marks `[-]` with a logged reason (projects with
   no analyzable source, e.g. docs-only repos).
 

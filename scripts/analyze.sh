@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # scripts/analyze.sh — step 13. Dispatches the project's analyzer family per
 # the optional `analyze` config key (#55): cmake (default — static then
-# sanitizers per spec §6.3), shellcheck (diff-scoped bash analysis; untracked
-# shell files whole, #591), or none
+# sanitizers per spec §6.3), shellcheck (diff-scoped analysis of shell files, those with
+# no extension included, of SC2314 in *.bats, and of *.py with flake8 when it is on PATH
+# (#1066); untracked files whole, #591), or none
 # (self-marks the step [-] with a logged reason — the acceptance criterion is
 # that a non-C project never needs a manual skip).
 # No sub-step tracking in the checklist (spec §18).
@@ -59,6 +60,28 @@ self_num="$(checklist_step_num_by_name "$issue_dir/checklist.md" analyze)" || di
 mode="$(config_analyze_family "$project")" \
     || die "cannot read the analyze key of [project.$project] in $(config_path) (legal: cmake | shellcheck | none)"
 
+# _shellcheck_legs - print the log line's `legs:` clause, from the artifact the family has
+# just written: the newest one, because a run can cross midnight (#1066). Nothing when there
+# is no artifact, or one that names no legs. It only words the log, so it never fails.
+_shellcheck_legs() {
+    local art="" f line sc="" sc2314="" fl=""
+    for f in "$issue_dir"/analysis/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-shellcheck.txt; do
+        [ ! -f "$f" ] || art="$f"
+    done
+    [ -r "$art" ] || return 0
+    # The sections stand below the findings, so the last match is the section's own line.
+    while IFS= read -r line; do
+        case "$line" in
+            'shellcheck: '*) sc="${sc:-${line#shellcheck: }}" ;;
+            'sc2314: '*) sc2314="${line#sc2314: }" ;;
+            'flake8: '*) fl="${line#flake8: }" ;;
+        esac
+    done < "$art"
+    [ -n "$sc2314" ] && [ -n "$fl" ] || return 0
+    printf ' legs: shellcheck %s, sc2314 %s, flake8 %s;' \
+        "${sc:-not run (no shell file changed)}" "$sc2314" "$fl"
+}
+
 rc=0
 case "$mode" in
 cmake)
@@ -68,7 +91,7 @@ cmake)
     ;;
 shellcheck)
     "$DEVAGENT_ANALYZE_SHELLCHECK" "$project" "$issue_arg" || rc=$?
-    log_line="shellcheck (diff-scoped) complete; sanitizers skipped: none exist for bash (bats suite is the dynamic coverage)"
+    log_line="shellcheck (diff-scoped) complete;$(_shellcheck_legs) sanitizers skipped: none exist for bash (bats suite is the dynamic coverage)"
     ;;
 none)
     state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "analyze"

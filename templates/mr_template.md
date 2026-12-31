@@ -50,7 +50,8 @@
      ^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$
      take the column-0 analyzer: lines above scope: in shellcheck, all in static, and line 2 of
      asan/ubsan/tsan if it starts analyzer:, copied whole after platform:, one each:
-       analyzer: <tool> <version>   (or: analyzer: <tool> (version unknown))
+       analyzer: <tool> <version>   (or: analyzer: <tool> (version unknown),
+                                     or: analyzer: <tool> not run (<why>))
      platform: is the suite run, not the analyzer's. An omitted line warns, an
      unbacked or repeated one fails. -->
 suite: <bats-ok>/<bats-plan> bats, <pytest-passed> pytest @ <full head sha>

@@ -82,7 +82,10 @@ ship_as_draft    = false                       # open MRs as drafts
 analyze          = "none"                      # step-13 analyzer family; default when absent: cmake
                                                # legal: cmake | shellcheck | none; shellcheck needs
                                                # shellcheck on PATH, tested against
-                                               # shellcheck 0.9.0 or newer (commands/analyze.md)
+                                               # shellcheck 0.9.0 or newer (commands/analyze.md).
+                                               # It covers changed shell scripts, SC2314 in *.bats,
+                                               # and *.py with flake8. flake8 is optional: without
+                                               # it on PATH the artifact says Python was not linted
 suite_jobs       = 1                           # bats test files run N at a time, 1..2^63-1 (#593, #873)
                                                # needs GNU parallel on PATH; raise only after
                                                # auditing the suite at file granularity
