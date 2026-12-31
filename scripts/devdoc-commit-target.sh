@@ -95,7 +95,8 @@ _note() { printf '%s\0%s' "$2" "$3" | _rules note "$1" || exit 1; }
 # --- the repositories -------------------------------------------------------
 # TOPS: each repository that holds a devdoc_dir. COMMON: its git common dir, empty when git
 # cannot read it. OPEN: not every project there is switched off. PASSED: one may commit.
-# PROJ: its projects, as judge reads them (US between fields, RS after a row). SRC: the default branches, by source common dir.
+# PROJ: its projects, as judge reads them (US between fields, RS after a row). SRC: the
+# default branches, by source common dir.
 declare -A COMMON=() OPEN=() PASSED=() PROJ=() SRC=()
 TOPS=()
 trust_locate_host; policy=$TRUST_HOST
