@@ -223,3 +223,201 @@ LAYER:5: retired-shaped line outside the Retired section' ]
     [ "$status" -eq 1 ]
     [ "$(findings)" = "missing token: zzq Issue-21 (was on: $head ...)" ]
 }
+
+# --- promote-potholes.sh --check-curation ------------------------------------------
+
+mode()   { run --separate-stderr bash "$PP" "$TEST_PROJECT" --check-curation "$@"; }
+layer()  { seed_workflow_layer "$@"; }                    # rewrite the working-tree file
+sha()    { git -C "$DEVDOC_REPO" rev-parse HEAD; }
+refused() { [ "$status" -eq 2 ] && [ -z "$output" ] && [[ "$stderr" == *"--check-curation: $1"* ]]; }
+DROPPED='- own one and two (zzq Issue-11).'
+
+@test "an uncommitted edit is checked with no flags" {
+    devdoc_commit base
+    layer "$T1" "$T2" "$DROPPED" "$O3" "$O4"
+    mode --layer workflow
+    [ "$status" -eq 1 ]
+    [ "$(findings)" = "missing token: zzq Issue-12 (was on: $O2)" ]
+    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    mode --layer workflow
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"  6 2 4 -> 5 2 3  $H" ]]
+}
+
+@test "--base C^ --to C leaves a later drop out" {
+    devdoc_commit base
+    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    devdoc_commit curation
+    c="$(sha)"
+    layer "$T1" "$T2" "$MERGED" "$O3"
+    devdoc_commit drop
+    mode --layer workflow --base "$c^" --to "$c"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"  6 2 4 -> 5 2 3  $H" ]]
+    mode --layer workflow --base "$c^"
+    [ "$status" -eq 1 ]
+    [ "$(findings)" = "missing token: zzq Issue-14 (was on: $O4)" ]
+}
+
+@test "an unchanged file says so" {
+    devdoc_commit base
+    mode --layer workflow
+    [ "$status" -eq 0 ]
+    [ "$output" = 'no change between HEAD and the working tree' ]
+    mode --layer workflow --base HEAD --to HEAD
+    [ "$status" -eq 0 ]
+    [ "$output" = 'no change between HEAD and HEAD' ]
+}
+
+@test "a value that is no commit exits 2 and never reaches git show" {
+    devdoc_commit base
+    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    log="$DEVAGENT_TMP/git.log"
+    DEVAGENT_GIT="$(devdoc_git_logging_wrapper "$log")"
+    export DEVAGENT_GIT
+    mode --layer workflow
+    [ "$status" -eq 0 ]
+    [ "$(awk -F'\t' '$1 == "show"' "$log" | wc -l)" -eq 1 ]      # control: a good call is logged
+    for v in -x nosuchrev '^HEAD'; do
+        for flag in --base --to; do
+            : > "$log"
+            mode --layer workflow "$flag" "$v"
+            refused "$flag '$v' is not a commit in $DEVDOC_REPO (this check needs git 2.30 or later)"
+            [ "$(grep -cF -- "rev-parse --verify --end-of-options $v^{commit}" "$log")" -eq 1 ]
+            [ "$(awk -F'\t' '$1 == "show"' "$log" | wc -l)" -eq 0 ]
+        done
+    done
+}
+
+@test "usage errors exit 2" {
+    devdoc_commit base
+    for args in '--nope' 'stray' '--base' '--to' '--base=HEAD'; do
+        mode --layer workflow "$args"
+        [ "$status" -eq 2 ]
+        [[ "$stderr" == *'promote-potholes.sh <project> --check-curation --layer project|workflow [--base <rev>] [--to <rev>]'* ]]
+    done
+    for flag in --base --to; do
+        mode --layer workflow "$flag" ''
+        [ "$status" -eq 2 ]
+        [[ "$stderr" == *"usage: "* ]]
+    done
+}
+
+@test "layer refusals are _layer_target's" {
+    devdoc_commit base
+    mode
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"--check-curation: --layer project|workflow is REQUIRED"* ]]
+    mode --base HEAD --layer
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"--check-curation: --layer project|workflow is REQUIRED"* ]]
+    mode --layer nope
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"--check-curation: unknown layer 'nope' (project|workflow)"* ]]
+    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow
+    mode --layer workflow
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"--check-curation: --layer workflow, but no workflow register is configured"* ]]
+}
+
+@test "a file git cannot give exits 2: never committed, or not at that revision" {
+    first="$(sha)"
+    rel=templates/potholes.md
+    mode --layer workflow
+    refused "$rel is not in the last commit, so there is nothing to compare it with: commit it first"
+    devdoc_commit base
+    mode --layer workflow --base "$first"
+    refused "$rel does not exist at --base $first: pass a later --base"
+    mode --layer workflow --to "$first"
+    refused "$rel does not exist at --to $first"
+}
+
+@test "a layer gone from the working tree exits 2" {
+    devdoc_commit base
+    rm "$WF"
+    mode --layer workflow
+    refused "$WF cannot be read in the working tree"
+    git -C "$DEVDOC_REPO" rm -q templates/potholes.md
+    [ ! -d "$DEVDOC_REPO/templates" ]                    # git removes the emptied directory
+    mode --layer workflow
+    refused "$WF's directory does not exist in the working tree"
+}
+
+@test "a layer outside any repository exits 2" {
+    mkdir "$DEVAGENT_TMP/plain"
+    cp "$WF" "$DEVAGENT_TMP/plain/potholes.md"
+    export TEMPLATE_PATHS_OVERRIDE_potholes_workflow="$DEVAGENT_TMP/plain/potholes.md"
+    mode --layer workflow
+    refused "$DEVAGENT_TMP/plain/potholes.md is not inside a git repo"
+}
+
+@test "a symlinked layer exits 2, in the working tree and at a revision" {
+    mv "$WF" "$DEVDOC_REPO/real.md"
+    ln -s ../real.md "$WF"
+    devdoc_commit link
+    mode --layer workflow
+    refused "workflow register $WF is a symlink"
+    rm "$WF"
+    layer "$T1"
+    mode --layer workflow
+    refused "templates/potholes.md is not a regular file at --base HEAD"
+    devdoc_commit file
+    mode --layer workflow --to HEAD^
+    refused "templates/potholes.md is not a regular file at --to HEAD^"
+}
+
+@test "the mode writes nothing" {
+    devdoc_commit base
+    bash "$PP" "$TEST_PROJECT" "$ID" --add --layer workflow "${H#'## '}" "- a neutral line ($TEST_PROJECT Issue-1)."
+    devdoc_commit staged
+    mkdir "$WF.lock" "$DEVAGENT_TMP/tmp"
+    state() {
+        sha256sum "$WF" "$ID/potholes-promotion.md" "$DEVDOC_REPO/.git/index"
+        GIT_OPTIONAL_LOCKS=0 git -C "$DEVDOC_REPO" status --porcelain
+        sha
+    }
+    # <status> <text of the output or the refusal> <flag>...
+    unchanged() {
+        local want="$1" text="$2" before; shift 2
+        touch -d '2001-01-01 00:00:00' "$WF"             # stat-dirty: a refreshed index would differ
+        before="$(state)"
+        TMPDIR="$DEVAGENT_TMP/tmp" mode --layer workflow "$@"
+        [ "$status" -eq "$want" ] || return 1
+        [[ "$output$stderr" == *"$text"* ]] || return 1
+        [ "$(state)" = "$before" ] || return 1
+        [ -z "$(ls -A "$DEVAGENT_TMP/tmp")" ]
+    }
+    unchanged 2 "--base 'nosuchrev' is not a commit" --base nosuchrev
+    layer "$T1" "$T2" "$MERGED" "$O3" "$O4"
+    unchanged 0 "  6 2 4 -> 5 2 3  $H"
+    layer "$T1" "$T2" "$DROPPED" "$O3" "$O4"
+    unchanged 1 'missing token: zzq Issue-12'
+}
+
+@test "the project layer is checked in the bare form" {
+    seed_project_layer '- another project line (Issue-12).'
+    sed -i 's/another project line (Issue-12)/another project line (Issue-13)/' "$PROJ_REG"
+    mode --layer project
+    [ "$status" -eq 1 ]
+    [ "$(findings)" = 'missing token: Issue-12 (was on: - another project line (Issue-12).)' ]
+}
+
+@test "a contract break names the layer file, not a temp copy" {
+    devdoc_commit base
+    layer "$T1" "$T2" "$O1" "$O2" "$O3" "$O4" '## Next'
+    mode --layer workflow
+    [ "$status" -eq 1 ]
+    [ "$(findings)" = "$WF:10: bullet immediately before a ## heading" ]
+    devdoc_commit broken
+    mode --layer workflow --base HEAD^ --to HEAD
+    [ "$status" -eq 1 ]
+    [ "$(findings)" = "$WF at HEAD:10: bullet immediately before a ## heading" ]
+}
+
+@test "the header and usage list the mode" {
+    line='<project> --check-curation --layer project|workflow [--base <rev>] [--to <rev>]'
+    sed '/^set -euo/q' "$PP" | grep -qF -- "$line"
+    run bash "$PP"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"promote-potholes.sh $line"* ]]
+}

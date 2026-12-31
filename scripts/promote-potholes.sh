@@ -20,6 +20,9 @@
 #   <project> <issue-dir> --apply                              drain + commit
 #   <project> <issue-dir> --check                              claim vs union
 #   <project> --list-pending                                   undrained backlog
+#   <project> --check-curation --layer project|workflow [--base <rev>] [--to <rev>]
+#       did a hand edit of the layer file lose anything (#912)? Read-only: --to
+#       (default the working tree) against --base (default HEAD).
 #
 # Grammar (#612, scripts/lib/potholes.sh): every line ends `(<tok>[; <tok>]*).`,
 # each token in its layer's form; retire rewrites a line as `- [<section>] <text>
@@ -34,6 +37,8 @@
 #       holding devdoc_dir, lock held, or any failed op VALIDATION — stale,
 #       multi-hit, old+new both present, a rail — with the op and line quoted).
 #       Callers treat 3 as a warn, 1 as a die.
+#       --check-curation never exits 3; its 2 also means a revision or a layer
+#       file it cannot read.
 #
 # The --check CLAIM predicate, in one sentence: a `lessonslearned:` log entry
 # whose machine field says `register: N staged`, or whose text (the free-form
@@ -62,7 +67,8 @@ usage() {
        promote-potholes.sh <project> <issue-dir> --retire --layer project|workflow <old-line> <mechanism>
        promote-potholes.sh <project> <issue-dir> --amend  --layer project|workflow <old-line> <new-line>
        promote-potholes.sh <project> <issue-dir> --drop <op-number>   |  --apply  |  --check
-       promote-potholes.sh <project> --list-pending" >&2
+       promote-potholes.sh <project> --list-pending
+       promote-potholes.sh <project> --check-curation --layer project|workflow [--base <rev>] [--to <rev>]" >&2
     exit 2
 }
 
@@ -126,6 +132,69 @@ if [ "${1:-}" = "--list-pending" ]; then
     done
     [ "$found" -eq 1 ] || echo "no pending pothole promotions for $project"
     exit 0
+fi
+
+# --check-curation needs no issue: a curation is an edit outside one (#912). The file's path
+# in the repository is worked out in the working tree, for `--base A --to B` as well.
+if [ "${1:-}" = "--check-curation" ]; then
+    MODE="$1"; shift
+    cc_layer="" cc_base="" cc_to=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --layer) cc_layer="${2:-}" ;;                            # empty: _layer_target refuses it
+            --base)  cc_base="${2:-}"; [ -n "$cc_base" ] || usage ;;
+            --to)    cc_to="${2:-}";   [ -n "$cc_to" ] || usage ;;
+            *) usage ;;
+        esac
+        shift; [ "$#" -eq 0 ] || shift
+    done
+    _cc_stop() { warn "$MODE: $1"; exit 2; }
+    # _cc_commit <flag> <rev> — SETTER: fills $cc_sha. The hex test is for `^HEAD`, which
+    # rev-parse --verify accepts and prints as `^<sha>`.
+    _cc_commit() {
+        cc_sha="$(devdoc_git_ro -C "$cc_repo" rev-parse --verify --end-of-options "$2^{commit}" 2>/dev/null)" || cc_sha=""
+        [[ "$cc_sha" =~ ^[0-9a-f]{40,64}$ ]] || _cc_stop "$1 '$2' is not a commit in $cc_repo (this check needs git 2.30 or later)"
+    }
+    # _cc_extract <flag> <rev> <sha> <file> — the layer file at that commit. A symlink there
+    # would give its link text, which holds no bullet, and every check would pass.
+    _cc_extract() {
+        local entry
+        entry="$(devdoc_git_ro -C "$cc_repo" ls-tree --full-tree "$3" -- "$cc_rel")" || _cc_stop "$cc_rel cannot be read at $1 $2"
+        case "$entry" in
+            "100644 "*|"100755 "*) ;;
+            "") [ "$1" = --base ] || _cc_stop "$cc_rel does not exist at $1 $2"
+                [ -n "$cc_base" ] || _cc_stop "$cc_rel is not in the last commit, so there is nothing to compare it with: commit it first"
+                _cc_stop "$cc_rel does not exist at --base $2: pass a later --base" ;;
+            *)  _cc_stop "$cc_rel is not a regular file at $1 $2" ;;
+        esac
+        devdoc_git_ro -C "$cc_repo" show "$3:$cc_rel" > "$4" || _cc_stop "$cc_rel cannot be read at $1 $2"
+    }
+
+    _resolve_layers
+    _layer_target "$cc_layer"
+    [ -d "$(dirname -- "$TARGET")" ] || _cc_stop "$TARGET's directory does not exist in the working tree"
+    [ ! -L "$TARGET" ] || _cc_stop "$cc_layer register $TARGET is a symlink"
+    { cc_repo="$(devdoc_repo_top "$TARGET")" && cc_rel="$(devdoc_rel "$cc_repo" "$TARGET")"; } \
+        || _cc_stop "$TARGET is not inside a git repo"
+    cc_from="${cc_base:-HEAD}"
+    _cc_commit --base "$cc_from"; cc_from_sha="$cc_sha"              # both, before any file is read
+    [ -z "$cc_to" ] || _cc_commit --to "$cc_to"
+
+    cc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/potholes.XXXXXX")" || _cc_stop "cannot create a temp directory"
+    trap 'rm -rf -- "$cc_tmp"' EXIT
+    _cc_extract --base "$cc_from" "$cc_from_sha" "$cc_tmp/base"
+    if [ -n "$cc_to" ]; then
+        _cc_extract --to "$cc_to" "$cc_sha" "$cc_tmp/to"
+    else
+        { [ -f "$TARGET" ] && cp -- "$TARGET" "$cc_tmp/to"; } || _cc_stop "$TARGET cannot be read in the working tree"
+    fi
+    if cmp -s "$cc_tmp/base" "$cc_tmp/to"; then
+        echo "no change between $cc_from and ${cc_to:-the working tree}"
+        exit 0
+    fi
+    cc_rc=0
+    potholes_curation_check "$cc_layer" "$cc_tmp/base" "$cc_tmp/to" "$seed" "$TARGET${cc_to:+ at $cc_to}" || cc_rc=$?
+    exit "$cc_rc"
 fi
 
 issue_dir="${1:-}"; [ -n "$issue_dir" ] || usage
