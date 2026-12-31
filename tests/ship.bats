@@ -126,6 +126,54 @@ EOF
     [ "$status" -ne 0 ]
 }
 
+# _dep_with_pr <shell>: Issue-1 depends on Issue-99, whose PR is recorded; `gh pr view`
+# (the real code backend's mr-state read) runs <shell>, and `gh pr create` opens pull/77.
+_dep_with_pr() {
+    DEVAGENT_STATE_DIR="$HOME/.claude/devagent/state" \
+        "$DEVAGENT_ROOT/scripts/depends.sh" --project "$TEST_PROJECT" Issue-1 on Issue-99
+    devagent_state_set "$(_state_file)" context.Issue-99.mr_url "https://github.com/acme/testproj/pull/99"
+    cat > "$DEVAGENT_STUB_BIN/gh" <<EOF
+#!/usr/bin/env bash
+echo "gh \$*" >> "$DEVAGENT_STUB_LOG"
+case "\$1 \$2" in
+  "pr view") $1 ;;
+  "pr create") printf '%s' "https://github.com/acme/testproj/pull/77" ;;
+esac
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/gh"
+}
+
+@test "#828 --strict-deps ships when the dependency's PR is merged" {
+    _dep_with_pr 'echo MERGED'
+    run "$DEVAGENT_ROOT/scripts/ship.sh" --strict-deps "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *unsatisfied* ]]
+    devagent_assert_logged "gh pr view https://github.com/acme/testproj/pull/99"
+    devagent_assert_logged "gh pr create --repo acme/testproj"
+}
+
+@test "#828 a dependency read that times out warns and ship goes on" {
+    _dep_with_pr 'exec sleep 600'
+    export DEVAGENT_MERGEMR_READ_SECS=1
+    _guarded_ship
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: Issue-1: unsatisfied dependencies: Issue-99 (could not read Issue-99 PR state: timed out after 1s)"* ]]
+    devagent_assert_logged "gh pr create --repo acme/testproj"
+}
+
+# The read answers MERGED after the interrupt, so a ship that went on would push.
+@test "#828 Ctrl-C during a dependency read stops ship before the push" {
+    _dep_with_pr ": > '$DEVAGENT_TMP/reading'; sleep 2; echo MERGED"
+    export DEVAGENT_MERGEMR_READ_SECS=5
+    _sigint_ship "$DEVAGENT_TMP/reading"
+    [ "$INT_RC" = -2 ] || [ "$INT_RC" = 130 ]
+    devagent_refute_logged "git push"
+    devagent_refute_logged "gh pr create"
+    run grep -F 'pull/77' "$(_state_file)"
+    [ "$status" -eq 1 ]
+}
+
 @test "ship.sh fork_only targets the fork and skips upstream transition" {
     # Enable fork_only on the test project.
     devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.fork_only" true

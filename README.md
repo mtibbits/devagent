@@ -628,7 +628,7 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (
 | `state-list`   | `<repo>`                                        | `<id>\t<class>` lines (optional; read by `wbs update`; absent = exit 78, or 2 for an unknown verb) |
 | `issue-list`   | `<repo>`                                        | one JSON record per issue (optional; read by `wbs init --from-tracker` and `--merge`; absent = exit 78, or 2) |
 | `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`, and by `pull` under a trust policy, which refuses with exit 9 without it; absent = exit 78, or 2) |
-| `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` and `depends check` for a dependency; absent = exit 78, or 2) |
+| `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr`, `ship` and `depends check` for a dependency; absent = exit 78, or 2) |
 | `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`, which exit 10 when no record is a `created` one; absent = exit 78, or 2; spec §9.3.1) |
 | `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |
 | `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
@@ -649,7 +649,7 @@ Every code backend MUST implement `push-branch`, `create-mr`, `mr-state`,
 | `mr-state`    | `<mr-url>`                                                    | `open|merged|closed|draft` |
 | `mr-comments` | `<mr-url>`                                                    | markdown to stdout     |
 | `merge-mr`    | `<mr-url> [--method squash|merge|rebase] [--match-head-commit <sha>] [--subject <s>] [--body <b>]`, or `<mr-url> --disable-auto` | exit 0 |
-| `issue-mrs`   | `<repo> <id>...`                                              | `issue`/`mr` lines per id (optional; read by `wbs update`, `milestones`, `mergemr` and `depends check`; absent = exit 78, or 2 for an unknown verb) |
+| `issue-mrs`   | `<repo> <id>...`                                              | `issue`/`mr` lines per id (optional; read by `wbs update`, `milestones`, `mergemr`, `ship` and `depends check`; absent = exit 78, or 2 for an unknown verb) |
 | `mr-checks`   | `<mr-url>`                                                    | `state`, `head` and one line per CI check, a `pass` line ending in its conclusion (optional; read by `next` and `mergetoall`, #782; conclusion #1097) |
 | `mr-view`     | `<mr-url>`                                                    | the `mr-checks` lines plus the merge facts (optional; read by `mergemr`, #885) |
 | `mr-behind`   | `<mr-url> <base-branch> <head-sha>`                           | `behind`, how many base commits the head lacks, and the base's tip (optional; GitHub only; read by `mergemr`, #1077) |
