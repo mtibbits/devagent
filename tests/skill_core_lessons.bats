@@ -63,3 +63,7 @@ setup() {
 @test "the skill says merging makes no room over the ceiling (#1359)" {
   tr -s ' \n' ' ' < "$SKILL/SKILL.md" | grep -qF 'Merging (7b) does not make room in a layer that is over its size ceiling: only a curation, done outside this issue, does. Record the lesson now all the same.'
 }
+
+@test "the skill names --check-curation beside the cap sentence (#912)" {
+  tr -s ' \n' ' ' < "$SKILL/SKILL.md" | grep -qF 'Record the lesson now all the same. A curation outside the session (a committed devdoc edit) is checked with `promote-potholes.sh <project> --check-curation --layer <layer>` before it is committed.'
+}

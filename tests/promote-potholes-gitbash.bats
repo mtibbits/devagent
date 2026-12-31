@@ -26,3 +26,18 @@ teardown() { devagent_test_teardown; }
     [ "$(git -C "$DEVDOC_REPO" show --name-only --format= HEAD)" = testproj/templates/potholes.md ]
     [ -z "$(git -C "$DEVDOC_REPO" status --porcelain -- testproj/templates)" ]
 }
+
+@test "#912 --check-curation reads both sides through git's path" {
+    seed_project_layer '- a curated line (Issue-12).'
+    alt="$DEVDOC_REPO/TESTPROJ"
+    [ -d "$alt" ] || alt="$DEVDOC_DIR"                  # a case-sensitive filesystem: the typed case is the real one
+    export TEMPLATE_PATHS_OVERRIDE_potholes="$alt/templates/potholes.md"
+    printf '%s\n' "$(sed 's/ (Issue-12)/ (Issue-13)/' "$PROJ_REG")" > "$PROJ_REG"
+    devdoc_commit drop
+    run bash "$PP" "$TEST_PROJECT" --check-curation --layer project --base HEAD^ --to HEAD
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"missing token: Issue-12 (was on: - a curated line (Issue-12).)"* ]]
+    run bash "$PP" "$TEST_PROJECT" --check-curation --layer project --base HEAD
+    [ "$status" -eq 0 ]
+    [ "$output" = 'no change between HEAD and the working tree' ]
+}

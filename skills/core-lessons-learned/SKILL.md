@@ -198,7 +198,10 @@ step claim something untrue.
    (`POTHOLES_SECTION_CAP` in `scripts/lib/potholes.sh`; the warning prints the
    count and the cap) — consolidate (7b) first. Merging (7b) does not make room
    in a layer that is over its size ceiling: only a curation, done outside this
-   issue, does. Record the lesson now all the same. The script refuses a
+   issue, does. Record the lesson now all the same. A curation outside the
+   session (a committed devdoc edit) is checked with
+   `promote-potholes.sh <project> --check-curation --layer <layer>` before it
+   is committed. The script refuses a
    missing/unknown layer, a wrong token form, an unknown or Retired section, a
    multi-line value, a heading or Retired-region target, a multi-hit target, a
    second op on a line another staged op already names (one op per line — the
