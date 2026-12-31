@@ -112,7 +112,38 @@ worktree_stamp "$tree_dir" \
 mkdir -p "$issue_dir/analysis"
 out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
 
-# Scope: shell files changed baseline→working tree. --diff-filter=d drops
+# _scope_kind <name> - a setter, never $( … ): scope_kind is `shell`, `python` or empty.
+# One rule for BOTH scope producers — the diff and the untracked enumeration below
+# (#591): a kind of file added to one and not the other would put a tracked file of that
+# kind in scope while an untracked one silently stayed out.
+# A file with no extension (no dot after the first character of its name) is shell when
+# its first line is a `#!` for sh, bash or bats, itself or through env (#1066). A symlink
+# is not read: git diffs a link as its target's path, so it has no lines of its own, and
+# the target is scoped under its own name. A file that cannot be opened is named in the
+# artifact. The status of `read` says nothing: it is 1 for an empty file too.
+shebang_re='^#![[:space:]]*(([^[:space:]]*/)?env[[:space:]]+((-[^[:space:]]+|[^[:space:]=/]+=[^[:space:]]*)[[:space:]]+)*)?([^[:space:]=]*/)?(sh|bash|bats)([[:space:]]|$)'
+unread_files=()
+_scope_kind() {
+    local line="" LC_ALL=C      # C: a byte that is no UTF-8 must not stop the match (#600)
+    scope_kind=""
+    case "$1" in
+        *.sh|*.bats|*.bash) scope_kind=shell; return 0 ;;
+        *.py) scope_kind=python; return 0 ;;
+    esac
+    case "${1##*/}" in ?*.*) return 0 ;; esac
+    [ ! -L "$tree_dir/$1" ] || return 0
+    # Not `if ! { … } < file`: bash does not invert the status of a group whose
+    # redirection failed (measured on 5.2).
+    if { IFS= read -r -n 256 line || true; } 2>/dev/null < "$tree_dir/$1"; then
+        if [[ "$line" =~ $shebang_re ]]; then scope_kind=shell; fi
+    else
+        unread_files+=("$1")
+        warn "analyze-shellcheck: cannot read '$1', so its first line cannot say whether it is a shell script; it is not scanned"
+    fi
+}
+
+# Scope: shell and Python files changed baseline→working tree, sorted by _scope_kind
+# from the full list, because no pathspec can match a first line. --diff-filter=d drops
 # deletions (shellcheck on a missing path is a hard exit-2); the -f filter is
 # belt-and-braces for rename halves and races.
 #
@@ -121,28 +152,26 @@ out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
 # in the shellcheck family devagent itself runs). `< <(...)` hides that status, so it is
 # read with `wait "$!"`. Plain `git diff` (no --exit-code) exits non-zero only on
 # ERROR, never merely because diffs exist, so `|| die` fires on exactly the
-# bad-ref case; an empty result (no shell files changed) falls through to the
+# bad-ref case; an empty result (no file of either kind changed) falls through to the
 # legitimate empty-scope path below.
-# One pathspec for BOTH scope producers — this diff and the untracked enumeration
-# below (#591): a suffix added to one call and not the other would put a tracked
-# file of that kind in scope while an untracked one silently stayed out.
 # -z on both as well (#695): without it git quotes a name that holds a non-ASCII
 # byte, a quote, a backslash or a tab, and the quoted form fails the -f test and
 # vanishes from scope.
-shell_pathspec=('*.sh' '*.bats' '*.bash')
 mapfile -d '' -t diff_list < <(worktree_git "$tree_dir" diff --name-only -z \
-                                   --diff-filter=d "$baseline" -- "${shell_pathspec[@]}")
+                                   --diff-filter=d "$baseline" --)
 wait "$!" \
     || die "git diff against baseline '$baseline' failed (unresolvable ref? — no analysis performed; step 13 left unmarked, fix the baseline and re-run)"
-files=()
+files=() py_files=()
 for f in "${diff_list[@]}"; do
-    if [ -f "$tree_dir/$f" ]; then files+=("$f"); fi
+    [ -f "$tree_dir/$f" ] || continue
+    _scope_kind "$f"
+    case "$scope_kind" in shell) files+=("$f") ;; python) py_files+=("$f") ;; esac
 done
 
 # #591: `git diff` lists TRACKED changes only, so a brand-new *.sh that was never
 # `git add`-ed produced no hunks — it never entered scope and every warning in it
 # counted as pre-existing, the vacuous pass in exactly the least-reviewed file of
-# the branch. Enumerate the untracked, non-ignored shell files too. READ-ONLY: no
+# the branch. Enumerate the untracked, non-ignored files too. READ-ONLY: no
 # `git add`, no `git add -N`, no temp commit (staging is step 12's job).
 # --exclude-standard honours .gitignore / .git/info/exclude / core.excludesFile as
 # `git status` does, so ignored build output stays out; --full-name keeps the paths
@@ -152,17 +181,27 @@ done
 # record-scope.sh:66 / io.sh:76 / born-red.sh:92 run this idiom with `|| true`,
 # deliberately NOT copied.
 mapfile -d '' -t untracked_list < <(worktree_git "$tree_dir" ls-files --others -z \
-                                        --exclude-standard --full-name -- "${shell_pathspec[@]}")
+                                        --exclude-standard --full-name --)
 wait "$!" \
     || die "git ls-files in '$tree_dir' failed (no untracked enumeration performed; step 13 left unmarked, fix the repo state and re-run)"
-untracked=()
+untracked=() py_untracked=()
 declare -A is_untracked=()
 for f in "${untracked_list[@]}"; do
     [ -f "$tree_dir/$f" ] || continue
-    untracked+=("$f")
+    _scope_kind "$f"
+    case "$scope_kind" in
+        shell) untracked+=("$f") ;;
+        python) py_untracked+=("$f") ;;
+        *) continue ;;
+    esac
     is_untracked["$f"]=1
 done
 files+=("${untracked[@]}")
+py_files+=("${py_untracked[@]}")
+bats_files=()
+for f in "${files[@]}"; do
+    case "$f" in *.bats) bats_files+=("$f") ;; esac
+done
 
 # #692: from here on the artifact exists, so a death has to leave its mark in it. The
 # stage names what was running; it is empty when nothing is owed: a finished scan, or a
@@ -216,8 +255,16 @@ _shown() {
     fi
 } > "$out"
 
+# _unread_line - name the files _scope_kind could not open; nothing when there is none.
+_unread_line() {
+    [ "${#unread_files[@]}" -gt 0 ] || return 0
+    printf 'not read (no extension, first line unreadable):'
+    for f in "${unread_files[@]}"; do _shown "$f"; printf ' %s' "$shown"; done
+    echo
+}
+
 if [ "${#files[@]}" -eq 0 ]; then
-    echo "NEW findings: 0 (empty scope)" >> "$out"
+    { echo "NEW findings: 0 (empty scope)"; _unread_line; } >> "$out"
     _scan_recorded
     exit 0
 fi
@@ -421,6 +468,7 @@ counts="$(
         printf '%s\n' "${new_hits[@]}"
         echo "-- review before the commit gate"
     fi
+    _unread_line
 )"
 printf '%s\n' "$counts" >> "$out"
 _scan_recorded

@@ -1181,3 +1181,101 @@ _swapped_functions() {
         done
     done
 }
+
+# ---- #1066: extensionless shell scripts, SC2314 in bats files, flake8 over Python ----
+
+# _scoped: the names under scope:, sorted. They are printed before any scan runs.
+_scoped() { sed -n '/^scope:/,/^[^ ]/{/^  /s/^  //p;}' "$(_artifact)" | LC_ALL=C sort; }
+
+# _absent <basic regex>: no line of the artifact matches it. An unreadable artifact is not
+# an absence: grep's status has to be 1. It uses `run`, so call it last.
+_absent() {
+    run grep -c -- "$1" "$(_artifact)"
+    [ "$status" -eq 1 ]
+}
+
+@test "a committed change to an extensionless bash script is scoped and its finding is NEW (#1066)" {
+    printf '#!/usr/bin/env bash\necho one\n' > "$SOURCE_DIR/hook"
+    _rebaseline
+    printf 'cd /x\n' >> "$SOURCE_DIR/hook"
+    _commit_all
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'scope: 1 file(s)' "$(_artifact)"
+    grep -qx '  hook' "$(_artifact)"
+    grep -q '^hook:3:.*SC2164' "$(_artifact)"
+    grep -q '^NEW findings: 1 ' "$(_artifact)"
+}
+
+@test "an extensionless file is scoped by its shebang alone (#1066)" {
+    local name
+    printf '#!/bin/sh\necho a\n' > "$SOURCE_DIR/run"
+    printf '#!/usr/bin/env bats\n@test "t" { true; }\n' > "$SOURCE_DIR/suite"
+    printf '#!/bin/bash\necho a\n' > "$SOURCE_DIR/.profile"
+    printf '#!/usr/bin/env python3\nprint(1)\n' > "$SOURCE_DIR/pytool"
+    printf 'plain text\n' > "$SOURCE_DIR/notes"
+    printf '#!/bin/bash\necho a\n' > "$SOURCE_DIR/x.in"
+    ln -s run "$SOURCE_DIR/link"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'scope: 3 file(s)' "$(_artifact)"
+    [ "$(_scoped)" = "$(printf '%s\n' .profile run suite)" ]
+    for name in pytool notes 'x\.in' link; do _absent "$name"; done
+}
+
+@test "the shebang rule accepts and refuses the listed first lines (#1066)" {
+    local -a accept refuse
+    local i want=""
+    accept=(
+        '#!/usr/bin/env bash\n'
+        '#!/bin/sh\n'
+        '#!/bin/bash -e\n'
+        '#! /bin/sh\n'
+        '#!/usr/bin/env -S bash -e\n'
+        '#!/usr/bin/env -i A=1 bash\n'
+        '#!/usr/bin/env bats\n'
+        '#!/usr/local/bin/bats\n'
+        '#!bash\n'
+        '#!/bin/sh\r\n'
+        '#!/bin/sh'
+        '#!/bin/bash #\xff\n'
+        '#!/opt/\xff/bash\n'
+    )
+    refuse=(
+        '#!/usr/bin/env python3\n'
+        '#!/bin/dash\n'
+        '#!/usr/bin/fish\n'
+        '#!/bin/zsh\n'
+        '#!/usr/bin/env bashful\n'
+        '#!/opt/bash/python3\n'
+        '#!/usr/bin/env python3 bash\n'
+        '# /bin/sh\n'
+        ' #!/bin/sh\n'
+        ''
+        '#!/usr/bin/perl -w sh\n'
+        '#!/usr/bin/env FOO=/bin/sh python3\n'
+        'text\n#!/bin/sh\n'
+    )
+    for i in "${!accept[@]}"; do
+        printf '%b' "${accept[i]}" > "$SOURCE_DIR/$(printf 'yes%02d' "$i")"
+        want+="$(printf 'yes%02d' "$i")"$'\n'
+    done
+    for i in "${!refuse[@]}"; do
+        printf '%b' "${refuse[i]}" > "$SOURCE_DIR/$(printf 'no%02d' "$i")"
+    done
+    run_shellcheck_analyzer
+    [ -f "$(_artifact)" ]
+    diff <(printf '%s' "$want") <(_scoped)
+    _absent '^not read ('
+}
+
+@test "an extensionless file that cannot be read is named, not skipped in silence (#1066)" {
+    printf '#!/bin/sh\n' > "$SOURCE_DIR/locked"
+    chmod 000 "$SOURCE_DIR/locked"
+    [ ! -r "$SOURCE_DIR/locked" ] || skip "this user or filesystem reads a mode 000 file"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qxF 'not read (no extension, first line unreadable): locked' "$(_artifact)"
+    [[ "$output" == *"locked"* ]]
+    grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
+}
