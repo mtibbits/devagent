@@ -81,7 +81,7 @@ step-13 family (`skills/core-draft-mr/SKILL.md`, Checklist item 6). A finding
 line is, for
 
 - `shellcheck`: each line between `NEW findings: <N>` and
-  `-- review before the commit gate`;
+  `-- review before the commit gate`, and none when `<N>` is 0;
 - `static`: each table row under the heading that starts `## Novel Findings`,
   without the two header rows;
 - `asan` and `tsan`: each line that starts `SUMMARY: ` and names a sanitizer,

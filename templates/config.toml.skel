@@ -214,15 +214,17 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 #
 # analyze: step-13 analyzer family (#55). Absent or "" = "cmake" (cppcheck via
 # compile_commands.json + ASan/UBSan/TSan — the pre-#55 behavior). "shellcheck"
-# = diff-scoped shellcheck --severity=warning over changed *.sh/*.bats/*.bash (plus
-# untracked ones as whole files, #591); a finding is NEW only when its line is in
+# = diff-scoped shellcheck --severity=warning over changed *.sh/*.bats/*.bash and shell
+# scripts with no extension, SC2314 over *.bats, and flake8 over *.py (#1066), plus
+# untracked ones as whole files (#591); a finding is NEW only when its line is in
 # a changed hunk vs baseline — or anywhere in an untracked file — so
 # pre-existing repo noise never blocks; sanitizers are skipped (bats is the
 # dynamic coverage). "none" = step 13 self-marks [-] with a logged reason (no
 # manual skip needed). Any other value fails loud at analyze time.
 # "shellcheck" needs shellcheck on PATH (step 13 stops without it); tested
 # against shellcheck 0.9.0 or newer, not checked at run time — commands/analyze.md
-# says where the version is recorded.
+# says where the version is recorded. flake8 is optional: without it on PATH the artifact
+# says that Python was not linted.
 # analyze = "cmake"                      # cmake | shellcheck | none
 #
 # analyze_timeout: per-phase budget in SECONDS for the cmake analyze legs
