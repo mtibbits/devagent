@@ -363,3 +363,41 @@ seed_layers() {   # workflow + project layer files with a shared heading and one
   grep -qF '**Standard**' <<<"$flat"
   grep -qF 'A claim with no citation is Blocking.' <<<"$flat"
 }
+
+@test "template: redteam_post states the rules for an edit (#1374)" {
+  local f="${DEVAGENT_REPO_ROOT}/templates/redteam_post.md" flat t
+  flat="$(tr -s '[:space:]' ' ' < "$f")"
+  for t in "a comment, or an edit of an issue's body" \
+           'Read all of the output of `diff -a --strip-trailing-cr <base> <new>`' \
+           "The tier counts those lines, not the file's" \
+           'an edit that only removes 21 lines is Standard' \
+           'Findings cover the added, changed and removed lines.' \
+           'A line that the edit leaves alone is not a finding.' \
+           'A claim with no citation in an added or changed line is Blocking.' \
+           'For a removed line, say what the issue loses.'; do
+    grep -qF -- "$t" <<<"$flat" || { echo "missing: $t" >&2; false; }
+  done
+  # read before the checks it changes
+  [ "$(grep -n "^## An edit of an issue's body\$" "$f" | cut -d: -f1)" -lt "$(grep -n '^## Light$' "$f" | cut -d: -f1)" ]
+}
+
+@test "template: redteam_post's line count, run as written (#1374)" {
+  local cmd b="$BATS_TEST_TMPDIR/the base.md" n="$BATS_TEST_TMPDIR/the new.md" flat t
+  flat="$(tr -s '[:space:]' ' ' < "${DEVAGENT_REPO_ROOT}/templates/redteam_post.md")"
+  # shellcheck disable=SC2016  # the backticks are the template's markdown
+  cmd="$(grep -oE '`diff [^`]*[|] grep -c [^`]*`' <<<"$flat" | tr -d '`')"
+  [ "$(grep -c . <<<"$cmd")" -eq 1 ] || { echo "cmd: $cmd" >&2; false; }
+  cmd="${cmd/<base>/\"\$1\"}"
+  cmd="${cmd/<new>/\"\$2\"}"
+  _lines() { [ "$(bash -c "$cmd" _ "$b" "$n")" = "$1" ] || { echo "want $1: $(bash -c "$cmd" _ "$b" "$n")" >&2; return 1; }; }
+  seq -f 'line %g' 1 40 > "$b"
+  sed '5,25d' "$b" > "$n"
+  _lines 21
+  sed '1,10s/line/row/' "$b" > "$n"
+  _lines 20
+  sed '1,11s/line/row/' "$b" > "$n"
+  _lines 22
+  # line endings alone are no change
+  while IFS= read -r t; do printf '%s\r\n' "$t"; done < "$b" > "$n"
+  _lines 0
+}

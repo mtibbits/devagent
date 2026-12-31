@@ -339,6 +339,7 @@ _census_prep() {
     [answer]=clear [checklist-advance]=clear [checklist-init]=clear [checklist-log]=clear
     [checklist-mark]=clear [checklist-round]=clear [checklist-stuck]=clear [checklist-unstuck]=clear
     [depends]=clear [hold]=clear [migrate-checklist-numbering]=clear [post]=clear
+    [post-draft]=clear
     [preship-deferred]=clear [preship-preflight]=clear [promote-potholes]=clear [pull]=clear
     [redraft]=clear [resume]=clear [review-wave]=clear [revise]=clear [switch]=clear
   )
@@ -357,6 +358,7 @@ _census_prep() {
     [depends]="--project wid Issue-8 on Issue-9" [hold]="wid Issue-8 --step scope --reason r --question-file $Q"
     [migrate-checklist-numbering]="--dry-run $E"
     [post]="wid Issue-8 --kind comment --target acme/widget#5 --file $Q --review $Q"
+    [post-draft]="wid Issue-8 --record post-draft-5"
     [preship-deferred]="wid Issue-8" [preship-preflight]="mode wid Issue-8 $E"
     [promote-potholes]="wid $E --check" [pull]="wid origin 8" [redraft]="wid Issue-8 --blob"
     [resume]="wid Issue-8" [review-wave]="wid Issue-8 mode" [revise]="wid --no-chain" [switch]="wid Issue-8"

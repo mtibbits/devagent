@@ -14,12 +14,6 @@ setup() {
   post_setup
 }
 
-# _is <status> <stdout>: the last run's exit and its whole stdout.
-_is() {
-  [ "$status" -eq "$1" ] || { echo "rc=$status, want $1; out: $output; err: $stderr" >&2; return 1; }
-  [ "$output" = "$2" ] || { echo "out: $output" >&2; echo "want: $2" >&2; return 1; }
-}
-
 # ---- the report (Task 3) --------------------------------------------------------
 
 @test "resume: the door" {
@@ -256,20 +250,14 @@ $(_ask_block 02)"
   done
 }
 
-@test "resume: another step's post and a held edit are left alone" {
+@test "resume: another step's post is left alone" {
   local before
   _held 01 names-hit 01
   sed -i 's/^Step:.*/Step:        draft/' "$D/posts/01-comment.state"
-  _held 02 names-hit 02
-  sed 's/^Kind:.*/Kind:        edit-body/' "$D/posts/02-comment.state" > "$D/posts/02-edit-body.state"
-  rm "$D"/posts/02-comment.*
-  _pq 02 02 recompose
-  sed -i 's|^posts/02-comment.md$|posts/02-edit-body.md|' "$D/questions/02-improve.md"
   before="$(_snap)"
   _resume
   _is 0 ""
-  [ "$stderr" = "post.sh: post 01 is held by step draft, not by improve; left alone
-post.sh: edit 02 is held; a body edit is left alone until #1374" ] || { echo "$stderr" >&2; false; }
+  [ "$stderr" = "post.sh: post 01 is held by step draft, not by improve; left alone" ] || { echo "$stderr" >&2; false; }
   [ "$(_snap)" = "$before" ]
   [ "$(_acted_n)" -eq 0 ]
 }
@@ -626,16 +614,6 @@ post.sh: post 02 has the same text under another review record, and goes on"* ]]
   post_send
   _is 1 "01 held names-hit"
   [[ "$stderr" != *--resume* ]]
-  # nor for an edit of the current step: --resume leaves edits alone
-  post_reset
-  post_edit_texts
-  _seed 01 held
-  printf '%-13s%s\n' Cause: names-hit Base-sha256: "$("$PG" hash "$BASE")" >> "$D/posts/01-comment.state"
-  sed 's/^Kind:.*/Kind:        edit-body/' "$D/posts/01-comment.state" > "$D/posts/01-edit-body.state"
-  rm "$D"/posts/01-comment.*
-  post_edit
-  _is 1 "01 held names-hit"
-  [[ "$stderr" == *"held with no question"* && "$stderr" != *--resume* ]] || { echo "$stderr" >&2; false; }
 }
 
 @test "resume: posted-by-hand closes an unowned post unsent" {

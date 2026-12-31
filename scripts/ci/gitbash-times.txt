@@ -57,7 +57,8 @@
 # run replaces it.
 # post.bats (#927, #967): PROVISIONAL, an estimate on the same rule (Linux 8.7 s, scaled by 248/65
 # and rounded up), not a run's `done:` line. The PR's own first green run replaces it.
-# #1331 added a test: the old row, 34, times 1.24, the ratio of its Linux times after and before.
+# #1331 added a test, and #1374 two: 81, the Git Bash seconds of PR #1401's green run, times 1.17
+# for each of #1374's, the ratio of the Linux times after and before it. Still PROVISIONAL.
 #
 # issue-github-edit.bats (#967): PROVISIONAL, an estimate on the same rule (Linux 25.3 s, scaled
 # by 248/65 and rounded up), not a run's done: line. The PR's own first green run replaces it.
@@ -131,7 +132,7 @@ matcher-only-guard.bats 9
 next-hold.bats 133
 notify-only.bats 101
 post-gate-names.bats 236
-post.bats 43
+post.bats 111
 pothole-pages-gitbash.bats 3
 preship-deferred.bats 220
 preship-evidence.bats 563

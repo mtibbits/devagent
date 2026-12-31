@@ -1070,7 +1070,7 @@ _ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1"
 }
 
 @test "redraft --held: a retire leaves a post's open question where it is" {
-  local before
+  local before edit
   _held_setup review
   _ask review
   sed -i 's|^analysis/2026-11-20-improve.md$|posts/01-comment.md|' "$D/questions/01-review.md"
@@ -1080,6 +1080,20 @@ _ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1"
   [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
   [ "$(sha256sum "$D/questions/01-review.md")" = "$before" ]
   grep -qE 'review: run 1 retired, not recorded: ' "$CK"
+  run ! grep -q 'set aside' "$CK"
+  # and a held edit's question, whose answer waits for --resume (#1374)
+  sed 's|^posts/01-comment.md$|posts/01-edit-body.md|' "$D/questions/01-review.md" > "$BATS_TEST_TMPDIR/edit.md"
+  mv "$BATS_TEST_TMPDIR/edit.md" "$D/questions/01-review.md"
+  _ans 01
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -qxF 'posts/01-edit-body.md' "$D/questions/01-review.md"
+  edit="$(sha256sum "$D/questions/01-review.md")"
+  _rd --dispatching review
+  printf 'the second report\n' > "$D/analysis/$TODAY-review-run1.md"
+  _commit
+  _rd --held review
+  [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+  [ "$(sha256sum "$D/questions/01-review.md")" = "$edit" ]
   run ! grep -q 'set aside' "$CK"
 }
 

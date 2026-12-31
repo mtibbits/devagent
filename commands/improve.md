@@ -37,7 +37,7 @@ from step 8 on it is the `run=` that `record` printed.
    block's first row not marked `[x]` or `[-]`. If not (an improve row already
    done, or an earlier row pending), halt and say which, before any dispatch.
 2. **Answer first.** Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/post.sh" <project> <issue> --resume`,
-   for a comment this step has held; first write again each post it reports
+   for a post this step has held; first write again each post it reports
    `closed superseded`. Then exit 0 goes on, any other as
    `skills/next/references/tracker-posts.md` says. Then
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> improve --blocking`.

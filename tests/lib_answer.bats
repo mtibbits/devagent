@@ -1005,9 +1005,9 @@ USAGE=(
   [ "$stderr" = "" ]
 }
 
-@test "door: a held comment's waiting answer is named on stderr" {
+@test "door: a held post's waiting answer is named on stderr" {
   local own="$D/questions/01-improve.md${TAB}a" kind
-  local line='answer-for-step.sh: question 02 is a held comment'"'"'s (posts/01-comment.md) and is answered; run post.sh toy Issue-7 --resume first'
+  local -A noun=([comment]=comment [edit-body]=edit)
   _answered improve 01 a
   # a step with no posts
   run --separate-stderr "$DOOR" toy Issue-7 improve --blocking
@@ -1021,8 +1021,8 @@ USAGE=(
     run --separate-stderr "$DOOR" toy Issue-7 improve --blocking
     [ "$status" -eq 0 ]
     [ "$output" = "$own" ]
-    # an edit's answer waits for #1374, so nothing names it
-    if [ "$kind" = comment ]; then [ "$stderr" = "$line" ]; else [ "$stderr" = "" ]; fi
+    [ "$stderr" = "answer-for-step.sh: question 02 is a held ${noun[$kind]}'s (posts/01-$kind.md) and is answered; run post.sh toy Issue-7 --resume first" ] \
+      || { echo "$kind: $stderr" >&2; false; }
   done
   _post_rec 02 posts/01-comment.md release
   # a post that is not held has nothing to resume

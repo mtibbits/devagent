@@ -1233,7 +1233,6 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
     'an edit that lands between the second read and the write is overwritten' \
     'an edit that changes only line endings' \
     'post.sh does not refresh the local `issue.md`' \
-    'a held edit until #1374' \
     'Two sessions that stage posts of different kinds in the same instant can share one `NN`' \
     '| `body-changed`, `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |'; do
     _has "$t" <<<"$gate"
