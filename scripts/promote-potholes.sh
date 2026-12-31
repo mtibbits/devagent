@@ -84,6 +84,34 @@ _op_count() {
     printf '%s\n' "${c:-0}"
 }
 
+# _resolve_layers — SETTER: fills $seed, $wf and $pr. Call it bare, never in `$(…)`: it die-exits.
+# Layer paths, resolved ONCE. seed always exists (plugin file); wf may be empty
+# (unconfigured) and either layer file may not exist yet (bootstrapped by --apply).
+_resolve_layers() {
+    seed="$(potholes_seed_path)"
+    [ -f "$seed" ] || die "promote-potholes: plugin seed missing at $seed"
+    _potholes_memo "$project"          # in THIS shell: one lookup for the whole run, and a failure dies here
+    wf="$_POTHOLES_MEMO_WF"
+    pr="$_POTHOLES_MEMO_PR"
+    [ -n "$pr" ] || die "promote-potholes: project register path unresolvable (devdoc_dir unset?) for '$project'"
+}
+
+MODE=""
+TARGET=""
+# _layer_target <layer> — SETTER: fills $TARGET with the ONE devdoc-resident file
+# that layer names. A setter, never `$(…)`-captured: it die-exits, and a
+# die-exiting resolver inside a command substitution is the Issue-120 shape
+# (the apply engine below is this file's first `set -e`-off context).
+_layer_target() {
+    case "$1" in
+        project)  TARGET="$pr" ;;
+        workflow) [ -n "$wf" ] || die "$MODE: --layer workflow, but no workflow register is configured ([paths] potholes_workflow, or [project.$project.paths] potholes_workflow) — configure it, or route this line to --layer project"
+                  TARGET="$wf" ;;
+        "")       die "$MODE: --layer project|workflow is REQUIRED (no default) — domain content → project; would fire on another project's issue → workflow" ;;
+        *)        die "$MODE: unknown layer '$1' (project|workflow)" ;;
+    esac
+}
+
 # --list-pending needs no issue.
 if [ "${1:-}" = "--list-pending" ]; then
     found=0
@@ -108,14 +136,7 @@ issue_id="$(basename "$issue_dir")"          # e.g. Issue-586; Issue-Fork-132 st
 issue_n="${issue_id#Issue-}"                 # Fork-132 stays Fork-132, never #132
 stage="$issue_dir/potholes-promotion.md"
 
-# Layer paths, resolved ONCE. seed always exists (plugin file); wf may be empty
-# (unconfigured) and either layer file may not exist yet (bootstrapped by --apply).
-seed="$(potholes_seed_path)"
-[ -f "$seed" ] || die "promote-potholes: plugin seed missing at $seed"
-_potholes_memo "$project"          # in THIS shell: one lookup for the whole run, and a failure dies here
-wf="$_POTHOLES_MEMO_WF"
-pr="$_POTHOLES_MEMO_PR"
-[ -n "$pr" ] || die "promote-potholes: project register path unresolvable (devdoc_dir unset?) for '$project'"
+_resolve_layers
 
 # _commit_devdoc_raw — the operator's flag, read RAW (no gate; DA_YES cannot
 # stand in for it).
@@ -125,21 +146,6 @@ _commit_devdoc_raw() { permission_value "$project" commit_devdoc; }   # #713: th
 # legitimately carry the project; the body may not).
 _body() { printf '%s' "$1" | sed -E "s/${POTHOLES_CITE_TAIL_RE}//"; }
 
-MODE=""
-TARGET=""
-# _layer_target <layer> — SETTER: fills $TARGET with the ONE devdoc-resident file
-# that layer names. A setter, never `$(…)`-captured: it die-exits, and a
-# die-exiting resolver inside a command substitution is the Issue-120 shape
-# (the apply engine below is this file's first `set -e`-off context).
-_layer_target() {
-    case "$1" in
-        project)  TARGET="$pr" ;;
-        workflow) [ -n "$wf" ] || die "$MODE: --layer workflow, but no workflow register is configured ([paths] potholes_workflow, or [project.$project.paths] potholes_workflow) — configure it, or route this line to --layer project"
-                  TARGET="$wf" ;;
-        "")       die "$MODE: --layer project|workflow is REQUIRED (no default) — domain content → project; would fire on another project's issue → workflow" ;;
-        *)        die "$MODE: unknown layer '$1' (project|workflow)" ;;
-    esac
-}
 # _normalise_own_token <layer> <line> — the own token in the config spelling:
 # split → map the case-insensitive match → join (no separator regex here).
 _normalise_own_token() {
