@@ -3,14 +3,15 @@
 
     judge <run dir> <repo dir>          the items of one repository and their holds
     names <run dir> <repo dir>...       the given names that match no item (4: a held one)
+    held <run dir> <repo dir>           the record of every held item there
     show <run dir> <repo dir> <i> <state> [<why>]     one item's record (a text on stdin)
     note <run dir> <why>                one note record (name, NUL, text on stdin)
     end <run dir> <list|commit>         the end record; exits with the result's status
 
 The run directory holds `items` and `holds` (the caller's names) and `log`, a copy of
-every record printed. A repo directory holds, from the script, `repo` (key=value),
+every record printed here. A repo directory holds, from the script, `repo` (key=value),
 `projects` (devdoc_dir, name, why, text), `status`, `errors` and `files` (git's output),
-and, from judge, `names`, `count`, `due`, `verdicts` and per item `scope.<i>`,
+and, from judge, `names`, `verdicts`, `due`, `held`, `unseen` and per item `scope.<i>`,
 `specs.<i>`, `subject.<i>`, `units.<i>` and `tracked.<i>`. Lists are NUL-terminated
 bytes, because a path may hold anything else and Windows rewrites arguments. judge runs
 with the repository's top as its working directory, a folder other sessions write to, so
@@ -62,11 +63,8 @@ HOLDS = {
 
 
 def fields(path):
-    try:
-        with open(path, "rb") as fh:
-            return fh.read().decode("utf-8", "surrogateescape").split("\0")[:-1]
-    except FileNotFoundError:
-        return []
+    with open(path, "rb") as fh:
+        return fh.read().decode("utf-8", "surrogateescape").split("\0")[:-1]
 
 
 def put(path, words):
@@ -84,7 +82,7 @@ def home_of(path, projects):
 
 
 def group(path, projects):
-    """(item, project folder or None, the files of a file item or None), or None."""
+    """(item, project folder or None, the files of a two-file item or None), or None."""
     path = path.rstrip("/")
     if any(OWN.match(c) for c in path.split("/")):
         return None
@@ -95,7 +93,7 @@ def group(path, projects):
     rest = path[len(pre):]
     parts = rest.split("/")
     if rest == REGISTER:
-        return path, home, [path]
+        return path, home, None
     if home is not None and rest in WBS:
         return pre + WBS[0], home, [pre + n for n in WBS]
     if home is not None and parts[0] == "Captures" and len(parts) > 1:
@@ -221,15 +219,15 @@ def judge_item(item, home, files, changed, unread, repo, projects, tracked, now)
     if age is not None and age < int(repo["quiet"]) * 60:
         holds.append(("busy", ago(age)))
     holds += content
-    mine = [f for f in tracked if (f in files if files else under(f, item))]
-    if any("D" in xy for xy, _ in changed) and not any(map(os.path.lexists, mine)):
+    if any("D" in xy for xy, _ in changed) and not any(
+            os.path.lexists(f) for f in tracked
+            if (f in files if files else under(f, item))):
         holds.append(("deleted", "all its tracked files were deleted"))
     if home is not None:
         holds += [(why, text) for _, why, text in projects[home] if why]
     elif repo["loose"]:         # no project there may commit, so nothing there may be
         holds.append((repo["loose"], repo["loosetext"]))
-    if repo["why"]:
-        holds.append((repo["why"], repo["text"]))
+    holds += [(why, repo[why]) for why in ("state", "branch") if repo[why]]
     if walk.nested:
         holds.append(("nested", "%s is another git repository" % walk.nested))
     holds += [("conflict", "%s has an unresolved conflict" % p)
@@ -278,7 +276,7 @@ def judge(run, d, now):
     for item in sorted(items):
         (_, home, files), changed, unread = items[item]
         name = repo["label"] + item
-        if (named or repo["only"]) and name not in named | kept:
+        if (named or repo["loose"] == "off") and name not in named | kept:
             continue
         age, holds = judge_item(item, home, files, changed, (unread or [None])[0],
                                 repo, projects, tracked, now)
@@ -327,10 +325,20 @@ def say_item(run, name, state, age, holds, **more):
         holds=[{"why": w, "text": sanitize(t)} for w, t in holds], **more)
 
 
+def verdicts(d):
+    with open(d + "/verdicts", encoding="ascii") as fh:
+        return json.load(fh)
+
+
+def show_held(run, d):
+    for v in verdicts(d):
+        if v["holds"]:
+            say_item(run, v["name"], "held", v["age"], v["holds"])
+
+
 def show(run, d, i, state, why=None):
     """state: committed, held (its own holds, or <why> with a text), or flight/quiet."""
-    with open(d + "/verdicts", encoding="ascii") as fh:
-        v = json.load(fh)[int(i)]
+    v = verdicts(d)[int(i)]
     more = {}
     if why:
         v["holds"] = v["holds"] + [(why, sys.stdin.read().strip())]
@@ -378,6 +386,8 @@ def main(argv):
         judge(run, rest[0], time.time())
     elif word == "names":
         return names(run, rest)
+    elif word == "held":
+        show_held(run, *rest)
     elif word == "show":
         show(run, *rest)
     elif word == "note":

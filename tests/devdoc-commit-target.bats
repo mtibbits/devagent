@@ -5,8 +5,22 @@
 load 'helpers/common'
 load 'helpers/devdoc-repo'
 load 'lib/trust-fixture'
+load 'lib/runs-fixture'
 bats_require_minimum_version 1.5.0
 
+# One seeded devDoc and its origin for the whole file; each test works on a copy.
+setup_file() {
+    local R="$BATS_FILE_TMPDIR/seed/dd"
+    mkdir -p "$R/a/Issue-1" "$R/a/Issue-2" "$R/b/Issue-1" "$R/templates"
+    printf 'v1\n' | tee "$R/a/Issue-1/plan.md" "$R/a/Issue-1/log.txt" "$R/a/Issue-2/plan.md" \
+        "$R/b/Issue-1/plan.md" "$R/templates/potholes.md" "$R/a/WBS.md" > /dev/null
+    ( cd "$R" && git -c init.defaultBranch=main init -q && git config user.email t@example.com \
+      && git config user.name Test && git add -A && git commit -q -m seed )
+    git init -q --bare "$BATS_FILE_TMPDIR/seed/origin.git"
+    git -C "$R" remote add origin ../origin.git
+    git -C "$R" push -q origin main
+    find "$R" -name .git -prune -o -type f -exec touch -d '3 hours ago' {} +
+}
 setup() {
     devagent_test_setup
     unset DEVAGENT_DEVDOC_LOCK_TOKEN DEVAGENT_DEVDOC_LOCK_DEADLINE DEVAGENT_DEVDOC_LOCK_TIMEOUT
@@ -14,19 +28,11 @@ setup() {
     T="$DEVAGENT_ROOT/scripts/devdoc-commit-target.sh"
     CFG="$HOME/.claude/devagent/config.toml"
     R="$DEVAGENT_TMP/dd"
-    mkdir -p "$R/a/Issue-1" "$R/a/Issue-2" "$R/b/Issue-1" "$R/templates"
-    printf 'v1\n' | tee "$R/a/Issue-1/plan.md" "$R/a/Issue-1/log.txt" "$R/a/Issue-2/plan.md" \
-        "$R/b/Issue-1/plan.md" "$R/templates/potholes.md" "$R/a/WBS.md" > /dev/null
-    ( cd "$R" && git -c init.defaultBranch=main init -q && git config user.email t@example.com \
-      && git config user.name Test && git add -A && git commit -q -m seed )
-    git init -q --bare "$DEVAGENT_TMP/origin.git"
-    git -C "$R" remote add origin "$DEVAGENT_TMP/origin.git"
-    git -C "$R" push -q origin main
+    cp -a "$BATS_FILE_TMPDIR/seed/." "$DEVAGENT_TMP/"
     ORIGIN="$(git -C "$DEVAGENT_TMP/origin.git" for-each-ref)"
     : > "$CFG"
     _project a "$R/a" true
     _project b "$R/b" false
-    find "$R" -name .git -prune -o -type f -exec touch -d '3 hours ago' {} +
     BEFORE="$(git -C "$R" rev-parse HEAD)"
 }
 teardown() {
@@ -153,7 +159,7 @@ _text() { [[ "$output" == *"\"why\":\"$1\",\"text\":\"$2"* ]] || { echo "no $1 t
     _put a/Issue-1/plan.md '2 hours'
     for name in '' a/Issue-1; do
         lock="$(devdoc_lock_stub_holder "$R" Issue-9)"
-        ( n=0; until grep -q 'waiting for devdoc lock' "$DEVAGENT_TMP/err" 2>/dev/null || [ "$n" -ge 300 ]; do sleep 0.1; n=$((n + 1)); done
+        ( wait_for grep -qs 'waiting for devdoc lock' "$DEVAGENT_TMP/err" || true
           touch "$R/a/Issue-1/plan.md"; rm -rf "$lock" ) 3>&- &
         pid=$!
         rc=0; output="$(bash "$T" v1 commit 90 300 ${name:+--item "$name"} 2> "$DEVAGENT_TMP/err")" || rc=$?
@@ -203,6 +209,18 @@ _all_held_fixture() {
     _commit --item a/big --item a/Issue-2 --item a/Issue-3 --item a/Issue-1
     _is 0 'committed|a/big|' 'committed|a/Issue-2|' 'committed|a/Issue-3|' 'committed|a/Issue-1|' 'end|done'
     [ "$(_new)" -eq 5 ]
+}
+
+@test "#1388 mid-merge on a branch that is not the default one gives both reasons" {
+    printf 'x\n' > "$R/product.c"; git -C "$R" add product.c; git -C "$R" commit -q -m src
+    BEFORE="$(git -C "$R" rev-parse HEAD)"
+    : > "$CFG"; _project a "$R/a" true "$R"
+    git -C "$R" checkout -q -b fix/9-x
+    git -C "$R" rev-parse HEAD > "$R/.git/MERGE_HEAD"
+    _put a/Issue-1/plan.md '2 hours'
+    _commit
+    _is 3 'held|a/Issue-1|state,branch' 'end|incomplete'
+    [ "$(_new)" -eq 0 ]
 }
 
 @test "#1388 mid-merge, mid-rebase, mid-cherry-pick, mid-revert and detached hold everything" {
@@ -446,7 +464,7 @@ ROWS
 }
 
 @test "#1388 each item is out before the next commit starts, and TERM leaves no lock" {
-    local pid n=0
+    local pid
     _put a/Issue-1/plan.md '2 hours'
     _put a/Issue-2/plan.md '2 hours'
     printf '#!/bin/sh\ncat "%s" >> "%s"\n[ ! -e "%s" ] || { touch "%s"; sleep 5; }\n' "$DEVAGENT_TMP/out" "$DEVAGENT_TMP/seen" \
@@ -457,11 +475,10 @@ ROWS
     touch "$DEVAGENT_TMP/slow"
     bash "$T" v1 commit 90 300 > "$DEVAGENT_TMP/out" 3>&- &
     pid=$!
-    until [ -e "$DEVAGENT_TMP/in" ] || [ "$n" -ge 300 ]; do sleep 0.1; n=$((n + 1)); done
+    wait_for test -e "$DEVAGENT_TMP/in"
     kill "$pid"; rc=0; wait "$pid" || rc=$?
     [ "$rc" -ne 0 ]
-    n=0; until [ ! -e "$(devdoc_lock_test_path "$R")" ] || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
-    [ ! -e "$(devdoc_lock_test_path "$R")" ]            # the item in hand finishes, then lets go
+    wait_for test ! -e "$(devdoc_lock_test_path "$R")"  # the item in hand finishes, then lets go
     output="$(cat "$DEVAGENT_TMP/out")"
     [[ "$(_recs)" != *'end|'* ]]
 }

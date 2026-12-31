@@ -52,10 +52,10 @@ def test_grouping(dc, path, projects, want):
     assert (got and got[0]) == want
 
 
-def _judge(dc, item, changed=None, unread=None, home="p", loose="", now=NOW):
-    repo = {"quiet": "90", "why": "", "text": "", "loose": loose, "loosetext": "t"}
-    return dc.judge_item(item, home, None, changed or [("??", item + "/f")], unread, repo,
-                         {"p": [["p", "", ""]]}, [], now)
+def _judge(dc, item, unread=None, home="p", loose=""):
+    repo = {"quiet": "90", "state": "", "branch": "", "loose": loose, "loosetext": "t"}
+    return dc.judge_item(item, home, None, [("??", item + "/f")], unread, repo,
+                         {"p": [["p", "", ""]]}, [], NOW)
 
 
 @pytest.fixture()

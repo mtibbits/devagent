@@ -119,7 +119,7 @@ _place() {
 while IFS= read -r p; do
   [[ -n "$p" ]] || continue
   if src="$(config_get_project_field "$p" source_dir 2>/dev/null)" && src="$(devdoc_in_git "$src")"; then
-    base="$(config_get_project_field "$p" default_baseline 2>/dev/null | sed 's|^[^/]*/||')"
+    base="$(config_get_project_field "$p" default_baseline 2>/dev/null)"; base="${base#*/}"
     SRC[$src]+=" ${base:-main} "
   fi
   dd="$(config_get_project_field "$p" devdoc_dir 2>/dev/null)" && [[ -n "$dd" ]] || continue
@@ -148,28 +148,27 @@ done < <(config_list_projects)
 # _inspect <repo index> <dir> [<pathspec>...]: the state, the changes and the verdicts of
 # one repository, into <dir>. rc 1: git failed (<dir>/errors); rc 2: the rules failed.
 _inspect() {
-  local top="${TOPS[$1]}" d="$2" label="" why="" text="" br="" bases rel only="" loose="" loosetext=""
+  local top="${TOPS[$1]}" d="$2" label="" state="" branch="" br="" bases rel loose="" loosetext=""
   shift 2
   mkdir -p "$d" || return 2
   # From the configured repositories alone, never from what else has changed.
   (( ${#TOPS[@]} < 2 )) || label="$top//"
   # An item of no project needs one project there that may commit.
-  if [[ -z "${OPEN[$top]:-}" ]]; then only=1 loose=off loosetext="commit_devdoc is not true for any project there"
+  if [[ -z "${OPEN[$top]:-}" ]]; then loose=off loosetext="commit_devdoc is not true for any project there"
   elif [[ -z "${PASSED[$top]:-}" ]]; then loose=trust loosetext="no project there passed the trust check"; fi
-  if devdoc_mid_operation "$top"; then why=state text="the devDoc is mid-$DEVDOC_MID_OP"
-  elif ! br="$(devdoc_git_ro -C "$top" symbolic-ref -q HEAD)"; then why=state text="the devDoc is not on a branch"
-  fi
+  br="$(devdoc_git_ro -C "$top" symbolic-ref -q HEAD)" || state="the devDoc is not on a branch"
+  if devdoc_mid_operation "$top"; then state="the devDoc is mid-$DEVDOC_MID_OP"; fi
   bases="${SRC[${COMMON[$top]}]:-}"
   if [[ -n "$bases" ]]; then        # it holds a source too: only the devdoc_dirs count
     br="${br#refs/heads/}"
-    [[ -n "$why" || "$bases" == *" $br "* ]] || { why=branch; text="$br is checked out, not$bases"; }
+    [[ -z "$br" || "$bases" == *" $br "* ]] || branch="$br is checked out, not$bases"
     if (( $# == 0 )); then
       while IFS=$'\x1f' read -r -d $'\x1e' rel _; do
         if [[ "$rel" == . ]]; then set -- "$@" ":(top)"; else set -- "$@" ":(top,literal)$rel"; fi
       done < <(printf '%s' "${PROJ[$top]}")
     fi
   fi
-  _words "label=$label" "quiet=$quiet" "why=$why" "text=$text" "only=$only" \
+  _words "label=$label" "quiet=$quiet" "state=$state" "branch=$branch" \
     "loose=$loose" "loosetext=$loosetext" > "$d/repo"
   printf '%s' "${PROJ[$top]}" | tr '\037\036' '\0\0' > "$d/projects"
   LC_ALL=C devdoc_git_ro -C "$top" status --porcelain -z --untracked-files=all --no-renames \
@@ -235,20 +234,15 @@ _flight() {   # <repo dir> <i>: `flight` or `quiet`, for a listing
   echo quiet
 }
 late="the time limit passed"
-for k in "${!TOPS[@]}"; do
-  d="$D/$k" lock_wait="${DEVAGENT_DEVDOC_LOCK_TIMEOUT:-10}"
-  [[ "$lock_wait" =~ ^[0-9]{1,5}$ ]] || lock_wait=10
-  [[ " ${dirs[*]-} " == *" $d "* ]] || continue
-  while IFS= read -r -d '' i; do
-    if [[ "$mode" == commit ]]; then _rules show "$d" "$i" held
-    elif _left; then _rules show "$d" "$i" "$(_flight "$d" "$i")"
-    else _rules show "$d" "$i" held time <<<"$late"; fi || exit 1
-  done < "$d/held"
+for d in ${dirs[@]+"${dirs[@]}"}; do
+  lock_wait=""; _devdoc_knob DEVAGENT_DEVDOC_LOCK_TIMEOUT 10 seconds lock_wait
+  todo=("$d/due")
+  if [[ "$mode" == commit ]]; then _rules held "$d" || exit 1; else todo+=("$d/held"); fi
   while IFS= read -r -d '' i; do
     if ! _left; then _rules show "$d" "$i" held time <<<"$late" || exit 1
-    elif [[ "$mode" == commit ]]; then _commit_one "$k" "$i"
+    elif [[ "$mode" == commit ]]; then _commit_one "${d##*/}" "$i"
     else _rules show "$d" "$i" "$(_flight "$d" "$i")" || exit 1; fi
-  done < "$d/due"
+  done < <(cat "${todo[@]}")
 done
 rc=0; _rules end "$mode" || rc=$?
 case "$rc" in 0|3) ENDED=1; exit "$rc" ;; *) exit 1 ;; esac
