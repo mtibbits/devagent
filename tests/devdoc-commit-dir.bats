@@ -171,9 +171,7 @@ _mid_merge() {
 }
 
 @test "#1056 devdoc_commit_dir waits out a held index.lock" {
-    g="$DEVAGENT_TMP/gate"
-    DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$g")"; export DEVAGENT_GIT
-    echo 'add 2' > "$g/index-lock-tries"
+    DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$DEVAGENT_TMP/gate" add 2)"; export DEVAGENT_GIT
     export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
     before="$(_count "$DEVDOC_REPO")"
     _dcd "$DEVDOC_DIR" "$F" - "$SUBJ"

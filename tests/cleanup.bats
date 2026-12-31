@@ -957,7 +957,7 @@ _all_rows_done() {
 @test "#749: an index.lock at commit time leaves [~] and state; a re-run completes" {
     unset DEVAGENT_DEVDOC_LOCK_TOKEN
     _seed_context
-    g="$DEVAGENT_TMP/gate"; w="$(devdoc_git_gate_wrapper "$g")"; : > "$g/index-lock"
+    g="$DEVAGENT_TMP/gate"; w="$(devdoc_git_gate_wrapper "$g" commit 999)"
     export DEVAGENT_DEVDOC_INDEX_WAIT_MS=50 DEVAGENT_DEVDOC_INDEX_POLL_MS=10   # held past the bound (#1056)
     DEVAGENT_GIT="$w" run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -ne 0 ]
@@ -1046,7 +1046,7 @@ _assert_left_open_on_status() {
 @test "#1056 a briefly held index.lock does not fail the close" {
     unset DEVAGENT_DEVDOC_LOCK_TOKEN
     before="$(git -C "$DEVDOC_DIR" rev-parse HEAD)"
-    g="$DEVAGENT_TMP/gate"; w="$(devdoc_git_gate_wrapper "$g")"; echo 'commit 2' > "$g/index-lock-tries"
+    g="$DEVAGENT_TMP/gate"; w="$(devdoc_git_gate_wrapper "$g" commit 2)"
     export DEVAGENT_DEVDOC_INDEX_WAIT_MS=30000 DEVAGENT_DEVDOC_INDEX_POLL_MS=10
     DEVAGENT_GIT="$w" run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ]

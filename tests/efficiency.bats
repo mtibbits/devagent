@@ -739,8 +739,7 @@ EOF2
 
 # _gate_eff <sub> <n>: $W, a git that finds index.lock held for the first <n> <sub> calls
 _gate_eff() {
-  W="$(devdoc_git_gate_wrapper "$TMPROOT/gate")"
-  printf '%s %s\n' "$1" "$2" > "$TMPROOT/gate/index-lock-tries"
+  W="$(devdoc_git_gate_wrapper "$TMPROOT/gate" "$1" "$2")"
   export DEVAGENT_DEVDOC_INDEX_POLL_MS=10
 }
 

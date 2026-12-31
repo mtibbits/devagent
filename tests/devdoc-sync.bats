@@ -309,7 +309,7 @@ _stub_holder() {
     _refuses unrelated --no-origin
     [[ "$SYNC_LINE" == *"main and origin/main share no history"* ]]
     _leg j; sync_commit "$SYNC_B" b.txt b 'B: b'
-    export DEVAGENT_GIT; DEVAGENT_GIT="$(sync_git_wrapper "$R/j/w" lock-at-merge)"
+    export DEVAGENT_GIT; DEVAGENT_GIT="$(sync_git_wrapper "$R/j/w" lock-merges:999)"
     before="$(sync_snapshot "$SYNC_B")"
     sync_run "$SYNC_B_DOC" Issue-7 30
     [ "$SYNC_REASON" = index-lock ]

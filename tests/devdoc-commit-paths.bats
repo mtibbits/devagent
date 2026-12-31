@@ -48,8 +48,7 @@ _dcp() {
 
 # _gate [<sub> <n>] — use the gate wrapper; hold index.lock for the first <n> calls.
 _gate() {
-    DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$CTL")"; export DEVAGENT_GIT
-    [ "$#" -eq 0 ] || printf '%s %s\n' "$1" "$2" > "$CTL/index-lock-tries"
+    DEVAGENT_GIT="$(devdoc_git_gate_wrapper "$CTL" "$@")"; export DEVAGENT_GIT
 }
 _calls() { grep -c "^$1"$'\t' "$CTL/git.log" || true; }
 _new_commits() { git -C "$R" rev-list --count "$BEFORE..HEAD"; }

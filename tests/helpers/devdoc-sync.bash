@@ -173,8 +173,7 @@ sync_run() {
 #                           ref … but expected …`, `[remote rejected] … (failed to
 #                           update ref)`) and exit 1, without the real push
 #   switch-before-lock      after ls-remote: checkout -q -b other in the repo
-#   lock-at-merge           on merge: create <git dir>/index.lock, then the real merge
-#   lock-merges:<n>         (#1056) the first <n> merges find index.lock created, the
+#   lock-merges:<n>         (#1056) the first <n> merges find <git dir>/index.lock created, the
 #                           next one removes it first; 999 means never
 #   unlock-at:<sub>:<n>     (#1056) the <n>th <sub> call removes index.lock, then runs
 #   lock-then:<commit|merging>  (#1056) the first merge fails on a created index.lock.
@@ -268,7 +267,6 @@ for m in "${ms[@]}"; do
                 _fin 1
             fi ;;
         switch-before-lock) [ "$sub" = ls-remote ] && post=switch ;;
-        lock-at-merge) [ "$sub" = merge ] && : > "$(_real -C "$dir" rev-parse --absolute-git-dir)/index.lock" ;;
         lock-merges:*)
             if [ "$sub" = merge ]; then
                 n="${m#lock-merges:}"; k="$(grep -cx merge "$d/calls")"     # this call is already logged

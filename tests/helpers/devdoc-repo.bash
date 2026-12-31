@@ -65,13 +65,11 @@ devdoc_git_logging_wrapper() {
     _devdoc_git_wrapper "$1" "" "$DEVAGENT_TMP/git-logging"
 }
 
-# devdoc_git_gate_wrapper <dir> — the logging wrapper (log: <dir>/git.log,
+# devdoc_git_gate_wrapper <dir> [<sub> <n>] — the logging wrapper (log: <dir>/git.log,
 # script: <dir>/git; prints the script path) that also OBEYS control files in
 # <dir> inside a repository (at every `commit`, unless it says otherwise) — one <dir>
-# per cleanup run:
+# per cleanup run. <sub> <n> writes index-lock-tries:
 #   pause       touch <dir>/in-commit, then wait (<= 60 s) for <dir>/gate
-#   index-lock  create .git/index.lock before the first commit (a foreign
-#               writer's lock: the commit fails)
 #   ro-state    after the real commit, chmod a-w the devagent state dir (the
 #               test restores it)
 #   snap-state  copy the state dir to <dir>/state-snap before the commit
@@ -80,9 +78,11 @@ devdoc_git_logging_wrapper() {
 #               one removes it first. So the lock goes after a count of attempts, with no
 #               timing; 999 means never. A created lock stays for every later call, a
 #               matching one or not, until that removal: `commit 999` lets the add
-#               through and blocks the commit and the rm.
+#               through and blocks the commit and the rm. The log's mtime columns are
+#               then `-`: no lock test reads them, and each costs a python3 start.
 devdoc_git_gate_wrapper() {
     mkdir -p "$1"
+    [ "$#" -eq 1 ] || printf '%s %s\n' "$2" "$3" > "$1/index-lock-tries"
     _devdoc_git_wrapper "$1/git.log" "$1" "$1/git"
 }
 
@@ -122,14 +122,11 @@ if [ -n "$top" ]; then
     common="$(cd "$dir" && c="$(GIT_OPTIONAL_LOCKS=0 git rev-parse --git-common-dir 2>/dev/null)" && cd "$c" && pwd -P)"
     holder="$common/devagent-devdoc.lock/holder"
 fi
-_mt() { [ -n "$1" ] && python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1" 2>/dev/null || echo none; }
+_mt() { [ ! -e "$ctl/index-lock-tries" ] || { echo -; return; }; [ -n "$1" ] && python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1" 2>/dev/null || echo none; }
 _hf() { local v=""; [ -n "$holder" ] && v="$(sed -n "s/^$1=//p" "$holder" 2>/dev/null)"; printf '%s' "${v:--}"; }
 before="$(_mt "$idx")"
 h_pid="$(_hf pid)" h_issue="$(_hf issue)" h_cmd="$(_hf cmd)"
 if [ -n "$ctl" ] && [ "$sub" = commit ] && [ -n "$top" ]; then
-    if [ -e "$ctl/index-lock" ] && [ ! -e "$ctl/index-lock.done" ]; then
-        : > "${idx}.lock"; : > "$ctl/index-lock.done"
-    fi
     if [ -e "$ctl/snap-state" ]; then
         rm -rf "$ctl/state-snap"; cp -r "$HOME/.claude/devagent/state" "$ctl/state-snap"
     fi

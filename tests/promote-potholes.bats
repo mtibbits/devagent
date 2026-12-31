@@ -4,6 +4,7 @@
 load 'helpers/common'
 load 'helpers/potholes-fixture'
 load 'helpers/devdoc-repo'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 setup()    { potholes_fixture_setup; }
 teardown() { devagent_test_teardown; }
 
@@ -555,8 +556,7 @@ _stage_line() { bash "$PP" "$TEST_PROJECT" "$ID" --add --layer project "Docs / e
 # _gate_pp <sub> <n> <bound ms> — $W finds index.lock held for the first <n> <sub> calls.
 _gate_pp() {
     rm -rf "$DEVAGENT_TMP/gate"
-    W="$(devdoc_git_gate_wrapper "$DEVAGENT_TMP/gate")"
-    printf '%s %s\n' "$1" "$2" > "$DEVAGENT_TMP/gate/index-lock-tries"
+    W="$(devdoc_git_gate_wrapper "$DEVAGENT_TMP/gate" "$1" "$2")"
     export DEVAGENT_DEVDOC_INDEX_WAIT_MS="$3" DEVAGENT_DEVDOC_INDEX_POLL_MS=10
 }
 _reg_status() { git -C "$DEVDOC_REPO" status --porcelain -- testproj/templates; }
@@ -622,10 +622,9 @@ _assert_applied() {
     [ "$status" -eq 1 ]
     [ ! -e "$PROJ_REG" ]
     [[ "$output" == *"; its index entry is left: run git -C "*" rm --cached --ignore-unmatch -- 'testproj/templates/potholes.md'"* ]]
-    cmd="${output##*its index entry is left: run }"; cmd="${cmd%%$'\n'*}"
     rm -f "$DEVDOC_REPO/.git/index.lock"
     [ -n "$(_reg_status)" ]                                  # the leftover the command is for
-    bash -c "$cmd"
+    run_printed "$output" "git -C '[^']*' rm --cached --ignore-unmatch -- '[^']*'"
     [ -z "$(_reg_status)" ]
     run bash "$PP" "$TEST_PROJECT" "$ID" --apply
     _assert_applied
