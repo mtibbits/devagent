@@ -4,6 +4,7 @@ tested in tests/devdoc-commit-target.bats."""
 import importlib.util
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 LIB = REPO / "scripts" / "lib"
+SPEC = REPO / "docs" / "specs" / "2026-05-19-devagent-plugin-design.md"
 NOW = 1_700_000_000
 
 
@@ -203,3 +205,23 @@ def test_records_are_ascii_and_exact(dc, tmp_path, capsys):
     assert line.isascii() and line.endswith("}\n")
     assert json.loads(line)["name"] == name
     assert json.loads(line)["holds"][0]["text"] == "x??y"
+
+
+def test_every_hold_is_in_the_spec(dc):
+    """Both ways: the spec's table and HOLDS name the same holds with the same effects."""
+    table = SPEC.read_text("utf-8").split("<!-- devdoc-commit holds -->")[1]
+    rows = re.findall(r"^  \| `([a-z]+)` \|.*\| (yes|no) \| (yes|no) \|$",
+                      table.split("\n\n")[0], re.M)
+    assert {k: (a == "yes", b == "yes") for k, a, b in rows} == dc.HOLDS
+    assert len(rows) == len(dc.HOLDS)
+
+
+def test_the_spec_names_the_script(dc):
+    text = SPEC.read_text("utf-8")
+    steps = text.split("- **Per-step commits (#1055).**")[1].split("\n\n")[0]
+    assert "devdoc-commit-target.sh" in steps
+    row = "| `commit_devdoc` | `cleanup.sh`"
+    gate = next(x for x in text.splitlines() if x.startswith(row))
+    assert "`devdoc-commit-target.sh`" in gate
+    for result, status in dc.RESULT.items():
+        assert "`%s` (exit %d)" % (result, status) in text

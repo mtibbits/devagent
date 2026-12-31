@@ -196,6 +196,7 @@ devAgent/
 │   │   watchdog.sh (#932, #972) — the no-progress watchdog: `check` and `fire` (the kill record) for a launcher, `heartbeat` for a session (§7.3),
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   launch-target.sh (#1154, #1155; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> [<host>]: answers the read-only ask (--ask), or decides, starts and confirms one pinned background session,
+│   │   devdoc-commit-target.sh (#1388; lib/devdoc_commit.py) — commits the devDoc items nobody is editing, on this machine, for a calling program (§3.3),
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
@@ -870,7 +871,10 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   - cleanup: the issue folder again, plus a changed `WBS.md`;
   - statusreport: its report;
   - efficiency: its review, by pathspec under the lock (`--close`, #1168);
-  - the register drain: the pothole register layers.
+  - the register drain: the pothole register layers;
+  - `devdoc-commit-target.sh` (#1388), which no step runs: every item nobody is
+    editing, one commit and one lock hold each, as devagent with no sign-off,
+    subject `devdoc: <path> devdoc-commit` (below).
 
   Every commit goes through `devdoc_commit_paths` (#1056), runs under this lock
   and is pathspec-scoped to its own paths, so another session's staged or dirty
@@ -887,6 +891,86 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   unchanged. A capture edited after filing is not re-committed and shows in
   cleanup's unowned report. These commits stay local until the next cleanup's
   sync pushes them.
+- **Quiet items (#1388).** `scripts/devdoc-commit-target.sh` commits, on this
+  machine, what no step has committed yet and nobody is editing. A program calls
+  it; it has no command of its own until #1414. It never pushes and calls no
+  other machine.
+
+  ```
+  devdoc-commit-target.sh v1 <list|commit> <quiet-minutes> <seconds>
+                          [--item <name>]... | [--hold <name>]...
+  ```
+
+  Both numbers are whole and from 1 up; the script reads no default from the
+  config. `list` takes no names. With `--item`, only the named items are
+  committed; with `--hold`, every quiet item but those. It covers each repository
+  that holds a configured `devdoc_dir` and has a project with `commit_devdoc`
+  true. In one that also holds a configured `source_dir`, only the `devdoc_dir`s
+  count.
+
+  An *item* is an issue folder, `Captures/<slug>`, a file directly in
+  `Captures/`, `WBS.md` with `WBS-ownership.jsonl`, `templates/potholes.md`, or
+  else the first folder or file below the project (below the repository's top,
+  where no project owns it). It is committed whole or not at all. Its name is its
+  path from the repository's top, or `<toplevel>//<path>` when the configured
+  projects use two or more repositories. It is *quiet* when no file in it,
+  changed or not, was modified in the last `<quiet-minutes>`; a deletion counts
+  from the nearest folder that still exists. Each item is judged again under the
+  lock, just before its commit.
+
+  The answer is one JSON object per line, ASCII, each written as soon as it is
+  known:
+
+  ```
+  {"v":1,"type":"begin","action":"devdoc-commit","mode":"commit","quiet":90}
+  {"v":1,"type":"item","name":"fleet/Issue-144","state":"committed","age":7260,"holds":[]}
+  {"v":1,"type":"item","name":"fleet/Issue-7","state":"held","age":60,"holds":[{"why":"busy","text":"changed 1 min ago"}]}
+  {"v":1,"type":"note","why":"off","name":"/home/u/docs","text":"no project there has commit_devdoc = true"}
+  {"v":1,"type":"end","result":"done","items":2}
+  ```
+
+  `state` is `committed`, `held` or, in a listing, `quiet`; a listing adds
+  `flight` (true or false), except to an item held for `time`. `age` is in
+  seconds, or null when nothing could be dated. `name` is exact and is what
+  `--item` and `--hold` take; in every `text` a control character is a `?`. The
+  notes are `off` (a repository left out), `bad-repo` (git cannot read one) and
+  `unseen` (git could not read a folder, so items may be missing). A run that
+  cannot start or go on ends with `{"v":1,"type":"failed","why":…,"text":…}`,
+  where `why` is `protocol` (another version was asked for), `usage`, `config`,
+  `bad-hold` (a held-back name matches no item; nothing was committed) or
+  `crash`. An answer whose last record is neither `end` nor `failed` was cut off.
+  A reader ignores the fields, notes and holds it does not know; a changed
+  meaning raises the version.
+
+  The result is `done` (exit 0), `incomplete` (exit 3) or `failed` (exit 1). Every
+  reason an item is held for is reported:
+
+  <!-- devdoc-commit holds -->
+  | Hold | Why | Naming the item lifts it | Leaves the run incomplete |
+  |---|---|---|---|
+  | `busy` | not quiet | yes | no |
+  | `large` | a changed file over 10 MB | yes | yes |
+  | `key` | a changed file holds a private key block | yes | yes |
+  | `deleted` | all its tracked files were deleted | yes | yes |
+  | `off` | `commit_devdoc` is not true for its project | no | no |
+  | `trust` | the trust check of its project refused, or did not run | no | yes |
+  | `nested` | it contains another git repository | no | yes |
+  | `state` | the devDoc is mid-merge, -rebase, -cherry-pick or -revert, or on no branch | no | yes |
+  | `branch` | the repository also holds a source, and its default branch is not checked out | no | yes |
+  | `conflict` | a file has an unresolved conflict | no | yes |
+  | `quarantined` | the issue is quarantined | no | yes |
+  | `unreadable` | a path in it cannot be read | no | yes |
+  | `lock` | another run holds the devDoc lock | no | yes |
+  | `failed` | git could not commit it | no | yes |
+  | `time` | the time limit passed before it was started | no | yes |
+  | `kept` | the caller held it back | no | yes |
+  | `unknown` | a named item that has no change | no | yes |
+
+  An item that is `busy` was not due, so it never makes a run incomplete,
+  whatever else holds it. A listing is incomplete only when it could not show
+  every item. A note other than `off` makes either one incomplete. The time limit
+  starts no further item; the one in hand finishes, and waits at most 10 s for the
+  devDoc lock.
 
 `WBS.md` itself is replaced atomically under the lock (`write_document`,
 §13.2), and its replace retries a `PermissionError` for about 8 s (20
@@ -1272,7 +1356,10 @@ and explicit defaults leave it unchanged and the location does not enter it.
 
 **Identity checks.** Every entry point (`TRUST_ENTRY_POINTS` in `scripts/lib/trust.sh`) calls
 `trust_entry_check` after resolving its project and before any backend call,
-network call or devdoc write. In scope, in order: `permissions.transition_issue`
+network call or devdoc write. (`devdoc-commit-target.sh` serves every project in
+one run, so it makes the check once per project, each in its own process, and
+commits nothing of a project it refuses, nor an item of no project where none
+passed, #1388.) In scope, in order: `permissions.transition_issue`
 must be `true` (the quarantine and claim writes); a bare github `OWNER/REPO`
 while `GH_HOST` is set refuses; then, per in-scope source, the backend's
 `whoami` (§9.1). The account must not be in a trusted set unless
@@ -5666,7 +5753,7 @@ Gate set:
 | `push_mr` | `ship.sh` (not asked on the local code backend, #1016: nothing leaves the machine) |
 | `merge_mr` | `mergemr.sh` (#885; read directly, see above) |
 | `merge_to_all_prs` | `mergetoall.sh` (#885 retired its `merge_mr` fallback) |
-| `commit_devdoc` | `cleanup.sh`, `statusreport.sh`, `efficiency.sh` (#1168, `--close`), `ship.sh` (#1055), `capture/file.sh` (#1055), `wbs-update.sh`, `status.sh`, `promote-potholes.sh` |
+| `commit_devdoc` | `cleanup.sh`, `statusreport.sh`, `efficiency.sh` (#1168, `--close`), `ship.sh` (#1055), `capture/file.sh` (#1055), `wbs-update.sh`, `status.sh`, `promote-potholes.sh`, `devdoc-commit-target.sh` (#1388) |
 | `transition_issue` | every tracker transition: `on_draft_start` (`transition-draft-start.sh`, #325), `on_ship` (`ship.sh`, #710) and `on_merge` (`sync.sh`, #219; `mergemr.sh`, #885, through the shared `lib/merge-marker.sh`). |
 | `cleanup_on_merge` | `sync.sh` (opt-in to auto-cleanup post-merge) |
 
