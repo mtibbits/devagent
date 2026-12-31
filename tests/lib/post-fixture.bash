@@ -22,6 +22,7 @@
 POST_SH="$PLUGIN_ROOT/scripts/post.sh"
 POST_TARGET='acme/widgets#7'
 POST_URL='https://github.com/acme/widgets/issues/7#issuecomment-1'
+POST_EDIT_URL='https://github.com/acme/widgets/issues/7'
 
 # _post_issue: (re)write Issue-7's checklist, rows as `_toy`'s, and alpha's
 # state file.
@@ -84,6 +85,23 @@ post_edit_texts() {
 post_edit() {
   pg_run "$POST_SH" alpha Issue-7 --kind edit-body --base "$BASE" --target "$POST_TARGET" \
     --file "$POST" --review "$RECORD"
+}
+
+# _edit_named: that edit, whose new line holds the fixture denylist's entry, so
+# the send holds names-hit.
+_edit_named() {
+  post_edit_texts
+  printf '%s\n' "$PG_CANARY marker" "The new line, on $PG_SENTINEL." 'The last line.' > "$POST"
+  # shellcheck disable=SC2119
+  pg_record
+}
+
+# _edit_other: someone else has edited the issue: its body is now OTHER, neither
+# the base nor the new text.
+_edit_other() {
+  OTHER="$BATS_TEST_TMPDIR/other-body.md"
+  printf '%s\n' "$PG_CANARY marker" 'The old line.' 'A line someone else added.' 'The last line.' > "$OTHER"
+  pg_issue_body "$OTHER"
 }
 
 # _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
@@ -158,16 +176,16 @@ _refused() {
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
 }
 
-# _seed <NN> <state> [<sha256> [<target>]]: a sidecar for the fixture post (its
-# hash unless one is given), and its staged copies.
+# _seed <NN> <state> [<sha256> [<target> [<kind>]]]: a sidecar for the fixture post
+# (its hash unless one is given; a comment unless a kind is), and its staged copies.
 _seed() {
-  local sha="${3:-}"
+  local sha="${3:-}" kind="${5:-comment}"
   [ -n "$sha" ] || sha="$("$PG" hash "$POST")"
   mkdir -p "$D/posts"
-  printf '%-13s%s\n' State: "$2" Step: improve Kind: comment Target: "${4:-$POST_TARGET}" \
-    Sha256: "$sha" > "$D/posts/$1-comment.state"
-  cp "$POST" "$D/posts/$1-comment.md"
-  cp "$RECORD" "$D/posts/$1-comment.review.md"
+  printf '%-13s%s\n' State: "$2" Step: improve Kind: "$kind" Target: "${4:-$POST_TARGET}" \
+    Sha256: "$sha" > "$D/posts/$1-$kind.state"
+  cp "$POST" "$D/posts/$1-$kind.md"
+  cp "$RECORD" "$D/posts/$1-$kind.review.md"
 }
 
 # _backend <name>: alpha's issue_source.backend.
@@ -250,6 +268,12 @@ _stub_hold() {
 
 # ---- --resume (#1331) -----------------------------------------------------------
 
+# _is <status> <stdout>: the last run's exit and its whole stdout.
+_is() {
+  [ "$status" -eq "$1" ] || { echo "rc=$status, want $1; out: $output; err: $stderr" >&2; return 1; }
+  [ "$output" = "$2" ] || { echo "out: $output" >&2; echo "want: $2" >&2; return 1; }
+}
+
 # _resume: post.sh's --resume form, through pg_run.
 _resume() { pg_run "$POST_SH" alpha Issue-7 --resume; }
 
@@ -266,9 +290,9 @@ _held() {
   [ -z "${3:-}" ] || printf '%-13s%s\n' Question: "$3" >> "$D/posts/$1-comment.state"
 }
 
-# _pq <QQ> <NN> [<option> [<text>]]: improve's record <QQ> about comment <NN>,
-# with every option a post's question can have; answered and done when an option
-# is given ((none) for a text alone).
+# _pq <QQ> <NN> [<option> [<text> [<kind>]]]: improve's record <QQ> about post <NN>,
+# a comment unless a kind is given, with every option a post's question can have;
+# answered and done when an option is given ((none) for a text alone).
 _pq() {
   local q="$D/questions/$1-improve.md"
   mkdir -p "$D/questions"
@@ -276,7 +300,7 @@ _pq() {
     # shellcheck disable=SC2016  # the backticks are the question's markdown
     printf '%s\n' '## Question' '' "Post $2: what now?" '' '## Impediment' '' 'It was held.' '' '## Options' '' \
       '- `recompose` (recommended) Rewrite it.' '- `release` Send it.' '- `resend` Send it once more.' \
-      '- `posted-by-hand` It is there.' '- `drop` Do not send it.' '' '## Evidence' '' "posts/$2-comment.md" \
+      '- `posted-by-hand` It is there.' '- `drop` Do not send it.' '' '## Evidence' '' "posts/$2-${5:-comment}.md" \
       > "$BATS_TEST_TMPDIR/pq.md"
     question_render "$BATS_TEST_TMPDIR/pq.md" alpha Issue-7 improve 5 r "4 scope" "$1" t > "$q" )
   [ -z "${3:-}" ] || _done "$q" "$3" "${4:-(none)}"
@@ -299,8 +323,9 @@ _done() {
 _acted() { "$PLUGIN_ROOT/scripts/checklist-log.sh" "$D" improve "acted on question $1 ($2)"; }
 _acted_n() { grep -cE '^- [0-9-]+ [0-9:]+  improve: acted on question ' "$CK" || true; }
 
-# _dead_marker <NN>: the marker of a sender that has ended.
-_dead_marker() { printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/$1-comment.pending"; }
+# _dead_marker <NN> [<kind>]: the marker of a sender that has ended. The kind is
+# comment when not given.
+_dead_marker() { printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/$1-${2:-comment}.pending"; }
 
 # _ask_block <QQ>: the three lines post.sh prints for improve's open record <QQ>.
 _ask_block() {

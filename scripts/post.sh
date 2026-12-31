@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/post.sh — post a tracker comment (#927), or replace an issue's body
-# (#967), after the leak gate; act on the operator's answers to the comments it
-# held (#1331).
+# (#967), after the leak gate; act on the operator's answers to the posts it held
+# (#1331, #1374).
 #
 #   post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
 #   post.sh <project> <issue> --resume
@@ -170,6 +170,8 @@ _POST_TMPD="$(mktemp -d "${TMPDIR:-/tmp}/post.XXXXXX")" \
 # The send form's text, copied once: the bytes hashed are the bytes staged. The
 # body an edit was made from is copied once like it; nothing for a comment.
 text_copy="$_POST_TMPD/text" sha="" base_copy="" base_sha=""
+# Header values that only --resume sets (_sidecar_lines).
+acted="" unconfirmed=""
 if (( ! resume )); then
   cp -- "$file" "$text_copy" || die "cannot copy $file"
   sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$text_copy")" \
@@ -182,15 +184,19 @@ if [[ -n "$base" ]]; then
     || die "cannot hash $base"
 fi
 
-# _paths <NN>: the post's files.
+# _paths <NN>: the post's files; a comment has no staged base.
 _paths() {
   nn="$1"
   sidecar="$posts_dir/$nn-$kind.state"
   staged_text="$posts_dir/$nn-$kind.md"
   staged_record="$posts_dir/$nn-$kind.review.md"
-  staged_base="$posts_dir/$nn-$kind.base.md"
+  staged_base=""
+  [[ "$kind" != edit-body ]] || staged_base="$posts_dir/$nn-$kind.base.md"
   pending="$posts_dir/$nn-$kind.pending"
 }
+
+# _hash_is <file> <sha256>: 0 iff the staged <file> is there and has that hash.
+_hash_is() { [[ "$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$1" 2>/dev/null)" == "$2" ]]; }
 
 # _marked: 0 iff the post has a marker, a dangling link included.
 _marked() { [[ -e "$pending" || -L "$pending" ]]; }
@@ -203,10 +209,12 @@ _sc() { stuck_header_value "$sidecar" "$1"; }
 # out. It is built before any file is opened, and a writer puts it down with
 # one printf, so the write's status is the printf's and a new sidecar is empty
 # for as short a time as can be. Acted, the last question whose answer was used,
-# is in acted: every later write keeps it.
+# is in acted, and unconfirmed is `yes` for an edit that was ever held
+# post-unconfirmed: every later write keeps both.
 _sidecar_lines() {
   set -- State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha" \
-    Base-sha256 "$base_sha" Cause "$2" Question "$3" Acted "${acted:-}" Url "$4"
+    Base-sha256 "$base_sha" Cause "$2" Question "$3" Acted "$acted" \
+    Unconfirmed "$unconfirmed" Url "$4"
   _SC_TEXT="$(
     while (( $# )); do
       if [[ -n "$2" ]]; then question_kv "$1" "$2"; printf '\n'; fi
@@ -358,11 +366,13 @@ _hold_post() {
 }
 
 # ---- the hold (C6, C7) ----------------------------------------------------------
-# _options <token>: the option ids of a cause, the recommended one first.
+# _options <token>: the option ids of a cause, the recommended one first. A
+# changed body may be the edit's own first attempt, changed since.
 _options() {
   case "$1" in
     names-hit) echo "recompose release drop" ;;
-    body-changed|review-missing|review-stale|review-blocking) echo "recompose drop" ;;
+    body-changed) echo "recompose${unconfirmed:+ posted-by-hand} drop" ;;
+    base-damaged|review-missing|review-stale|review-blocking) echo "recompose drop" ;;
     unowned|push-mr|trust) echo "posted-by-hand drop" ;;
     post-unconfirmed) echo "posted-by-hand resend drop" ;;
     # denylist-missing, denylist-missing-unrecorded, denylist-empty,
@@ -376,12 +386,13 @@ _options() {
 # _option_text <id> <token>: the sentence of an option.
 _option_text() {
   case "$1:$2" in
-    recompose:body-changed) echo "Read the body again, rebuild the edit, review it afresh and post it as a new post; this post closes as superseded." ;;
+    recompose:body-changed|recompose:base-damaged) echo "Read the body again, rebuild the edit, review it afresh and post it as a new post; this post closes as superseded." ;;
     recompose:*) echo "Rewrite the text, review it afresh and post it as a new post; this post closes as superseded." ;;
     release:names-hit) echo "Send this text as it is: only for a false positive, once the name is on a \`# public:\` line." ;;
     release:denylist-moved) echo "Send this text as it is, once the denylist path is settled." ;;
     release:*) echo "Send this text as it is, once the cause is fixed outside the text." ;;
     posted-by-hand:post-unconfirmed) echo "The $thing is on the tracker; the post closes as posted-by-hand." ;;
+    posted-by-hand:body-changed) echo "The edit was made; the post closes as posted-by-hand." ;;
     posted-by-hand:*) echo "You made the write yourself; the post closes as posted-by-hand." ;;
     resend:*) echo "The $thing is not on the tracker; send it once more." ;;
     drop:*) echo "Do not post this text; the post closes as dropped." ;;
@@ -395,12 +406,15 @@ _question_text() {
   local token="${1%% *}" id rec=" (recommended)" what
   what="was not sent: $token"
   [[ "$token" != post-unconfirmed ]] || what="may already be on the tracker, and no URL was recorded"
+  [[ "$token" != body-changed && "$token" != base-damaged || -z "$unconfirmed" ]] \
+    || what="was not sent again: $token; an earlier attempt was never confirmed, so the edit may already have been made"
   printf '## Question\n\nPost %s, %s, %s. What should be done with it?\n\n' \
     "$nn" "$a_post" "$what"
   printf '## Impediment\n\n'
   case "$token" in
     post-unconfirmed) printf 'The tracker may already hold this %s, and no URL was recorded: `%s`.\n\n' "$thing" "$1" ;;
     body-changed) printf 'The issue body is no longer the one this edit was made from: `%s`.\n\n' "$1" ;;
+    base-damaged) printf 'The stored base of this edit is missing, or is not the body the edit was made from: `posts/%s` (`%s`).\n\n' "${staged_base##*/}" "$1" ;;
     cannot-run) printf 'The %s backend cannot %s: `%s`.\n\n' "${backend:-configured}" "$act" "$1" ;;
     *) printf 'The leak gate held the post: `%s`.\n\n' "$1" ;;
   esac
@@ -537,8 +551,8 @@ _held_again() {
   token="$(_sc Cause)" qq="$(_sc Question)" qstep="$(_sc Step)"
   token="${token%% *}"
   if [[ -z "$qq" ]]; then
-    # --resume asks about a comment of its own step.
-    [[ "$kind" == comment && "$qstep" == "$step" ]] || _held_no_question "$token"
+    # --resume asks about a post of its own step.
+    [[ "$qstep" == "$step" ]] || _held_no_question "$token"
     _say "$nn held $token"
     echo "post.sh: $noun $nn is held with no question; run post.sh $project $issue --resume to ask one" >&2
     exit "$LEAK_HELD"
@@ -550,12 +564,10 @@ _held_again() {
     _ask_lines "$rec" "$qstep"
     exit 3
   fi
-  if [[ "$qstate" == "done" && "$kind" == comment && "$qstep" != "$step" ]]; then
+  if [[ "$qstate" == "done" && "$qstep" != "$step" ]]; then
     echo "post.sh: question $qq is answered, but step $qstep holds $noun $nn and the current step is $step; nothing acts on the answer" >&2
-  elif [[ "$qstate" == "done" && "$kind" == comment ]]; then
-    echo "post.sh: question $qq is answered; run post.sh $project $issue --resume to act on it" >&2
   elif [[ "$qstate" == "done" ]]; then
-    echo "post.sh: question $qq is answered; $noun $nn stays held until the answer is acted on (#1374)" >&2
+    echo "post.sh: question $qq is answered; run post.sh $project $issue --resume to act on it" >&2
   else
     echo "post.sh: issue $issue is held on question $qq" >&2
   fi
@@ -653,7 +665,7 @@ _call() {
     _hold_post cannot-run
   fi
   out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" "$verb" "$repo" "$num" \
-    --project "$project" --issue "$issue_name" --file "$staged_text" ${base:+--base "$staged_base"} \
+    --project "$project" --issue "$issue_name" --file "$staged_text" ${staged_base:+--base "$staged_base"} \
     --review "$staged_record" 2>"$errf")" || rc=$?
   cat -- "$errf" >&2 2>/dev/null || true
   url="${out%%$'\n'*}"
@@ -797,11 +809,19 @@ _act() {
     _say "$nn closed $st"
     exit 0
   fi
-  if [[ "$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$staged_text" 2>/dev/null)" != "$sha" ]]; then
+  if ! _hash_is "$staged_text" "$sha"; then
     question_unlock
     echo "post.sh: $staged_text is not the text that was reviewed; $noun $nn is not sent" >&2
     [[ "$cause" == post-unconfirmed ]] || cause="review-stale"
     _hold_post "$cause"
+  fi
+  # The verb writes over a body that equals the base it is given, so that base
+  # must be the one the edit was made from. The marker goes with this hold, so
+  # that recompose can close the edit; unconfirmed keeps what it said.
+  if [[ -n "$staged_base" ]] && ! _hash_is "$staged_base" "$base_sha"; then
+    question_unlock
+    echo "post.sh: $staged_base is not the base this edit was made from; edit $nn is not sent" >&2
+    _hold_post base-damaged
   fi
   rm -f "$pending"
   _take_marker || die "cannot write $pending"
@@ -811,8 +831,8 @@ _act() {
 
 # _resume_post <sidecar>: one held post, in a subshell of its own (the hold and
 # the send end in an exit). A post that is not held is nothing to do, but one
-# whose send was cut short is named: a step that writes its comment in other words
-# would post a second one.
+# whose send was cut short is named: a step that writes its text in other words
+# would send a second one.
 _resume_post() {
   local name="${1##*/}" by bad="" own cause rc=0
   rm -f "$errf"   # the last post's gate lines
@@ -830,27 +850,28 @@ _resume_post() {
     fi
     exit 0
   fi
-  by="$(_sc Step)" target="$(_sc Target)" sha="$(_sc Sha256)"
+  by="$(_sc Step)" target="$(_sc Target)" sha="$(_sc Sha256)" base_sha="$(_sc Base-sha256)"
   if [[ "$(_sc Kind)" != "$kind" ]] || ! _kind_words; then bad=Kind
   elif [[ -z "$by" ]]; then bad=Step
   elif ! _target_ok "$target"; then bad=Target
   elif ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then bad=Sha256
+  elif [[ "$kind" == edit-body && ! "$base_sha" =~ ^[0-9a-f]{64}$ ]]; then bad=Base-sha256
   elif ! [[ "$(_sc Question)" =~ ^([0-9]{2,4})?$ ]]; then bad=Question; fi
   if [[ -n "$bad" ]]; then
     echo "post.sh: $sidecar has no usable $bad; the post is left alone" >&2
     exit 1
   fi
-  if [[ "$kind" == edit-body ]]; then
-    echo "post.sh: edit $nn is held; a body edit is left alone until #1374" >&2
-    exit 0
-  fi
   if [[ "$by" != "$step" ]]; then
-    echo "post.sh: post $nn is held by step $by, not by $step; left alone" >&2
+    echo "post.sh: $noun $nn is held by step $by, not by $step; left alone" >&2
     exit 0
   fi
   own="$(_sc Question)" cause="$(_sc Cause)" acted="$(_sc Acted)"
   # Held with a marker: the post may be on the tracker, whatever held it.
   if _marked; then cause=post-unconfirmed; fi
+  if [[ "$kind" == edit-body ]]; then
+    unconfirmed="$(_sc Unconfirmed)"
+    [[ "${cause%% *}" != post-unconfirmed ]] || unconfirmed=yes
+  fi
   if ! _bound; then
     echo "post.sh: the questions of issue $issue cannot be listed; $noun $nn is left alone" >&2
     exit 1

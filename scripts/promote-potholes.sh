@@ -20,6 +20,10 @@
 #   <project> <issue-dir> --apply                              drain + commit
 #   <project> <issue-dir> --check                              claim vs union
 #   <project> --list-pending                                   undrained backlog
+#   <project> --check-curation --layer project|workflow [--base <rev>] [--to <rev>]
+#       did a hand edit of the layer file lose a citation or a seed twin, or break
+#       its format (#912)? Read-only: --to (default the working tree) against
+#       --base (default HEAD).
 #
 # Grammar (#612, scripts/lib/potholes.sh): every line ends `(<tok>[; <tok>]*).`,
 # each token in its layer's form; retire rewrites a line as `- [<section>] <text>
@@ -34,6 +38,8 @@
 #       holding devdoc_dir, lock held, or any failed op VALIDATION — stale,
 #       multi-hit, old+new both present, a rail — with the op and line quoted).
 #       Callers treat 3 as a warn, 1 as a die.
+#       --check-curation: 1 is a finding, or a --layer it refuses; 2 is also a
+#       revision or a layer file it cannot read; never 3.
 #
 # The --check CLAIM predicate, in one sentence: a `lessonslearned:` log entry
 # whose machine field says `register: N staged`, or whose text (the free-form
@@ -62,7 +68,8 @@ usage() {
        promote-potholes.sh <project> <issue-dir> --retire --layer project|workflow <old-line> <mechanism>
        promote-potholes.sh <project> <issue-dir> --amend  --layer project|workflow <old-line> <new-line>
        promote-potholes.sh <project> <issue-dir> --drop <op-number>   |  --apply  |  --check
-       promote-potholes.sh <project> --list-pending" >&2
+       promote-potholes.sh <project> --list-pending
+       promote-potholes.sh <project> --check-curation --layer project|workflow [--base <rev>] [--to <rev>]" >&2
     exit 2
 }
 
@@ -84,46 +91,17 @@ _op_count() {
     printf '%s\n' "${c:-0}"
 }
 
-# --list-pending needs no issue.
-if [ "${1:-}" = "--list-pending" ]; then
-    found=0
-    for f in "$devdoc_dir"/*/potholes-promotion.md; do
-        [ -e "$f" ] || continue
-        # #714: a quarantined issue's staging is left alone.
-        ! quarantine_marked "$(dirname -- "$f")" || continue
-        grep -q '^status: pending' "$f" || continue
-        found=1
-        n="$(_op_count "$f")" || die "--list-pending: unreadable staging file $f"
-        printf 'pending: %s (%s ops)\n' "$f" "$n"
-    done
-    [ "$found" -eq 1 ] || echo "no pending pothole promotions for $project"
-    exit 0
-fi
-
-issue_dir="${1:-}"; [ -n "$issue_dir" ] || usage
-quarantine_guard_dir "promote-potholes" "$issue_dir"
-shift
-[ -d "$issue_dir" ] || die "no such issue dir: $issue_dir"
-issue_id="$(basename "$issue_dir")"          # e.g. Issue-586; Issue-Fork-132 stays whole
-issue_n="${issue_id#Issue-}"                 # Fork-132 stays Fork-132, never #132
-stage="$issue_dir/potholes-promotion.md"
-
+# _resolve_layers — SETTER: fills $seed, $wf and $pr. Call it bare, never in `$(…)`: it die-exits.
 # Layer paths, resolved ONCE. seed always exists (plugin file); wf may be empty
 # (unconfigured) and either layer file may not exist yet (bootstrapped by --apply).
-seed="$(potholes_seed_path)"
-[ -f "$seed" ] || die "promote-potholes: plugin seed missing at $seed"
-_potholes_memo "$project"          # in THIS shell: one lookup for the whole run, and a failure dies here
-wf="$_POTHOLES_MEMO_WF"
-pr="$_POTHOLES_MEMO_PR"
-[ -n "$pr" ] || die "promote-potholes: project register path unresolvable (devdoc_dir unset?) for '$project'"
-
-# _commit_devdoc_raw — the operator's flag, read RAW (no gate; DA_YES cannot
-# stand in for it).
-_commit_devdoc_raw() { permission_value "$project" commit_devdoc; }   # #713: the policy alone under trust
-
-# Citation-STRIPPED body of a line — the WHOLE multi-token suffix (a token may
-# legitimately carry the project; the body may not).
-_body() { printf '%s' "$1" | sed -E "s/${POTHOLES_CITE_TAIL_RE}//"; }
+_resolve_layers() {
+    seed="$(potholes_seed_path)"
+    [ -f "$seed" ] || die "promote-potholes: plugin seed missing at $seed"
+    _potholes_memo "$project"          # in THIS shell: one lookup for the whole run, and a failure dies here
+    wf="$_POTHOLES_MEMO_WF"
+    pr="$_POTHOLES_MEMO_PR"
+    [ -n "$pr" ] || die "promote-potholes: project register path unresolvable (devdoc_dir unset?) for '$project'"
+}
 
 MODE=""
 TARGET=""
@@ -140,6 +118,103 @@ _layer_target() {
         *)        die "$MODE: unknown layer '$1' (project|workflow)" ;;
     esac
 }
+
+# --list-pending needs no issue.
+if [ "${1:-}" = "--list-pending" ]; then
+    found=0
+    for f in "$devdoc_dir"/*/potholes-promotion.md; do
+        [ -e "$f" ] || continue
+        # #714: a quarantined issue's staging is left alone.
+        ! quarantine_marked "$(dirname -- "$f")" || continue
+        grep -q '^status: pending' "$f" || continue
+        found=1
+        n="$(_op_count "$f")" || die "--list-pending: unreadable staging file $f"
+        printf 'pending: %s (%s ops)\n' "$f" "$n"
+    done
+    [ "$found" -eq 1 ] || echo "no pending pothole promotions for $project"
+    exit 0
+fi
+
+# --check-curation needs no issue: a curation is an edit outside one (#912). The file's path
+# in the repository is worked out in the working tree, for `--base A --to B` as well.
+if [ "${1:-}" = "--check-curation" ]; then
+    MODE="$1"; shift
+    cc_layer="" cc_base=HEAD cc_to=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --layer) cc_layer="${2:-}" ;;                            # empty: _layer_target refuses it
+            --base)  cc_base="${2:-}"; [ -n "$cc_base" ] || usage ;;
+            --to)    cc_to="${2:-}";   [ -n "$cc_to" ] || usage ;;
+            *) usage ;;
+        esac
+        shift; [ "$#" -eq 0 ] || shift
+    done
+    _cc_stop() { warn "$MODE: $1"; exit 2; }
+    # _cc_commit <flag> <rev> — SETTER: fills $cc_sha. The hex test is for `^HEAD`, which
+    # rev-parse --verify accepts and prints as `^<sha>`.
+    _cc_commit() {
+        cc_sha="$(devdoc_git_ro -C "$cc_repo" rev-parse --verify --end-of-options "$2^{commit}" 2>/dev/null)" || cc_sha=""
+        [[ "$cc_sha" =~ ^[0-9a-f]{40,64}$ ]] || _cc_stop "$1 '$2' is not a commit in $cc_repo (this check needs git 2.30 or later)"
+    }
+    # _cc_extract <flag> <rev> <sha> <file> — the layer file at that commit. A symlink there
+    # would give its link text, which holds no bullet, and every check would pass.
+    _cc_extract() {
+        local entry
+        entry="$(devdoc_git_ro --literal-pathspecs -C "$cc_repo" ls-tree --full-tree "$3" -- "$cc_rel")" || _cc_stop "$cc_rel cannot be read at $1 $2"
+        case "$entry" in
+            "100644 "*|"100755 "*) ;;
+            "") [ "$1" = --base ] || _cc_stop "$cc_rel does not exist at $1 $2"
+                [ "$2" != HEAD ] || [ -f "$TARGET" ] || _cc_stop "$TARGET exists neither in the working tree nor in the last commit"
+                [ "$2" != HEAD ] || _cc_stop "$cc_rel is not in the last commit, so there is nothing to compare it with: commit it first"
+                _cc_stop "$cc_rel does not exist at --base $2: pass a later --base" ;;
+            *)  _cc_stop "$cc_rel is not a regular file at $1 $2" ;;
+        esac
+        devdoc_git_ro -C "$cc_repo" show "$3:$cc_rel" > "$4" || _cc_stop "$cc_rel cannot be read at $1 $2"
+    }
+
+    _resolve_layers
+    _layer_target "$cc_layer"
+    [ -d "$(dirname -- "$TARGET")" ] || _cc_stop "$TARGET's directory does not exist in the working tree"
+    [ ! -L "$TARGET" ] || _cc_stop "$cc_layer register $TARGET is a symlink"
+    { cc_repo="$(devdoc_repo_top "$TARGET")" && cc_rel="$(devdoc_rel "$cc_repo" "$TARGET")"; } \
+        || _cc_stop "$TARGET is not inside a git repo"
+    _cc_commit --base "$cc_base"; cc_base_sha="$cc_sha"              # both, before any file is read
+    [ -z "$cc_to" ] || _cc_commit --to "$cc_to"
+
+    cc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/potholes.XXXXXX")" || _cc_stop "cannot create a temp directory"
+    trap 'rm -rf -- "$cc_tmp"' EXIT
+    _cc_extract --base "$cc_base" "$cc_base_sha" "$cc_tmp/base"
+    if [ -n "$cc_to" ]; then
+        _cc_extract --to "$cc_to" "$cc_sha" "$cc_tmp/to"
+    else
+        { [ -f "$TARGET" ] && cp -- "$TARGET" "$cc_tmp/to"; } || _cc_stop "$TARGET cannot be read in the working tree"
+    fi
+    if cmp -s "$cc_tmp/base" "$cc_tmp/to"; then
+        echo "no change between $cc_base and ${cc_to:-the working tree}"
+        exit 0
+    fi
+    potholes_curation_check "$cc_layer" "$cc_tmp/base" "$cc_tmp/to" "$seed" "$TARGET${cc_to:+ at $cc_to}" || exit "$?"
+    exit 0
+fi
+
+issue_dir="${1:-}"; [ -n "$issue_dir" ] || usage
+quarantine_guard_dir "promote-potholes" "$issue_dir"
+shift
+[ -d "$issue_dir" ] || die "no such issue dir: $issue_dir"
+issue_id="$(basename "$issue_dir")"          # e.g. Issue-586; Issue-Fork-132 stays whole
+issue_n="${issue_id#Issue-}"                 # Fork-132 stays Fork-132, never #132
+stage="$issue_dir/potholes-promotion.md"
+
+_resolve_layers
+
+# _commit_devdoc_raw — the operator's flag, read RAW (no gate; DA_YES cannot
+# stand in for it).
+_commit_devdoc_raw() { permission_value "$project" commit_devdoc; }   # #713: the policy alone under trust
+
+# Citation-STRIPPED body of a line — the WHOLE multi-token suffix (a token may
+# legitimately carry the project; the body may not).
+_body() { printf '%s' "$1" | sed -E "s/${POTHOLES_CITE_TAIL_RE}//"; }
+
 # _normalise_own_token <layer> <line> — the own token in the config spelling:
 # split → map the case-insensitive match → join (no separator regex here).
 _normalise_own_token() {
@@ -267,7 +342,7 @@ _retire_result() {   # <section-heading> <old> <mechanism> <layer> → the Retir
     own="$(potholes_own_token "$project" "$issue_id" "$4")"
     toks="$(potholes_cite_tokens "$2")" || { warn "$MODE: <old-line> has no well-formed citation: $2"; return 1; }
     potholes_tokens_has "$toks" "$own" || toks="${toks}"$'\n'"$own"
-    printf -- '- [%s] %s — mechanised by %s (%s).' "$sec" "$body" "$3" "$(printf '%s\n' "$toks" | potholes_cite_join)"
+    printf -- '- [%s] %s%s%s (%s).' "$sec" "$body" "$POTHOLES_RETIRED_SEP" "$3" "$(printf '%s\n' "$toks" | potholes_cite_join)"
 }
 # Say NOW what --apply will DEFER on later — cheap, so the operator hears it at
 # step 23 where the op can still be re-routed, not at cleanup.

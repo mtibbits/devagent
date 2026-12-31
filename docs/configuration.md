@@ -1223,6 +1223,12 @@ readers do not load them.
   is a doctor FAIL too, and so is one in the wrong one of the two tables above, in
   `[defaults]` or in `[project.<name>]`. As with every global failure, one in
   `[paths]` or `[defaults]` stops doctor before its per-project checks.
+- Check a curation before you commit it: `scripts/promote-potholes.sh <project>
+  --check-curation --layer workflow` (or `project`) compares the layer file with the
+  last commit. It exits 1 when a citation was lost, when the layer's own copy of a
+  plugin seed entry was lost, or when the file's format is broken, and it changes
+  nothing. For a curation already committed as `C`, add `--base C^ --to C`. It needs
+  git 2.30 or later (#912).
 
 A global `[archive]` table (#731) turns on the durable transcript archive:
 `transcripts_dir` (absolute, required), `host_id` (the machine's partition,

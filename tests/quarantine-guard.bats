@@ -705,7 +705,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 @test "guard: no undeclared caller is refused for a scan pick or touches it (#1047)" {
   # Every script that carries a guard line is either a case here or a named
   # exemption, so a new guarded script fails this test until it is classified.
-  local exempt="revise sync hold answer preship-deferred redraft review-wave post"
+  local exempt="revise sync hold answer preship-deferred redraft review-wave post post-draft"
   # Exact statuses, the same on the baseline (23be8ddf) and with this change.
   local -A want=(
     [next]=1 [switch]=0 [resume]=0 [stuck]=1 [unstuck]=1 [park]=1 [cleanup]=1 [commit]=1 [ship]=1
@@ -811,6 +811,8 @@ _refusal() {
   ./Issue-7:review-wave) echo '*refused (bad-issue)*' ;;
   round-2:review-wave) echo '*COULD NOT RUN*' ;;
   ./Issue-7:post) echo '*refused (usage)*' ;;
+  ./Issue-7:post-draft) echo '*usage: post-draft.sh*' ;;
+  round-2:post-draft) echo '*no such issue directory: */round-2*' ;;
   round-2:post) echo '*refused (issue): the issue has no checklist*' ;;
   round-2:branch|round-2:comments|round-2:commit|round-2:park|round-2:spike|round-2:revise) echo '*issue dir not found: */round-2*' ;;
   round-2:claims-check|round-2:evidence-stamp|round-2:preship-deferred|round-2:run-suite) echo '*no issue directory for round-2*' ;;
@@ -841,6 +843,7 @@ _refusal() {
     [review-wave]="wid %s mode"
     [next]="wid %s"
     [post]="wid %s --kind comment --target acme/widget#5 --file x --review y"
+    [post-draft]="wid %s --record post-draft-5"
   )
   local derived classified
   derived="$(_guarded '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+')"
@@ -865,7 +868,7 @@ _refusal() {
     done
   done
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
-  [ "$ran" -eq 72 ]
+  [ "$ran" -eq 74 ]
 }
 
 @test "guard: a slot value outside the id charset is checked, not skipped (#1047)" {

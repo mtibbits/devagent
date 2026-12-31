@@ -70,7 +70,7 @@ is.
 
 **R2 Answer first.**
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/post.sh" <project> <issue> --resume`, for
-a comment this step has held; first write again each post it reports
+a post this step has held; first write again each post it reports
 `closed superseded`. Then exit 0 goes on, any other as
 `skills/next/references/tracker-posts.md` says. Then
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> <step> --blocking`.

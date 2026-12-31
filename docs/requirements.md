@@ -626,7 +626,10 @@ tracker.
 - FR-64: devagent's template command lists every artifact template with the
   layer it resolves from and shows one under a banner naming its source; the
   pothole register shows as the union of its plugin, workflow and project
-  layers, each entry marked by layer. {refines: SR-14}
+  layers, each entry marked by layer. A read-only check compares a hand-edited
+  register layer with a committed version and names each lost citation, each
+  lost copy of a plugin entry and each break of the file format (#912).
+  {refines: SR-14}
 
 ### Work breakdown and status reports
 
@@ -1049,9 +1052,9 @@ Partly delivered. A requirement here that is not built yet starts with
   only after a leak gate (the permission gate, a private-name scan, a red-team record bound
   to the exact text, and the tracker's owner) that fails closed.
   Shipped in part: comments and issue-body edits, through `scripts/post.sh`
-  (#927, #967), which the steps use for comments (#1331) and not yet for edits
-  (#1374), and filings, through `scripts/capture/file.sh` (#968),
-  without the permission check, which the filing gate already is.
+  (#927, #967), which the steps use for both (#1331, #1374), and filings,
+  through `scripts/capture/file.sh` (#968), without the permission check, which
+  the filing gate already is.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
   without filing one twice, and keeps the harvest's ledger in step.

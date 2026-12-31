@@ -15,7 +15,7 @@
 # the issue directory, or the capture's through question_capture_dir, nothing
 # more.
 # The answer to a post's question is never the step's (#1331): the read passes
-# it over. When a comment the step holds has such an answer waiting, the first
+# it over. When a post the step holds has such an answer waiting, the first
 # form says so on stderr with the command that acts on it (_name_held_answers);
 # stdout and the exit are the same.
 # The read forms are read-only: no lock, no trust or quarantine call, no
@@ -71,22 +71,26 @@ _usage() {
   exit 2
 }
 
-# _name_held_answers: one stderr line for each held comment of the step whose
-# answer is done and not acted on. A held body edit is not named: nothing acts
-# on its answer until #1374.
+# _name_held_answers: one stderr line for each held comment or body edit of the
+# step whose answer is done and not acted on.
 _name_held_answers() {
-  local list state nn st kind path rc
+  local list state nn st kind path rc what
   [[ -d "$issue_dir/posts" ]] || return 0
   list="$(question_list "$issue_dir")" || return 0
   while IFS=$'\t' read -r state nn st kind path; do
     [[ "$state" == "done" && "$st" == "$step" && "$kind" == blocking && "${path##*/}" != STUCK ]] || continue
-    question_post "$path" && [[ "$_QP_PATH" == *-comment.md ]] || continue
+    question_post "$path" || continue
+    case "$_QP_PATH" in
+      *-comment.md) what=comment ;;
+      *-edit-body.md) what=edit ;;
+      *) continue ;;
+    esac
     [[ "$(stuck_header_value "$issue_dir/${_QP_PATH%.md}.state" State)" == held ]] || continue
     rc=0
     question_acted_logged "$issue_dir" "$nn" || rc=$?
     (( rc == 1 )) || continue
-    printf "answer-for-step.sh: question %s is a held comment's (%s) and is answered; run post.sh %s %s --resume first\n" \
-      "$nn" "$_QP_PATH" "$project" "$issue" >&2
+    printf "answer-for-step.sh: question %s is a held %s's (%s) and is answered; run post.sh %s %s --resume first\n" \
+      "$nn" "$what" "$_QP_PATH" "$project" "$issue" >&2
   done <<< "$list"
 }
 

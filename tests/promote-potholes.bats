@@ -500,6 +500,24 @@ teardown() { devagent_test_teardown; }
     [ "$(cd "$DEVDOC_REPO" && git log --format=%s | grep -c 'promote pothole-register')" -eq 2 ]
 }
 
+# --- order of checks (#912) ------------------------------------------------------
+
+@test "#912 the ops resolve the layers after the issue dir, and --list-pending never does" {
+    rm -f "$SEED"
+    run bash "$PP" "$TEST_PROJECT" "$DEVDOC_DIR/Issue-404" --add
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no such issue dir: $DEVDOC_DIR/Issue-404"* ]]
+    run bash "$PP" "$TEST_PROJECT" "$ID" --add
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"plugin seed missing at $SEED"* ]]
+    run bash "$PP" "$TEST_PROJECT" "$ID" --add --layer nope s l
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"plugin seed missing at $SEED"* ]]
+    run bash "$PP" "$TEST_PROJECT" --list-pending
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no pending pothole promotions for $TEST_PROJECT"* ]]
+}
+
 # --- --list-pending ------------------------------------------------------------
 
 @test "--list-pending names every undrained staging file" {

@@ -395,7 +395,7 @@ _fresh() {
 }
 
 @test "post: each cause offers its options" {
-  local cause want proj
+  local cause want proj kind
   local -A ids=(
     [names-hit]='recompose* release drop'
     [review-missing]='recompose* drop' [review-stale]='recompose* drop' [review-blocking]='recompose* drop'
@@ -403,7 +403,7 @@ _fresh() {
     [denylist-missing]='release* drop' [denylist-missing-unrecorded]='release* drop'
     [denylist-empty]='release* drop' [no-utf8-locale]='release* drop'
     [tracker-unavailable]='release* drop' [gate-error]='release* drop' [cannot-run]='release* drop'
-    [denylist-moved]='release* drop'
+    [denylist-moved]='release* drop' [base-damaged]='recompose* drop'
     [unowned]='posted-by-hand* drop' [push-mr]='posted-by-hand* drop' [trust]='posted-by-hand* drop'
     [post-unconfirmed]='posted-by-hand* resend drop'
   )
@@ -417,11 +417,11 @@ _fresh() {
     [gate-error]='post-gate: names hold gate-error scan-failed'
     [denylist-moved]='post-gate: names hold denylist-moved'
   )
-  # every cause of the gate's list, and post.sh's own two.
-  [ "$(printf '%s\n' "${!ids[@]}" | sort)" = "$(bash -c '. "$1"; printf "%s\n" "${POST_GATE_CAUSES[@]}" cannot-run post-unconfirmed' _ "$PG" | sort)" ]
+  # every cause of the gate's list, and post.sh's own three.
+  [ "$(printf '%s\n' "${!ids[@]}" | sort)" = "$(bash -c '. "$1"; printf "%s\n" "${POST_GATE_CAUSES[@]}" base-damaged cannot-run post-unconfirmed' _ "$PG" | sort)" ]
   for cause in "${!ids[@]}"; do
     _fresh
-    proj=alpha
+    proj=alpha kind=comment
     case "$cause" in
       names-hit) _hit ;;
       review-stale) printf 'Another text.\n' > "$BATS_TEST_TMPDIR/other.md"; pg_record "$BATS_TEST_TMPDIR/other.md" ;;
@@ -439,15 +439,25 @@ _fresh() {
       denylist-empty) : > "$PG_LIST" ;;
       cannot-run) _stub_verb 'exit 2' ;;
       post-unconfirmed) _stub_verb 'exit 1' ;;
+      base-damaged) kind=edit-body ;;   # an edit's alone, and --resume's
       *) _stub_verb "echo '${line[$cause]}' >&2; exit $(pg_held)" ;;
     esac
-    pg_run "${TREE:-$PLUGIN_ROOT}/scripts/post.sh" "$proj" Issue-7 --kind comment --target "$POST_TARGET" \
-      --file "$POST" --review "$RECORD"
+    if [ "$kind" = edit-body ]; then
+      _edit_named
+      post_edit
+      _reply 01 release
+      rm "$D/posts/01-edit-body.base.md"
+      _resume
+    else
+      pg_run "${TREE:-$PLUGIN_ROOT}/scripts/post.sh" "$proj" Issue-7 --kind comment --target "$POST_TARGET" \
+        --file "$POST" --review "$RECORD"
+    fi
     [ "$status" -eq 3 ] || { echo "$cause: rc=$status out=$output err=$stderr" >&2; false; }
     [ "${output%%$'\n'*}" = "01 held $cause" ] || { echo "$cause: $output" >&2; false; }
     want="$BATS_TEST_TMPDIR/devDoc/$proj/Issue-7/questions/01-improve.md"
+    [ "$kind" = comment ] || want="$D/questions/02-improve.md"
     [ "$(_ids "$want")" = "${ids[$cause]}" ] || { echo "$cause: got $(_ids "$want")" >&2; false; }
-    grep -qxF 'posts/01-comment.md' "$want"
+    grep -qxF "posts/01-$kind.md" "$want"
     rm -rf "$BATS_TEST_TMPDIR/devDoc/beta" "$TREE"
   done
 }

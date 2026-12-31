@@ -44,7 +44,7 @@ TRUST_SYSTEM_DIRS=(/etc/devagent/trust /c/ProgramData/devagent/trust)
 # #965 adds answer-for-step, for its one writing form (`--acted`); its read
 # forms exit before the call.
 # #1297 adds checklist-round, for both of its verbs. #929 adds redraft. #669
-# adds review-wave. #927 adds post. #1092 adds depends, for its check verb; record and
+# adds review-wave. #927 adds post, and #1374 post-draft. #1092 adds depends, for its check verb; record and
 # list, which read no backend, exit without the call.
 # tests/trust-entry.bats holds this list
 # equal to the callers in both directions. #720 adds sign. Each call sits at
@@ -57,7 +57,7 @@ TRUST_ENTRY_POINTS=(
   checklist-stuck checklist-unstuck commit branch spike promote-potholes
   migrate-checklist-numbering wbs-update statusreport wbs-init doctor
   quarantine-check milestones wbs-estimate answer answer-for-step efficiency
-  redraft review-wave post depends devdoc-commit-target
+  redraft review-wave post post-draft depends devdoc-commit-target
 )
 
 _TRUST_KINDS=" digest file scope id val "

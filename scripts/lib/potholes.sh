@@ -54,7 +54,10 @@ POTHOLES_SECTION_CAP=25                              # --add warns at >= this ma
 # shellcheck disable=SC2034  # consumed by tests/potholes-seed-canary.bats and the Issue-613 migration
 POTHOLES_SEED_TOTAL_CAP=100                          # the curated seed's hard bullet ceiling (#613)
 # Retired-line SHAPE — written by #612's _retire_result; #613's potholes_file_check polices WHERE it may sit.
-POTHOLES_RETIRED_LINE_RE='^- \[[^]]+\] .* — mechanised by '
+POTHOLES_RETIRED_SEP=' — mechanised by '              # between a retired line's text and its mechanism; no regex metacharacter
+POTHOLES_RETIRED_LINE_RE="^- \\[[^]]+\\] .*${POTHOLES_RETIRED_SEP}"
+# potholes_cite_tokens for the awk programs below: cite_tokens(<cited line>, <array>) — the count.
+_POTHOLES_AWK_TOKENS='function cite_tokens(s, toks) { sub(/^.*\(/, "", s); sub(/\)\.$/, "", s); return split(s, toks, "; ") }'
 # _potholes_plugin_name <dir> — the "name" in <dir>/.claude-plugin/plugin.json, or "".
 _potholes_plugin_name() {
   [ -f "$1/.claude-plugin/plugin.json" ] || return 1
@@ -183,7 +186,7 @@ potholes_file_check() {
     *) echo "potholes_file_check: unknown layer '$layer' (seed|project|workflow)" >&2; return 2 ;;
   esac
   FORM="$form" RF="$rf" RH="$POTHOLES_RETIRED_HEADING" TAIL="$POTHOLES_CITE_TAIL_RE" \
-  RL="$POTHOLES_RETIRED_LINE_RE" F="${3:-$f}" awk '
+  RL="$POTHOLES_RETIRED_LINE_RE" F="${3:-$f}" awk "$_POTHOLES_AWK_TOKENS"'
     function bad(reason) { printf "%s:%d: %s\n", ENVIRON["F"], FNR, reason > "/dev/stderr"; rc = 1 }
     BEGIN { rc = 0; prev = ""; retired = 0 }   # explicit: "never clean" AND "never spuriously dirty" are both load-bearing (Issue-316)
     /\r/   { bad("CR byte — register files are LF only") }
@@ -191,7 +194,7 @@ potholes_file_check() {
     /^- /  {
       if ($0 !~ ENVIRON["TAIL"]) bad("bullet does not end in the citation grammar (<tok>[; <tok>]*).")
       else {
-        t = $0; sub(/^.*\(/, "", t); sub(/\)\.$/, "", t); n = split(t, toks, "; ")   # potholes_cite_tokens, in awk
+        n = cite_tokens($0, toks)
         for (i = 1; i <= n; i++) if (toks[i] !~ ENVIRON["FORM"]) bad(sprintf(ENVIRON["RF"], toks[i]))
       }
       isret = ($0 ~ ENVIRON["RL"])
@@ -200,6 +203,85 @@ potholes_file_check() {
     }
     { prev = $0 }
     END { exit rc }' "$f"
+}
+
+# potholes_curation_check <layer> <base-file> <to-file> <seed-file> [<label>] — did a
+# hand edit of a register layer lose a citation or a seed twin, or break the file (#912)?
+# The text of an own entry is not compared. Prints a report, then one line per failure,
+# all on stdout:
+#   missing token: <tok> (was on: <base line>)   a citation token of any base bullet, Retired
+#                                                ones included, that no <to> bullet carries;
+#                                                compared whole and case-insensitively
+#   lost seed twin: <seed line>                  a base bullet whose body is a seed line's,
+#                                                now neither an active bullet with that body
+#                                                nor a Retired line made from it
+#   <label>:<line>: <reason>                     potholes_file_check on <to-file>
+# Active means under a `## ` heading that is not the Retired one, in all three files: a
+# bullet above the first heading is no twin, but its tokens count. One trailing CR is
+# dropped before comparing, so a CRLF copy fails on the contract alone. A base bullet
+# whose citation does not parse has no tokens to compare.
+# rc 0 clean, 1 on any failure, 2 unreadable / unknown layer / awk failed (never "clean").
+potholes_curation_check() {
+  local layer="$1" base="$2" to="$3" seed="$4" f rc=0 crc=0
+  case "$layer" in
+    project|workflow) ;;
+    *) echo "potholes_curation_check: unknown layer '$layer' (project|workflow)" >&2; return 2 ;;
+  esac
+  for f in "$base" "$to" "$seed"; do
+    [ -r "$f" ] || { echo "potholes_curation_check: cannot read $f" >&2; return 2; }
+  done
+  # `role=` operands name the files: an empty one has no line to be recognised by. awk
+  # exits 10 for a finding, since 1 is also busybox awk's own error exit.
+  RH="$POTHOLES_RETIRED_HEADING" SEP="$POTHOLES_RETIRED_SEP" TAIL="$POTHOLES_CITE_TAIL_RE" BYTES="$(($(wc -c < "$base"))) -> $(($(wc -c < "$to")))" \
+  LC_ALL=C awk "$_POTHOLES_AWK_TOKENS"'
+    function cut(s) {   # at a blank, so never inside a UTF-8 character
+      if (length(s) <= 100) return s
+      s = substr(s, 1, 100); sub(/ [^ ]*$/, "", s)
+      return s " ..."
+    }
+    function kept(body,   i, want) {
+      if (body in active_to) return 1
+      want = substr(body, 3) ENVIRON["SEP"]
+      for (i = 1; i <= nret; i++) if (substr(retired_to[i], 1, length(want)) == want) return 1
+      return 0
+    }
+    function row(role, sec) { return (n[role, sec] + 0) " " (tw[role, sec] + 0) " " (n[role, sec] - tw[role, sec]) }
+    FNR == 1 { sec = ""; retired = 0 }
+    { sub(/\r$/, "") }
+    /^## / {
+      sec = $0; retired = (sec == ENVIRON["RH"])
+      if (role != "seed" && !retired && !(sec in known)) { known[sec] = 1; secs[++ns] = sec }
+      next
+    }
+    /^- / {
+      body = $0; cited = sub(ENVIRON["TAIL"], "", body); active = (sec != "" && !retired)
+      if (role == "seed") { if (active && !(body in seeds)) seeds[body] = $0; next }
+      twin = (active && (body in seeds))
+      if (active) { total[role]++; n[role, sec]++; tw[role, sec] += twin } else if (retired) gone[role]++
+      if (role == "to") {
+        if (active) active_to[body] = 1
+        else if (retired && sub(/^- \[[^]]+\] /, "", body)) retired_to[++nret] = body
+      } else if (twin && !(body in twins)) { twins[body] = 1; twin_of[++nt] = body }
+      if (!cited) next
+      c = cite_tokens($0, toks)
+      for (i = 1; i <= c; i++) {
+        k = tolower(toks[i])
+        if (role == "to") have[k] = 1
+        else if (!(k in lost)) { lost[k] = "missing token: " toks[i] " (was on: " cut($0) ")"; tok_of[++nk] = k }
+      }
+    }
+    END {
+      printf "bullets: %d -> %d active, %d -> %d retired; file bytes: %s\n", total["base"], total["to"], gone["base"], gone["to"], ENVIRON["BYTES"]
+      print "active bullets, seed twins, own lines per section (before -> after):"
+      for (i = 1; i <= ns; i++) print "  " row("base", secs[i]) " -> " row("to", secs[i]) "  " secs[i]
+      for (i = 1; i <= nk; i++) if (!(tok_of[i] in have)) { bad = 10; print lost[tok_of[i]] }
+      for (i = 1; i <= nt; i++) if (!kept(twin_of[i])) { bad = 10; print "lost seed twin: " cut(seeds[twin_of[i]]) }
+      exit bad + 0
+    }' role=seed "$seed" role=base "$base" role=to "$to" || rc=$?
+  case "$rc" in 0|10) ;; *) echo "potholes_curation_check: awk failed (rc $rc)" >&2; return 2 ;; esac
+  potholes_file_check "$layer" "$to" "${5:-}" 2>&1 || crc=$?
+  [ "$crc" -le 1 ] || return 2
+  [ "$rc" -eq 0 ] && [ "$crc" -eq 0 ]
 }
 
 # potholes_line_sha1 <line> — sha1 of the LF-normalised line (one trailing CR

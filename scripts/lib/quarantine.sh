@@ -58,6 +58,7 @@ QUARANTINE_GUARD_POINTS=(
   oneshot-zerodiff preship-evidence preship-verified-head rebaseline rederive
   record-scope run-suite evidence-stamp quarantine-check claims-check preship-preflight
   preship-deferred hold wbs-estimate answer redraft review-wave post
+  post-draft
 )
 
 # The scripts the census sweep reaches that act on no issue dir's work: they

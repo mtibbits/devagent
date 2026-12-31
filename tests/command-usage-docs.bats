@@ -877,32 +877,36 @@ _tier_calls() {
     grep -qF "$t" <<< "$s91" || miss+=" $t"
   done
   grep -qF '├── posts/' <<< "$s35" || miss+=" §3.5:posts/"
-  # the options table: every cause the gate raises, and post.sh's own two
+  # the options table: every cause the gate raises, and post.sh's own three
   opts="$(awk '/^\*\*The hold\.\*\*/ { on = 1 } on && /^\| `/' <<< "$s91")"
   [ -n "$opts" ]
   for t in $(bash -c 'source "$1"; printf "%s\n" "${POST_GATE_CAUSES[@]}"' _ "$REPO/scripts/lib/post-gate.sh") \
-           cannot-run post-unconfirmed; do
+           base-damaged cannot-run post-unconfirmed; do
     grep -qF "\`$t\`" <<< "$opts" || miss+=" cause:$t"
   done
   [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
 }
 
 # --- #1331: where a step's comments go, and what each exit asks for -----------------
-@test "#1331 the reference states the rule, both forms, the exits and the rebuild" {
+@test "#1331 the reference states the rule, every form, the exits and the rebuild" {
   local ref="$REPO/skills/next/references/tracker-posts.md" flat usage t miss=""
   flat="$(_flat < "$ref")"
   usage="$(sed -n "s/^POST_USAGE='\\(.*\\)'$/\\1/p" "$REPO/scripts/post.sh")"
-  # both documented forms, less the plugin path, are forms of the script's usage
-  [ "$(grep -cE '^ +bash .*/scripts/post\.sh"' "$ref")" -eq 2 ]
+  # the documented forms, less the plugin path, are forms of the script's usage
+  [ "$(grep -cE '^ +bash .*/scripts/post\.sh"' "$ref")" -eq 3 ]
   while IFS= read -r t; do
     case "$t" in
       *--resume) [[ "$usage" == *" | $t" ]] || miss+=" [$t]" ;;
+      *--kind\ edit-body*) [ "$t" = "$(sed -e 's/ | post\.sh .*//' -e 's/(--kind comment | \([^)]*\))/\1/' <<<"$usage")" ] || miss+=" [$t]" ;;
       *) [ "$t" = "$(sed -e 's/ | post\.sh .*//' -e 's/(--kind comment | [^)]*)/--kind comment/' <<<"$usage")" ] || miss+=" [$t]" ;;
     esac
   done < <(sed -n 's|^ *bash "${CLAUDE_PLUGIN_ROOT}/scripts/\(post\.sh\)"|\1|p' "$ref")
-  for t in 'never bare `gh`' 'never asked about first' '#1374' 'redteam_post' 'Reviewed-sha256: %s' 'general-purpose' \
+  for t in 'never bare `gh`' 'never asked about first' 'redteam_post' 'post-draft.sh" <project> <issue> --record <name>' 'general-purpose' \
            'closed superseded' 'also when the same run ends in another exit' '--in-session' '--no-ask' 'checklist-stuck.sh" --unattended-only --name <step>' 'leak-held' \
-           'record-denylist' 'analysis/post-<step>-<n>.md' 'analysis/post-<step>-<n>-review.md'; do
+           'record-denylist' 'analysis/post-<step>-<n>.md' 'analysis/post-<step>-<n>-review.md' \
+           '`edit-<step>-<n>.base.md`' '`edit-<step>-<n>.md`' '`edit-<step>-<n>-review.md`' 'the base is now the body that the issue has' \
+           'post-draft.sh" <project> <issue> --edit <name> --target <repo>#<n>' '`answer <path>`, after `fresh`' 'Read that record before you write' \
+           'This gives leave to send, not to decide.' 'acceptance criteria or scope' 'refreshes it'; do
     grep -qF -- "$t" <<<"$flat" || miss+=" [$t]"
   done
   [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
@@ -911,7 +915,78 @@ _tier_calls() {
   [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
   # every invocation of next loads the pointer
   awk '/^---$/{c++; next} c>=2{print}' "$REPO/skills/next/SKILL.md" \
-    | grep -qxF 'Tracker comments go through `scripts/post.sh`, never bare `gh`, and are never asked about first. Rules: references/tracker-posts.md.'
+    | grep -qxF 'Tracker comments and issue-body edits: `scripts/post.sh`, never bare `gh`, never asked about first. Rules: references/tracker-posts.md.'
+}
+
+# _refute_words <file> <ERE>...: no text of <file> matches, a phrase wrapped over
+# two lines included. A grep that could not run is not "no match".
+_refute_words() {
+  local f="$1" flat re rc
+  shift
+  flat="$(_flat < "$f")" || return 1
+  for re in "$@"; do
+    rc=0
+    grep -qE -- "$re" <<<"$flat" || rc=$?
+    [ "$rc" -eq 1 ] || { echo "$f (rc $rc): $re" >&2; return 1; }
+  done
+}
+
+@test "#1374 the documents state what --resume does with an edit" {
+  . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
+  local s91 s76 t miss=""
+  s91="$(_spec_sec 9.1)"
+  t="$(sed -n "s/^  echo 'post-draft.sh: usage: \\(.*\\)' >&2$/\\1/p" "$REPO/scripts/post-draft.sh")"
+  [ -n "$t" ] && grep -qxF "    $t" <<<"$s91" || miss+=" §9.1:post-draft.sh"
+  s91="$(_flat <<<"$s91")"
+  s76="$(_spec_sec 7.6 | _flat)"
+  # the standing answer's four points
+  for t in 'It goes through `post.sh --kind edit-body`, never bare `gh`, and is never asked about first.' \
+           'saves the output of `github.sh issue-body` as the base, edits a copy of it, keeps both files at a fixed place' \
+           'A step entered again sends the same two files; only after a post closes as `superseded`' \
+           '`post.sh` does not refresh the local `issue.md`; a step that relies on that file refreshes it.' \
+           'The answer gives leave to send, not to decide' 'the answer to a held comment or a held edit waits'; do
+    grep -qF -- "$t" <<<"$s76" || miss+=" §7.6:[$t]"
+  done
+  for t in 'each comment and each edit the current step holds' '`Unconfirmed` (`yes` for an edit' \
+           '| `base-damaged` (an edit'"'"'s alone, from `--resume`) | `recompose`, `drop` |' \
+           'the base first and the names after it' 'must have the hash `Base-sha256`' 'may already have been made' \
+           '| `staged <NN> <state>` | 0 |' '| `fresh` | 0 |' '| `fresh`, then `answer <path>` | 0 |' \
+           'Nothing in post.sh ties a text to the base it was built from' "A held post waits for its step's next \`--resume\`"; do
+    grep -qF -- "$t" <<<"$s91" || miss+=" §9.1:[$t]"
+  done
+  _flat < "$REPO/README.md" | grep -qF 'A change of acceptance criteria or scope is still your decision' || miss+=" README:criteria"
+  # the two rules the page defers to
+  _flat < "$C/improve.md" | grep -qF 'A finding that only an AC or scope change can resolve: hold now' || miss+=" improve"
+  _flat < "$REPO/docs/fix-recheck-rounds.md" | grep -qF 'You never edit issue.md or the tracker' || miss+=" fix-recheck"
+  _flat < "$REPO/README.md" | grep -qF 'edit the body of a GitHub issue, without asking you first (#1331, #1374)' || miss+=" README"
+  _req FR-128 | _flat | grep -qF 'which the steps use for both (#1331, #1374)' || miss+=" FR-128"
+  [ "$(changelog_text "$REPO" | grep -cE '^- \*\*Added: .*\(#1374\)\.\*\*')" -eq 1 ] || miss+=" changelog"
+  [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+}
+
+@test "#1374 no home still asks before a body edit" {
+  local f
+  local -a gone=(
+    'until[ #]+1374'
+    'still asked about first'
+    'not yet for edits'
+    'body by itself yet'
+    '#1374 does both'
+    '#1374 for an edit'
+    'acted on \(#1374\)'
+  )
+  for f in "$REPO/skills/next/references/tracker-posts.md" "$REPO/skills/next/SKILL.md" \
+           "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" "$REPO/README.md" "$REPO/docs/requirements.md" \
+           "$REPO"/changelog.d/*.md "$REPO/scripts/post.sh" "$REPO/scripts/answer-for-step.sh"; do
+    _refute_words "$f" "${gone[@]}"
+  done
+  # control: each phrase is seen, wrapped too
+  printf '%s\n' 'It is still' 'asked about first, until' '#1374, and not yet' 'for edits. No step edits a body by' 'itself yet;' \
+    '#1374 does' 'both, or #1374' 'for an edit, until the answer is acted' 'on (#1374).' > "$BATS_TEST_TMPDIR/old.md"
+  for f in "${gone[@]}"; do
+    run _refute_words "$BATS_TEST_TMPDIR/old.md" "$f"
+    [ "$status" -eq 1 ]
+  done
 }
 
 @test "#1331 the spec states --resume's lines, order and rules, and no home still promises them" {
@@ -921,7 +996,7 @@ _tier_calls() {
   s76="$(_spec_sec 7.6 | _flat)"
   for t in 'post.sh <project> <issue> --resume' '`<NN> closed <state>`' 'Acted' \
            'a trust or quarantine code (the first seen); 1 for any other failure; `leak-held`; 3; 0' \
-           'No script checks that a step used `post.sh`' 'a held edit until #1374'; do
+           'No script checks that a step used `post.sh`'; do
     grep -qF -- "$t" <<<"$s91" || miss+=" §9.1:[$t]"
   done
   for t in '**Tracker posts (#1331, operator ruling of 2026-11-08).**' 'never asked about first' \
