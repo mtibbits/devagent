@@ -360,3 +360,112 @@ $D/posts/01-edit-body.review.md" ] || { cat "$args" >&2; false; }
   _is 1 "01 held names-hit"
   [[ "$stderr" != *--resume* ]]
 }
+
+# ---- the two readers ---------------------------------------------------------------
+
+@test "edit: answer-for-step passes over an edit's answers" {
+  local own
+  own="$(_eq 01)"
+  _door() {
+    run --separate-stderr "$PLUGIN_ROOT/scripts/answer-for-step.sh" alpha Issue-7 improve --blocking
+    _is 0 "$own"$'\t'a || { echo "$1" >&2; return 1; }
+    [ "$stderr" = "${2:-}" ] || { echo "$1: $stderr" >&2; return 1; }
+  }
+  _own 01
+  _done "$own" a
+  _edit_named
+  post_edit
+  _is 3 "01 held names-hit
+$(_ask_block 02)"
+  _door "before the first answer"
+  _reply 02 release
+  _door "first answer" "answer-for-step.sh: question 02 is a held edit's (posts/01-edit-body.md) and is answered; run post.sh alpha Issue-7 --resume first"
+  _resume
+  _is 3 "01 held names-hit
+$(_ask_block 03)"
+  _door "held again"
+  _reply 03 drop
+  _resume
+  _is 0 "01 closed dropped"
+  _door "closed"
+}
+
+# _staged <base> <text> <status> <stdout>: post-staged.sh's answer for the two
+# files; it writes nothing.
+_staged() {
+  local before
+  before="$(_snap)"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/post-staged.sh" alpha Issue-7 --base "$1" --file "$2"
+  _is "$3" "$4" || return 1
+  [ "$(_snap)" = "$before" ] || { echo "post-staged.sh wrote something" >&2; return 1; }
+}
+
+@test "post-staged: prints staged, superseded or none" {
+  local n
+  _edit_named
+  [ ! -e "$D/posts" ]
+  _staged "$BASE" "$POST" 0 none
+  post_edit
+  _staged "$BASE" "$POST" 0 "staged 01 held"
+  # both files count: a newer base, or a newer text, was never staged
+  _edit_other
+  _staged "$OTHER" "$POST" 0 none
+  _staged "$BASE" "$OTHER" 0 none
+  _reply 01 drop
+  _resume
+  _staged "$BASE" "$POST" 0 "staged 01 dropped"
+  post_reset
+  _named_held
+  _reply 01 recompose
+  _resume
+  _staged "$BASE" "$POST" 0 "superseded 01"
+  # a live post beside a superseded one, whichever is newer
+  sed 's/^State:.*/State:       posted/' "$D/posts/01-edit-body.state" > "$D/posts/02-edit-body.state"
+  _staged "$BASE" "$POST" 0 "staged 02 posted"
+  cp "$D/posts/01-edit-body.state" "$D/posts/03-edit-body.state"
+  _staged "$BASE" "$POST" 0 "staged 02 posted"
+  # the newest is by number: the names sort 100 before 99
+  for n in 100 99; do cp "$D/posts/02-edit-body.state" "$D/posts/$n-edit-body.state"; done
+  _staged "$BASE" "$POST" 0 "staged 100 posted"
+  sed -i 's/^State:.*/State:       superseded/' "$D"/posts/*.state
+  _staged "$BASE" "$POST" 0 "superseded 100"
+}
+
+@test "post-staged: what it cannot tell is exit 1 with an empty stdout" {
+  local key sc="$D/posts/01-edit-body.state"
+  _edit_named
+  _staged "$BATS_TEST_TMPDIR/no-such" "$POST" 1 ""
+  [[ "$stderr" == *"cannot tell: cannot hash $BATS_TEST_TMPDIR/no-such"* ]] || { echo "$stderr" >&2; false; }
+  _staged "$BASE" "$BATS_TEST_TMPDIR/no-such" 1 ""
+  # the sidecar is another edit's, which does not make it less unreadable
+  for key in State Sha256 Base-sha256; do
+    post_reset
+    _held_edit 01 names-hit
+    sed -i "/^$key:/d" "$sc"
+    _staged "$POST" "$POST" 1 ""
+    [[ "$stderr" == *"cannot tell: $sc has no usable $key"* ]] || { echo "$key: $stderr" >&2; false; }
+  done
+  rm "$sc"
+  mkdir "$sc"
+  _staged "$BASE" "$POST" 1 ""
+  [[ "$stderr" == *"cannot tell: cannot read $sc"* ]] || { echo "$stderr" >&2; false; }
+  rm -r "$D/posts"
+  : > "$D/posts"
+  _staged "$BASE" "$POST" 1 ""
+}
+
+@test "post-staged: a wrong call is exit 2" {
+  local -a call
+  local c
+  _edit_named
+  for c in "" "alpha Issue-7" "alpha Issue-7 --base $BASE" "alpha Issue-7 --file $POST" "alpha --base $BASE --file $POST" \
+           "alpha Issue-7 x --base $BASE --file $POST" "alpha Issue-7 --base $BASE --base $BASE --file $POST" \
+           "alpha Issue-7 --base $BASE --file $POST --file $POST" "alpha Issue-7 --base $BASE --file" \
+           "alpha Issue-7 --base $BASE --file $POST --frob" "nosuch Issue-7 --base $BASE --file $POST" \
+           "alpha ../Issue-7 --base $BASE --file $POST" "alpha Issue-9 --base $BASE --file $POST"; do
+    read -ra call <<<"$c"
+    run --separate-stderr "$PLUGIN_ROOT/scripts/post-staged.sh" "${call[@]}"
+    _is 2 "" || { echo "call: $c" >&2; false; }
+    [ "$stderr" = 'post-staged.sh: usage: post-staged.sh <project> <issue> --base <base> --file <text>' ] || { echo "call: $c: $stderr" >&2; false; }
+  done
+}

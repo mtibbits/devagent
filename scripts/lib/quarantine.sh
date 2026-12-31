@@ -73,6 +73,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [scope-rules]="reader; refuses a marked issue dir unread (#1318)"
   [questions]="reader; lists questions across projects and prints a quarantined issue's as skipped, without its text (#1334)"
   [answer-for-step]="reader; --acted writes one line to a capture record, and a capture is no issue dir (#965)"
+  [post-staged]="reader; compares two files' hashes with the issue's post sidecars and prints one line (#1374)"
   [suite-schedule]="reader; prints the effective suite_schedule (#1265)"
   [issue-context]="reader; prints the issue's tree, branch, baseline and pending comments path (#751)"
   [pothole-pages]="reader; reads issue.md and imPlan.md and writes only under <devagent home>/state or --dir (#1358)"
