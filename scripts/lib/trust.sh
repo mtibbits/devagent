@@ -57,7 +57,7 @@ TRUST_ENTRY_POINTS=(
   checklist-stuck checklist-unstuck commit branch spike promote-potholes
   migrate-checklist-numbering wbs-update statusreport wbs-init doctor
   quarantine-check milestones wbs-estimate answer answer-for-step efficiency
-  redraft review-wave post depends
+  redraft review-wave post depends devdoc-commit-target
 )
 
 _TRUST_KINDS=" digest file scope id val "

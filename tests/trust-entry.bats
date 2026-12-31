@@ -115,6 +115,7 @@ _argv_for() {
     review-wave)                 ARGS=(wid Issue-7 mode) ;;
     depends)                     ARGS=(--project wid check Issue-7) ;;
     post)                        ARGS=(wid Issue-7 --kind comment --target acme/widget#5 --file x --review y) ;;
+    devdoc-commit-target)        ARGS=(gate wid) ;;
     answer-for-step)             ARGS=(wid --capture idea --acted 01) ;;
     stuck)                       ARGS=(wid "a reason") ;;
     revise)                      ARGS=(wid --no-chain) ;;

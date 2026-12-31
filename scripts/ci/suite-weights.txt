@@ -43,6 +43,7 @@
 # 0.76; mergemr-rules gained four tests (5 s there), so 160 became 164.
 # Hand-derived (#828): lib_depends.bats, summed test seconds on that box (7 s, one file at
 # a time), times 0.76; ship.bats gained three tests (5.4 s there), so 70 became 75.
+# Hand-derived (#1388): devdoc-commit-target.bats, the same way (137 s, one file at a time).
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -117,6 +118,7 @@ crrf.bats 1
 depends-check.bats 11
 depends.bats 1
 devdoc-commit-dir.bats 2
+devdoc-commit-target.bats 104
 devdoc-lock.bats 5
 devdoc-sync-nopush.bats 3
 devdoc-sync.bats 28

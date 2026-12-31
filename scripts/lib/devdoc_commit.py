@@ -292,7 +292,7 @@ def judge(run, d, now):
         json.dump(out, fh)
     put(d + "/due", [str(i) for i, v in enumerate(out) if not v["holds"]])
     put(d + "/held", [str(i) for i, v in enumerate(out) if v["holds"]])
-    put(d + "/unseen", unseen)      # last: the script takes it as the sign of a full verdict
+    put(d + "/unseen", unseen)      # last: the script takes it for a full verdict
 
 
 def write_specs(d, i, item, home, files, changed, projects):
