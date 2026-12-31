@@ -1275,7 +1275,7 @@ _absent() {
     [ ! -r "$SOURCE_DIR/locked" ] || skip "this user or filesystem reads a mode 000 file"
     run_shellcheck_analyzer
     [ "$status" -eq 0 ]
-    grep -qxF 'not read (no extension, first line unreadable): locked' "$(_artifact)"
+    grep -qxF 'not read (no extension; first line unreadable, or the name is -): locked' "$(_artifact)"
     [[ "$output" == *"locked"* ]]
     grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
 }
@@ -1288,6 +1288,16 @@ BANG='@test t { ! grep -q x /dev/null; }'
 _bats_baseline() {
     printf '%s\n' '#!/usr/bin/env bats' '@test "ok" { true; }' "$@" > "$SOURCE_DIR/t.bats"
     _rebaseline
+}
+
+@test "a script named - is named, not scanned from stdin (#1066)" {
+    # ShellCheck takes the name - for its stdin, also after --.
+    printf '#!/bin/sh\ncd /brand-new\n' > "$SOURCE_DIR/-"
+    run_shellcheck_analyzer <<< $'#!/bin/sh\ncd /from-stdin'
+    [ "$status" -eq 0 ]
+    grep -qxF 'not read (no extension; first line unreadable, or the name is -): -' "$(_artifact)"
+    grep -qx 'NEW findings: 0 (empty scope)' "$(_artifact)"
+    _absent 'SC2164'
 }
 
 @test "a changed bats line with a bare ! gives one NEW SC2314 finding (#1066)" {
@@ -1536,6 +1546,14 @@ E305='E305 expected 2 blank lines after class or function definition, found 1'
     run_shellcheck_analyzer
     grep -qx 'shellcheck: exit=1' "$(_artifact)"
     _failed_leg 'flake8: exit=2' 'bad option'
+}
+
+@test "a name with the separator byte fails the flake8 leg and is named as the cause (#1066)" {
+    printf 'x = 1\n' > "$SOURCE_DIR/"$'a\036b.py'
+    _stub_flake8 1 $'a\036b.py' 1 1 'E1 x'
+    run_shellcheck_analyzer
+    _failed_leg 'flake8: exit=1, output unreadable' 'byte 0x1E'
+    _absent $'\036'
 }
 
 @test "a leg that cannot enter the measured tree says so and counts nothing (#1066)" {

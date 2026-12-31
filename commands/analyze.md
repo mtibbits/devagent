@@ -82,13 +82,19 @@ The `shellcheck` family has three legs (#1066). One `NEW findings:` line counts 
 - **shellcheck** at `--severity=warning`, over `*.sh`, `*.bats`, `*.bash`, and every file
   with no extension (no dot after the first character of its name) whose first line is a
   `#!` for `sh`, `bash` or `bats`. A symlink with no extension is left out: its target is
-  scoped under its own name. A file with no extension that cannot be read is named on a
-  `not read (no extension, first line unreadable):` line.
+  scoped under its own name. A file with no extension that cannot be read, or one named
+  `-`, which shellcheck takes for its stdin, is named on a
+  `not read (no extension; first line unreadable, or the name is -):` line.
 - **SC2314** over the `*.bats` files: `shellcheck -S style -i SC2314`. The rule ("In Bats,
-  `!` does not cause a test failure") is a style note, so the first leg never reports it.
+  `!` does not cause a test failure") is an error only where the `!` is not the test's last
+  command. As the last command it is a style note, which the first leg does not report. A
+  finding that both legs report counts once.
 - **flake8** over the `*.py` files, with `--max-line-length=90`. The project's other flake8
-  settings apply, so a file that its `exclude` covers is listed under `python scope:` and
-  yet not linted: flake8 skips it without a word.
+  settings apply, but its `exclude` works differently here, because each file is named on
+  flake8's command line. A directory name such as `vendor` excludes nothing, so changed
+  files below it are linted. A pattern that matches a file's own name or its whole path
+  (`vendor/*`) does exclude it: the file is listed under `python scope:` and yet not
+  linted, and flake8 does not say so.
 
 The last two have a section each below the counts, with a status line: `sc2314: exit=<rc>`
 and `flake8: exit=<rc>`, or `not run (<why>)`. When no `*.bats` or no `*.py` changed, that
@@ -129,7 +135,7 @@ is shown in `$'...'` form. When that cannot be done, the scan has failed, with a
 `sc2314:` and `flake8:` take the same two endings. flake8 exits 1 both for findings and for
 its own crash, so its leg is `output unreadable` when stderr holds a traceback, or when
 there is no finding to go with the 1: a bad value in the project's flake8 settings, a file
-name that is not UTF-8, or a setting that hides the findings (`quiet`, `output-file`). Fix
+name that is not UTF-8, or `quiet`, which hides the findings. Fix
 the setting, or take flake8 off PATH: that skips the leg, and the artifact records it.
 
 The scope and the changed-line ranges ignore the user's git config for colour, external

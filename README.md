@@ -1102,8 +1102,9 @@ stub; loading the harness installs the stub, so the two cannot drift apart.
 
 CI gates `tests/*.bats` against shellcheck **SC2314** — "In bats, `!` does
 not cause a test failure", a vacuous negative assertion (`! grep -q x foo`)
-that `bats` silently passes. The failure only shows up in GitHub Actions,
-*after* a push.
+that `bats` silently passes. Workflow step 13 reports one on a changed line
+(`analyze = "shellcheck"`) but never fails on it. The failure only shows up in
+GitHub Actions, *after* a push.
 
 To catch it in the dev loop instead, enable the tracked pre-push hook:
 

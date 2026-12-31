@@ -1589,6 +1589,26 @@ _python_head() {
     done
 }
 
+@test "a real artifact of a Python-only change passes preship (#1066 e2e)" {
+    # No shell file, so no `shellcheck:` line: its count line follows `scope:`.
+    local head stamp art="$DEVDOC_DIR/Issue-1/analysis/2026-07-10-shellcheck.txt"
+    _python_head
+    git rm -q clean.sh; git commit -q -m 'python only'
+    head="$(git rev-parse HEAD)"
+    _artifact "$head" no 100 100 0 20 0
+    _stub_flake8 1 m.py 1 1 'E1 x'
+    DEVAGENT_DATE_OVERRIDE=2026-07-10 run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    run grep -c '^shellcheck: ' "$art"
+    [ "$status" -eq 1 ]
+    grep -q '^NEW findings: 1 ' "$art"
+    _mr "100/100 bats, 20 pytest @ $head" 2
+    while IFS= read -r stamp; do _ev "$stamp"; done < <(grep '^analyzer: ' "$art")
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"omitted"* ]]
+}
+
 @test "a real failed flake8 scan is refused at preship (#1066 e2e)" {
     local head
     _python_head

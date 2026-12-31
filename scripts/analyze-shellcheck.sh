@@ -158,6 +158,11 @@ _scope_kind() {
     esac
     case "${1##*/}" in ?*.*) return 0 ;; esac
     [ ! -L "$tree_dir/$1" ] || return 0
+    if [ "$1" = - ]; then      # ShellCheck takes this name for its stdin, also after --
+        unread_files+=("$1")
+        warn "analyze-shellcheck: a file named '-' cannot be given to shellcheck; it is not scanned"
+        return 0
+    fi
     # Not `if ! { … } < file`: bash does not invert the status of a group whose
     # redirection failed (measured on 5.2).
     if { IFS= read -r -n 256 line || true; } 2>/dev/null < "$tree_dir/$1"; then
@@ -287,7 +292,7 @@ _names_line() {
     # tests/analyze-shellcheck.bats pins it exactly — one line, space-joined, no
     # trailing space.
     _names_line 'untracked (whole-file scope):' "${untracked[@]}"
-    _names_line 'not read (no extension, first line unreadable):' "${unread_files[@]}"
+    _names_line 'not read (no extension; first line unreadable, or the name is -):' "${unread_files[@]}"
 } > "$out"
 
 # The SC2314 and Python legs (#1066) run after the main scan and before any count is
@@ -366,8 +371,8 @@ _leg_finish() {
 }
 
 sc2314_fix="fix what its stderr in the artifact names, or re-run /devagent:analyze once the tree settles; to skip the analyzer for a project, set analyze = \"none\""
-# CI and .githooks/pre-push fail on SC2314 in tests/*.bats. It is a style-level note, so the
-# main scan at --severity=warning never reports it.
+# CI and .githooks/pre-push fail on SC2314 in tests/*.bats. The main scan reports it only
+# where the `!` is not the test's last command (an error); as the last one it is a style note.
 _sc2314_leg() {
     sections+="=== SC2314 (*.bats, shellcheck -S style -i SC2314) ==="$'\n'
     if [ "${#bats_files[@]}" -eq 0 ]; then
@@ -424,20 +429,21 @@ if status > 1:
     sys.exit(0)
 if status == 1 and not parts:
     stop(3, "exit 1 with no finding in it: the scan died, or a setting of the project"
-            " (quiet, output-file) hides the findings")
+            " (quiet) hides the findings")
 out = []
 for i in range(0, len(parts), 2):
     name, rest = parts[i], b"".join(parts[i + 1:i + 2])
     m = re.match(rb":(\d+):(\d+: (\S+)[^\r\n]*)", rest)
     if name not in names or not m:
-        stop(3, "not a finding in a scanned file: " + ascii(name + rest)[1:])
+        stop(3, "not a finding in a scanned file (or a file name, or a source line that"
+                " show-source prints, holds the byte 0x1E): " + ascii(name + rest)[1:])
     line, text, code = m.groups()
     if (code == b"E902" and int(line) == 0) or not os.access(name, os.R_OK):
         stop(4, "names a file that is not there or cannot be read: " + ascii(name)[1:])
     out += [name, line, text]
 sys.stdout.buffer.write(b"".join(field + b"\0" for field in out))
 '
-fl_fix="fix what flake8's stderr in the artifact names (a bad value in the project's flake8 settings, a file name that is not UTF-8); if it names nothing, take \`quiet\` or \`output-file\` out of those settings, because they hide the findings; if a file is missing, re-run /devagent:analyze once the tree settles; or take flake8 off PATH, which skips the Python leg and is recorded as such"
+fl_fix="fix what flake8's stderr in the artifact names (a bad value in the project's flake8 settings, a file name that is not UTF-8); if it names nothing, take \`quiet\` out of those settings, because it hides the findings; if a file is missing, re-run /devagent:analyze once the tree settles; or take flake8 off PATH, which skips the Python leg and is recorded as such"
 _python_leg() {
     sections+="=== Python (flake8 --max-line-length=90) ==="$'\n'
     if [ "${#py_files[@]}" -eq 0 ]; then
