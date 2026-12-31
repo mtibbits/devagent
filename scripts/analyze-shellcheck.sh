@@ -99,6 +99,21 @@ sc_version_out="$("$sc_bin" --version 2>/dev/null || true)"
 sc_version="$(sed -n '/^version:/{s/^version:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}' <<< "$sc_version_out")"
 [ -n "$sc_version" ] || sc_version="(version unknown)"
 
+# _flake8_resolve - setter, called once a *.py is in scope (#1066): fl_bin is the flake8 on
+# PATH, anchored like sc_bin, or empty; fl_stamp is the artifact's line for it. A flake8
+# that is not there does not fail the step, so the stamp says that it did not run: step 14
+# copies it into the MR.
+_flake8_resolve() {
+    local version
+    fl_stamp="analyzer: flake8 not run (not found on PATH)"
+    fl_bin="$(command -v flake8 2>/dev/null)" || { fl_bin=""; return 0; }
+    case "$fl_bin" in /*) ;; */*) fl_bin="$PWD/$fl_bin" ;; esac
+    version="$("$fl_bin" --version 2>/dev/null || true)"
+    version="${version%%[[:space:]]*}"      # the real text runs on, over two lines
+    [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || version="(version unknown)"
+    fl_stamp="analyzer: flake8 $version"
+}
+
 baseline="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
 [ -n "$baseline" ] || baseline="$(config_get_project_field "$project" default_baseline 2>/dev/null || true)"
 [ -n "$baseline" ] || die "no baseline_sha in state and no default_baseline in config"
@@ -202,6 +217,8 @@ bats_files=()
 for f in "${files[@]}"; do
     case "$f" in *.bats) bats_files+=("$f") ;; esac
 done
+fl_bin="" fl_stamp=""
+[ "${#py_files[@]}" -eq 0 ] || _flake8_resolve
 
 # #692: from here on the artifact exists, so a death has to leave its mark in it. The
 # stage names what was running; it is empty when nothing is owed: a finished scan, or a
@@ -238,6 +255,7 @@ _shown() {
     echo "date: $(date_tag)"
     echo "baseline: $baseline"
     echo "analyzer: shellcheck $sc_version"
+    [ -z "$fl_stamp" ] || echo "$fl_stamp"
     printf '%s\n' "$WORKTREE_STAMP"   # #689: above scope:, out of reach of names and findings
     echo "scope: ${#files[@]} file(s)"
     for f in "${files[@]}"; do _shown "$f"; printf '  %s\n' "$shown"; done
@@ -263,9 +281,9 @@ _unread_line() {
     echo
 }
 
-# The SC2314 leg (#1066) runs after the main scan and before any count is written. It adds
-# its lines to $sections, which follow the counts, and its findings to the same arrays, so
-# that one `NEW findings:` line speaks for every leg and none is written over a leg that
+# The SC2314 and Python legs (#1066) run after the main scan and before any count is
+# written. Each adds its lines to $sections, which follow the counts, and its findings to
+# the same arrays, so that one `NEW findings:` line speaks for every leg and none is written over a leg that
 # failed. No line of $sections may start like one that scripts/preship-evidence.sh reads
 # (`shellcheck:`, `analyzer:`, `scope:`, `NEW findings:`).
 sections="" not_checked=""
@@ -325,7 +343,8 @@ _leg_failed() {
     {
         printf '%s' "$sections"
         _unread_line
-        { [ -z "$run_out" ] || printf '%s\n' "$run_out"; cat "$sc_err"; } | LC_ALL=C sed 's/^/  /'
+        { [ -z "$run_out" ] || printf '%s\n' "$run_out"; cat "$sc_err"; } \
+            | LC_ALL=C tr -d '\036' | LC_ALL=C sed 's/^/  /'
     } >> "$out"
     _scan_recorded
     die "$1 scan FAILED ($2) → $out (no findings counted; step 13 left unmarked — $3)"
@@ -372,12 +391,85 @@ _sc2314_leg() {
     cat "$sc_err" >&2
 }
 
+# py_render reads flake8's output on stdin, with the measured tree as its cwd. Its arguments
+# are flake8's status and the names flake8 was given. $fl_format starts every finding with a
+# record separator, so a name may hold a colon or a line break, and what the project's own
+# settings add between findings (count, statistics, show-source) is passed over. It writes
+# what scan_render writes, and nothing until it has checked every record.
+#   exit 3: a record that cannot be read, or status 1 with no finding at all
+#   exit 4: a finding in a file that is not there or cannot be read (flake8's E902 at line 0,
+#           which no changed line would ever match)
+fl_format=$'\036''%(path)s:%(row)d:%(col)d: %(code)s %(text)s'
+# shellcheck disable=SC2016  # Python text, not shell
+py_render='
+import os, re, sys
+
+def stop(code, text):
+    sys.stderr.write("flake8 output: " + text + "\n")
+    sys.exit(code)
+
+status = int(sys.argv[1])
+names = sorted((os.fsencode(n) for n in sys.argv[2:]), key=len, reverse=True)
+records = sys.stdin.buffer.read().split(b"\036")[1:]
+if status > 1:
+    sys.exit(0)
+if status == 1 and not records:
+    stop(3, "exit 1 with no finding in it: the scan died, or a setting of the project"
+            " (quiet, output-file) hides the findings")
+out = []
+for record in records:
+    for name in names:
+        rest = record[len(name):]
+        m = record.startswith(name) and re.match(rb":(\d+):(\d+: (\S+)[^\r\n]*)", rest)
+        if m:
+            break
+    else:
+        stop(3, "not a finding in a scanned file: " + ascii(record)[1:])
+    line, text, code = m.groups()
+    if (code == b"E902" and int(line) == 0) or not os.access(name, os.R_OK):
+        stop(4, "names a file that is not there or cannot be read: " + ascii(name)[1:])
+    out += [name, line, text]
+sys.stdout.buffer.write(b"".join(field + b"\0" for field in out))
+'
+fl_fix="fix what flake8's stderr in the artifact names (a bad value in the project's flake8 settings, a file name that is not UTF-8); if it names nothing, take \`quiet\` or \`output-file\` out of those settings, because they hide the findings; if a file is missing, re-run /devagent:analyze once the tree settles; or take flake8 off PATH, which skips the Python leg and is recorded as such"
 _python_leg() {
     sections+="=== Python (flake8 --max-line-length=90) ==="$'\n'
-    sections+="flake8: not run (no *.py changed)"$'\n'
+    if [ "${#py_files[@]}" -eq 0 ]; then
+        sections+="flake8: not run (no *.py changed)"$'\n'
+        return 0
+    fi
+    sections+="python scope: ${#py_files[@]} file(s)"$'\n'
+    for f in "${py_files[@]}"; do _shown "$f"; sections+="  $shown"$'\n'; done
+    if [ "${#py_untracked[@]}" -gt 0 ]; then
+        sections+="untracked python (whole-file scope):"
+        for f in "${py_untracked[@]}"; do _shown "$f"; sections+=" $shown"; done
+        sections+=$'\n'
+    fi
+    if [ -z "$fl_bin" ]; then
+        sections+="flake8: not run (flake8 not found on PATH)"$'\n'
+        not_checked+="; Python not linted: flake8 not found on PATH"
+        return 0
+    fi
+    # The project's own flake8 settings apply, except the two given here.
+    scan_stage="flake8"
+    _run_tool "$fl_bin" --max-line-length=90 --format="$fl_format" -- "${py_files[@]}"
+    if [ "$run_rc" -eq "$cd_failed" ]; then
+        sections+="flake8: not run (cd into the measured tree failed)"$'\n'
+        _leg_failed flake8 "cd into '$tree_dir' failed" "$fl_fix"
+    fi
+    _read_hits "$py_render" "$run_rc" "${py_files[@]}"
+    # flake8 exits 1 for findings and for its own crash, after which the findings it did
+    # print are only part of them.
+    if [ "$render_rc" -eq 0 ] && grep -q '^Traceback (most recent call last):' "$sc_err"; then
+        render_rc=3
+    fi
+    _classify
+    sections+="flake8: $scan_status"$'\n'
+    [ -z "$scan_why" ] || _leg_failed flake8 "$scan_status" "$fl_fix"
+    cat "$sc_err" >&2
 }
 
-if [ "${#files[@]}" -eq 0 ]; then
+if [ "${#files[@]}" -eq 0 ] && [ "${#py_files[@]}" -eq 0 ]; then
     _sc2314_leg
     _python_leg
     counts="$(echo "NEW findings: 0 (empty scope)"; printf '%s' "$sections"; _unread_line)"
@@ -470,44 +562,46 @@ scan_stage="mktemp"
 sc_err="$(mktemp)"
 scan_stage="scan"
 utf8_locale_resolve || true
-_run_tool "$sc_bin" --severity=warning -f json -- "${files[@]}"
-if [ "$run_rc" -eq "$cd_failed" ]; then
-    {
-        echo "shellcheck: not run (cd into the measured tree failed)"
-        cat "$sc_err"
-    } >> "$out"
-    _scan_recorded
-    die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
-fi
-_read_hits "$scan_render" "$run_rc"
-_classify
-case "$scan_why" in
-    "")
-        echo "shellcheck: $scan_status" >> "$out"
-        cat "$sc_err" >&2
-        ;;
-    failed)
-        sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
-        ;;
-    missing)
-        sc_fix="a file vanished during the scan, or its name was not reported as it is on disk: re-run /devagent:analyze once the tree settles"
-        ;;
-    unreadable)
-        sc_fix="drop any -f from SHELLCHECK_OPTS; if shellcheck stopped on a file name it could not print, run under a UTF-8 locale (locale -a lists them; on Windows, try chcp.com 65001); then re-run /devagent:analyze"
-        ;;
-esac
-if [ -n "$scan_why" ]; then
-    {
-        echo "shellcheck: $scan_status"
-        if [ "$render_rc" -ne 0 ] && [ -n "$run_out" ]; then
-            printf '%s\n' "$run_out"
-        elif [ "${#hit_text[@]}" -gt 0 ]; then
-            printf '%s\n' "${hit_text[@]}"
-        fi
-        cat "$sc_err"
-    } >> "$out"
-    _scan_recorded
-    die "shellcheck scan FAILED ($scan_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
+if [ "${#files[@]}" -gt 0 ]; then
+    _run_tool "$sc_bin" --severity=warning -f json -- "${files[@]}"
+    if [ "$run_rc" -eq "$cd_failed" ]; then
+        {
+            echo "shellcheck: not run (cd into the measured tree failed)"
+            cat "$sc_err"
+        } >> "$out"
+        _scan_recorded
+        die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
+    fi
+    _read_hits "$scan_render" "$run_rc"
+    _classify
+    case "$scan_why" in
+        "")
+            echo "shellcheck: $scan_status" >> "$out"
+            cat "$sc_err" >&2
+            ;;
+        failed)
+            sc_fix="fix what shellcheck's stderr in the artifact names, e.g. a bad SHELLCHECK_OPTS, an unreadable or vanished file (on a shared checkout, often another session's uncommitted script: re-run once it settles), a missing binary, and re-run /devagent:analyze"
+            ;;
+        missing)
+            sc_fix="a file vanished during the scan, or its name was not reported as it is on disk: re-run /devagent:analyze once the tree settles"
+            ;;
+        unreadable)
+            sc_fix="drop any -f from SHELLCHECK_OPTS; if shellcheck stopped on a file name it could not print, run under a UTF-8 locale (locale -a lists them; on Windows, try chcp.com 65001); then re-run /devagent:analyze"
+            ;;
+    esac
+    if [ -n "$scan_why" ]; then
+        {
+            echo "shellcheck: $scan_status"
+            if [ "$render_rc" -ne 0 ] && [ -n "$run_out" ]; then
+                printf '%s\n' "$run_out"
+            elif [ "${#hit_text[@]}" -gt 0 ]; then
+                printf '%s\n' "${hit_text[@]}"
+            fi
+            cat "$sc_err"
+        } >> "$out"
+        _scan_recorded
+        die "shellcheck scan FAILED ($scan_status) → $out (no findings counted; step 13 left unmarked — $sc_fix; to skip the analyzer for a project, set analyze = \"none\")"
+    fi
 fi
 
 _sc2314_leg
@@ -521,7 +615,7 @@ scan_stage="git diff -U0"
 # (--text), diff.indentHeuristic, and the algorithm of a `diff=<driver>` attribute.
 # :(literal) stops a name from being read as a pattern that matches other files.
 new_hits=()
-for f in "${files[@]}"; do
+for f in "${files[@]}" "${py_files[@]}"; do
     file_hits="${hits_of["$f"]:-}"     # indexes, unquoted below on purpose
     [ -n "$file_hits" ] || continue
     if [[ -n "${is_untracked[$f]:-}" ]]; then
