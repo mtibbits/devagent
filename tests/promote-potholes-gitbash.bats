@@ -2,7 +2,7 @@
 # bats file_tags=gitbash
 # #1056: on a case-insensitive filesystem (Windows, macOS default) a register path typed
 # in another letter case names the same file. Its repo-relative path must come from git
-# (_devdoc_rel), never from a string compare of the typed path: with the compare the
+# (devdoc_rel), never from a string compare of the typed path: with the compare the
 # dirty check read nothing and the commit named a path git does not know.
 load 'helpers/common'
 load 'helpers/potholes-fixture'

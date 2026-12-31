@@ -572,7 +572,7 @@ case "${1:-}" in
         mkdir -p "$(dirname "$target")"                     # empty dir: invisible to git
         # git's own repo-relative form (#1056): a path typed in another letter case
         # names the same file on Windows, and only git's form matches the index.
-        rel="$(_devdoc_rel "$repo" "$target")" || _outside "$ly" "$target"
+        rel="$(devdoc_rel "$repo" "$target")" || _outside "$ly" "$target"
         st="$(devdoc_git_ro -C "$repo" status --porcelain -- "$rel")"   # #749: no optional index lock
         if [ -n "$st" ]; then
             case "$st" in
@@ -717,11 +717,9 @@ case "${1:-}" in
         [ "${CHANGED[$ly]}" -gt 0 ] || continue                # this layer already carries every op's result
         cat "$t" > "$target"                                   # preserve mode/inode of an existing file
         c_add=(); [ "${BOOT[$ly]}" -eq 1 ] || c_add=(--no-add)
-        c_rc=0
-        devdoc_commit_paths "$repo" "${c_add[@]}" -s -q \
+        if ! devdoc_commit_paths "$repo" "${c_add[@]}" -s -q \
             -m "chore: promote pothole-register entries from #${issue_n}" \
-            -m "layer: $ly; register: $rel; branch: $cur" -- "$rel" || c_rc=$?
-        if [ "$c_rc" -ne 0 ]; then
+            -m "layer: $ly; register: $rel; branch: $cur" -- "$rel"; then
             c_left=""
             if [ "${BOOT[$ly]}" -eq 1 ]; then
                 # Only a finished add left an index entry to take back.
