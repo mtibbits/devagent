@@ -21,12 +21,22 @@
 #   crecs.rc, crecs.tsv   `comment-records`: its exit code, then the bc_crec
 #                lines it prints (none when absent)
 #   transition.rc, label.rc   `transition` / `state-exists` exit codes (0)
+#   transition.<stage>.rc   the exit code of that stage alone (#719); it wins
+#                over transition.rc
+#   label.claim.rc   `state-exists`' exit code when its label is QB_CLAIM
+#                (#719); it wins over label.rc
+#   claim.pre.tsv, claim.post.tsv   bc_rec lines `transition … claim` appends
+#                before and after its own record, once (#719): a rival's record
+#                landing between two of this worker's reads
+#   claim.seq    the seq field of the claim's record (#719), for a tracker that
+#                gives none (`?`)
 #   transition.err   what a failing `transition` prints on stderr
 #   clock        the time a transition's labeled record carries
 #   seq          the last seq handed out (transition takes the next one)
 #   transition.silent   if present, transition writes no record (a read-back miss)
 # QB_WHOAMI is the account id (default 1001); QB_LABEL the label name
-# `transition … quarantine` writes (default devagent:quarantine).
+# `transition … quarantine` writes (default devagent:quarantine); QB_CLAIM the
+# one `transition … claim` writes (default devagent:claimed).
 # QB_PROBE_DIR (#715): if set, `transition` first writes `ls -A "$QB_PROBE_DIR"`
 # to $QB_DIR/probe — what the directory held when the label write began.
 set -u
@@ -64,10 +74,26 @@ case "${1:-}" in
     [ ! -f "$d/crecs.tsv" ] || cat "$d/crecs.tsv" ;;
   transition)
     if [ -n "${QB_PROBE_DIR:-}" ]; then ls -A "$QB_PROBE_DIR" > "$d/probe" 2>&1; fi
-    rc="$(_rc transition.rc)"
+    rcf=transition.rc
+    [ ! -f "$d/transition.${4:-}.rc" ] || rcf="transition.$4.rc"
+    rc="$(_rc "$rcf")"
     if [ "$rc" != 0 ]; then
       [ ! -f "$d/transition.err" ] || cat "$d/transition.err" >&2
       exit "$rc"
+    fi
+    # #719: the claim's record goes to the issue's own file when it has one.
+    if [ "${4:-}" = claim ] && [ ! -e "$d/transition.silent" ]; then
+      to="$d/events.tsv"
+      [ ! -f "$d/events.for-${3:-}.tsv" ] || to="$d/events.for-$3.tsv"
+      seq=$(( $(_rc seq) + 1 ))
+      echo "$seq" > "$d/seq"
+      [ ! -f "$d/claim.seq" ] || seq="$(tr -d '\r\n' < "$d/claim.seq")"
+      clock="2026-11-02T10:00:00Z"
+      [ ! -f "$d/clock" ] || clock="$(tr -d '\r\n' < "$d/clock")"
+      if [ -f "$d/claim.pre.tsv" ]; then cat "$d/claim.pre.tsv" >> "$to"; rm -f "$d/claim.pre.tsv"; fi
+      printf '%s\t%s\t%s\tuser\tlabeled\tLA_c %s\n' "$clock" "$seq" "${QB_WHOAMI:-1001}" \
+        "${QB_CLAIM:-devagent:claimed}" >> "$to"
+      if [ -f "$d/claim.post.tsv" ]; then cat "$d/claim.post.tsv" >> "$to"; rm -f "$d/claim.post.tsv"; fi
     fi
     if [ "${4:-}" = quarantine ] && [ ! -e "$d/transition.silent" ]; then
       seq=$(( $(_rc seq) + 1 ))
@@ -78,6 +104,7 @@ case "${1:-}" in
         "${QB_LABEL:-devagent:quarantine}" >> "$d/events.tsv"
     fi ;;
   state-exists)
+    if [ "${3:-}" = "${QB_CLAIM:-devagent:claimed}" ] && [ -f "$d/label.claim.rc" ]; then exit "$(_rc label.claim.rc)"; fi
     exit "$(_rc label.rc)" ;;
   *) exit 0 ;;
 esac

@@ -206,7 +206,7 @@ _base() {
   # No lines given: the approval first, then TRUST_FIXTURE_MIN as it was.
   [ "${#TRUST_FIXTURE_MIN[@]}" -eq 2 ]
   trust_fixture_policy "$d/min"
-  [ "$(cat "$d/min/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_APPROVAL" "$TRUST_FIXTURE_SCREEN" "${TRUST_FIXTURE_MIN[@]}")" ]
+  [ "$(cat "$d/min/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_APPROVAL" "$TRUST_FIXTURE_SCREEN" "$TRUST_FIXTURE_CLAIM" "${TRUST_FIXTURE_MIN[@]}")" ]
   run trust_py get "$d/min" approval
   [ "$status" -eq 0 ]
   [ "$output" = '{"id":"LA_ready","kind":"label"}' ]
@@ -227,7 +227,7 @@ _base() {
   [ "$output" = '{"id":"LA_own","kind":"label"}' ]
   # TRUST_FIXTURE_NO_APPROVAL=1: the given lines and nothing else.
   TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$d/none"
-  [ "$(cat "$d/none/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_SCREEN" "${TRUST_FIXTURE_MIN[@]}")" ]
+  [ "$(cat "$d/none/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_SCREEN" "$TRUST_FIXTURE_CLAIM" "${TRUST_FIXTURE_MIN[@]}")" ]
   # qf_policy writes through the same helper.
   qf_policy separate
   run trust_py get "$HOME/.config/devagent/trust" approval

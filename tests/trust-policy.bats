@@ -430,9 +430,9 @@ _loads() {
   TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
   [ "$(grep -c approval "$P/policy.toml")" -eq 0 ]
   _defect 'approval must be set ({kind = "label"|"status", id = "<tracker id>"})'
-  # control: the same two lines plus the approval and screen_model lines load.
+  # control: the same two lines plus the approval, screen_model and claim lines load.
   trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
-  [ "$(grep -c . "$P/policy.toml")" -eq 4 ]
+  [ "$(grep -c . "$P/policy.toml")" -eq 5 ]
   _loads
   [ "$(_val approval)" = '{"id":"LA_ready","kind":"label"}' ]
 }

@@ -188,6 +188,28 @@ qf_crecs_probe() {
   } >> "$QF_P2/scripts/lib/staging.sh"
 }
 
+# qf_as_worker <id> <command…>: run the command as a second worker (#719): its
+# own HOME (a copy of this test's policy), DA_HOME and devdoc under
+# $BATS_TEST_TMPDIR/w<id>, kept between calls, over the same stub state
+# (QB_DIR), with QB_WHOAMI=<id>. The policy must list both ids (QF_WORKERS).
+qf_as_worker() {
+  local id="$1" w="$BATS_TEST_TMPDIR/w$1"
+  shift
+  if [ ! -d "$w" ]; then
+    mkdir -p "$w/home" "$w/da/state" "$w/devDoc"
+    cp -r "$HOME/.config" "$w/home/"
+    sed "s|^devdoc_dir = .*|devdoc_dir = \"$w/devDoc\"|" "$DA_HOME/config.toml" > "$w/da/config.toml"
+  fi
+  env HOME="$w/home" DA_HOME="$w/da" QB_WHOAMI="$id" "$@"
+}
+
+# qf_sleep_stub: a `sleep` first on PATH that logs its argument to
+# $QB_DIR/sleep.calls and returns at once (#719). Call after qf_project.
+qf_sleep_stub() {
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "$QB_DIR/sleep.calls"\n' > "$STUB_BIN/sleep"
+  chmod +x "$STUB_BIN/sleep"
+}
+
 # qf_calls: the stub's call log, verbs only (gh-stub lines keep their argv).
 qf_calls() { cut -d' ' -f1 "$QB_DIR/calls"; }
 
