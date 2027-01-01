@@ -48,8 +48,8 @@
 # file at a time), times 0.76.
 # Hand-derived (#658): active-scope-guard gained 12 tests and scope-mismatch-regression 2,
 # 90% and 27% of each file's test seconds on the maintainer's box, so 5 and 38 became
-# 10 and 49. scope-guard-bench runs six legs where it ran four, 39% more test seconds,
-# so 2 became 3.
+# 10 and 49. The file scope-guard-bench runs six legs where it ran four, 39% more test
+# seconds, so 2 became 3.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
