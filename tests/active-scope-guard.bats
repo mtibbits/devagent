@@ -4,8 +4,7 @@ load 'helpers/common'
 
 setup() {
   devagent_test_setup
-  # second project + pointer on B; no git repo — nothing in this file runs
-  # git against projB (born-red no-ops at its born_red gate first)
+  # second project + pointer on B; not a git repo until _wt_setup makes it one
   devagent_fixture_projB
   LIB="$BATS_TEST_DIRNAME/../scripts/lib"
 }
@@ -377,4 +376,245 @@ active_guard_scope demo 2>/dev/null
 _mark
 config_get_project_field nosrc source_dir; echo \"rc=\$?\""
   _read_spawned "rc=1"
+}
+
+# ---- #658: linked worktrees ---------------------------------------------------
+# A linked worktree belongs to the project whose repository it was made from, at
+# any path. The fixtures use real `git worktree add` at ad hoc paths (never
+# `<source_dir>-wt`), so a guard that matched a path pattern would fail here.
+
+# _commit_repo <dir> — make <dir> a one-commit repository
+_commit_repo() {
+  mkdir -p "$1"
+  git -C "$1" -c init.defaultBranch=main init -q
+  git -C "$1" -c user.email=t@example.com -c user.name=T -c commit.gpgsign=false \
+    commit -q --allow-empty -m init
+}
+_wt_add() { git -C "$1" worktree add -q --detach "$2"; }
+
+# _wt_setup — WT_A, a worktree of $TEST_PROJECT; WT_B, one of projB
+_wt_setup() {
+  _commit_repo "$SRC_B"
+  WT_A="$DEVAGENT_TMP/ad hoc/tree-one"
+  WT_B="$DEVAGENT_TMP/ad hoc/tree-two"
+  _wt_add "$SOURCE_DIR" "$WT_A"
+  _wt_add "$SRC_B" "$WT_B"
+  [ -f "$WT_A/.git" ] && [ -f "$WT_B/.git" ] || { echo "fixture: not linked worktrees"; return 1; }
+}
+
+# _add_project <name> <source_dir>
+_add_project() {
+  printf '\n[project.%s]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' \
+    "$1" "$2" "$DEVAGENT_TMP/devdoc/$1" >> "$HOME/.claude/devagent/config.toml"
+}
+
+# _guard_from <cwd> <resolved> <env|pointer> [VAR=value] — run the guard from
+# <cwd> under the shell options its callers use, with <resolved> coming from that
+# source. GIT_CALLS is the number of git calls made through DEVAGENT_GIT's wrapper.
+_guard_from() {
+  local cwd="$1" resolved="$2" from="$3" log="$BATS_TEST_TMPDIR/git.log" shim="$BATS_TEST_TMPDIR/git-logged"
+  shift 3
+  local -a vars=("DEVAGENT_GIT=$shim")
+  if [ "$from" = env ]; then
+    vars+=("DEVAGENT_ACTIVE_PROJECT=$resolved")
+  else
+    printf 'active_project = "%s"\n' "$resolved" > "$HOME/.claude/devagent/state/_active.toml"
+  fi
+  printf '#!/bin/sh\necho call >> "%s"\nexec git "$@"\n' "$log" > "$shim"
+  chmod +x "$shim"
+  : > "$log"
+  run env "${vars[@]}" "$@" bash -c "cd \"\$1\" || exit 98
+$(_src)
+set -euo pipefail
+type active_guard_scope >/dev/null || exit 99
+active_resolve_project_try ''
+active_guard_scope demo" _ "$cwd"
+  GIT_CALLS="$(wc -l < "$log" | tr -d ' ')"
+}
+_why() { echo "rc=$status git_calls=$GIT_CALLS output=[$output]"; return 1; }
+# _died_naming <ctx project> — the refusal, naming the project $PWD belongs to
+_died_naming() {
+  [ "$status" -ne 0 ] && [[ "$output" == *"SCOPE MISMATCH"* ]] \
+    && [[ "$output" == *"inside project '$1'"* ]] || _why
+}
+_silent() { [ "$status" -eq 0 ] && [ -z "$output" ] || _why; }
+
+@test "context: a linked worktree at an ad hoc path names its project (#658)" {
+  _wt_setup
+  mkdir -p "$WT_A/a/b"
+  run bash -c "cd '$WT_A'; $(_src); active_context_project"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_PROJECT" ]
+  run bash -c "cd '$WT_A/a/b'; $(_src); active_context_project"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_PROJECT" ]
+  # a config spelling only an identity comparison matches
+  devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.source_dir" "$SOURCE_DIR/."
+  run bash -c "cd '$WT_A'; $(_src); active_context_project"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_PROJECT" ]
+}
+
+@test "guard: from projA's worktree with projB resolved it dies SCOPE MISMATCH (#658 AC1)" {
+  _wt_setup
+  local from
+  for from in pointer env; do
+    _guard_from "$WT_A" projB "$from"
+    _died_naming "$TEST_PROJECT"
+    [[ "$output" == *"projB/Issue-9"* ]] || _why
+    [[ "$output" == *"$TEST_PROJECT/Issue-1"* ]] || _why
+    [[ "$output" == *"from $from"* ]] || _why
+    [ "$GIT_CALLS" -eq 1 ] || _why
+  done
+}
+
+@test "guard: from projB's worktree it passes silently on the fast path (#658 AC1)" {
+  _wt_setup
+  mkdir -p "$WT_B/deep/er"
+  _guard_from "$WT_B" projB pointer
+  _silent
+  [ "$GIT_CALLS" -eq 1 ] || _why
+  _guard_from "$WT_B/deep/er" projB env
+  _silent
+  # the fast path: one config read, no project enumeration
+  _hrun "$WT_B" "active_resolve_project_try ''
+_mark
+active_guard_scope demo"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(_spawns_after_mark)" -eq 1 ]
+}
+
+@test "guard: a worktree of projB inside projA's source_dir belongs to projB (#658)" {
+  _wt_setup
+  mkdir -p "$DEVAGENT_TMP/src/projC"
+  _add_project projC "$DEVAGENT_TMP/src/projC"
+  _wt_add "$SRC_B" "$SOURCE_DIR/nested/b"
+  _guard_from "$SOURCE_DIR/nested/b" projB env
+  _silent
+  _guard_from "$SOURCE_DIR/nested/b" projC env
+  _died_naming projB
+}
+
+@test "guard: a source_dir that is itself a linked worktree is recognised from a sibling (#658)" {
+  _wt_setup
+  git clone -q --bare "$SOURCE_DIR" "$DEVAGENT_TMP/src/layout.git"
+  _wt_add "$DEVAGENT_TMP/src/layout.git" "$DEVAGENT_TMP/src/layout-main"
+  _wt_add "$DEVAGENT_TMP/src/layout.git" "$DEVAGENT_TMP/ad hoc/layout-two"
+  _add_project layout "$DEVAGENT_TMP/src/layout-main"
+  _guard_from "$DEVAGENT_TMP/ad hoc/layout-two" layout env
+  _silent
+  _guard_from "$DEVAGENT_TMP/ad hoc/layout-two" projB env
+  _died_naming layout
+}
+
+@test "guard: an exported GIT_DIR or GIT_COMMON_DIR changes nothing (#658)" {
+  _wt_setup
+  _guard_from "$WT_A" projB env "GIT_DIR=$SRC_B/.git"
+  _died_naming "$TEST_PROJECT"
+  _guard_from "$WT_A" projB env "GIT_COMMON_DIR=$SRC_B/.git"
+  _died_naming "$TEST_PROJECT"
+  # Controls: these three die whether or not the guard unsets them, so they
+  # prove nothing about the unset list.
+  _guard_from "$WT_A" projB env "GIT_WORK_TREE=$SRC_B"
+  _died_naming "$TEST_PROJECT"
+  _guard_from "$WT_A" projB env "GIT_INDEX_FILE=$SRC_B/.git/index"
+  _died_naming "$TEST_PROJECT"
+  _guard_from "$WT_A" projB env "GIT_CEILING_DIRECTORIES=$DEVAGENT_TMP/ad hoc"
+  _died_naming "$TEST_PROJECT"
+}
+
+# The cases below decide as they did before #658. Most are green without it; each
+# names the change that would redden it.
+
+# _warned_once <project> <source> — allowed, with exactly the contract's one line
+_warned_once() {
+  [ "$status" -eq 0 ] && [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ] \
+    && [[ "$output" == *"could NOT be cross-checked"* ]] \
+    && [[ "$output" == *"'$1' (resolved from $2)"* ]] || _why
+}
+
+@test "guard: every undecidable case still warns once and proceeds (#658 AC2)" {
+  # reddens when git is asked although the nearest .git is a directory (the 0s)
+  _wt_setup
+  mkdir -p "$DEVAGENT_TMP/plain"
+  _commit_repo "$DEVAGENT_TMP/stranger"
+  _wt_add "$DEVAGENT_TMP/stranger" "$DEVAGENT_TMP/ad hoc/stranger-wt"
+  _commit_repo "$DEVAGENT_TMP/gone"
+  _wt_add "$DEVAGENT_TMP/gone" "$DEVAGENT_TMP/ad hoc/gone-wt"
+  rm -rf "$DEVAGENT_TMP/gone"
+  local row
+  for row in "0 plain" "0 stranger" "1 ad hoc/stranger-wt" "1 ad hoc/gone-wt"; do
+    _guard_from "$DEVAGENT_TMP/${row#* }" projB env
+    _warned_once projB env
+    [ "$GIT_CALLS" -eq "${row%% *}" ] || { echo "case: $row"; _why; }
+  done
+}
+
+@test "guard: a git refusal or a missing git warns and proceeds, never dies (#658 AC2)" {
+  # reddens when a worktree git will not answer for is decided by reading its
+  # .git file instead
+  _wt_setup
+  # control: git itself refuses here under this variable
+  run env GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git -C "$WT_A" rev-parse --git-common-dir
+  [ "$status" -eq 128 ]
+  [[ "$output" == *"dubious ownership"* ]]
+  local wt
+  for wt in "$WT_A" "$WT_B"; do
+    _guard_from "$wt" projB env GIT_TEST_ASSUME_DIFFERENT_OWNER=1
+    _warned_once projB env
+    _guard_from "$wt" projB env "DEVAGENT_GIT=$DEVAGENT_TMP/no-such-git"
+    _warned_once projB env
+  done
+}
+
+@test "guard: missing and non-repository source_dirs are skipped without a git call (#658 AC2)" {
+  # reddens when every source_dir is put to git
+  _wt_setup
+  mkdir -p "$DEVAGENT_TMP/src/norepo"
+  local cfg="$HOME/.claude/devagent/config.toml" p
+  { printf '[project.goneproj]\nsource_dir = "%s"\n\n[project.norepo]\nsource_dir = "%s"\n\n' \
+      "$DEVAGENT_TMP/src/gone" "$DEVAGENT_TMP/src/norepo"; cat "$cfg"; } > "$cfg.new"
+  mv "$cfg.new" "$cfg"
+  for p in projB goneproj norepo; do
+    _guard_from "$WT_A" "$p" env
+    _died_naming "$TEST_PROJECT"
+    [ "$GIT_CALLS" -eq 1 ] || _why
+  done
+}
+
+@test "guard: a submodule under a source_dir is still decided by its path (#658)" {
+  # a characterisation pin: no single change to the worktree test reddens it
+  _wt_setup
+  git -C "$SRC_B" -c protocol.file.allow=always submodule --quiet add "$SOURCE_DIR" sub
+  [ -f "$SRC_B/sub/.git" ]
+  _guard_from "$SRC_B/sub" projB env
+  _silent
+  [ "$GIT_CALLS" -eq 0 ] || _why
+  _guard_from "$SRC_B/sub" "$TEST_PROJECT" env
+  _died_naming projB
+}
+
+@test "guard: two projects on one repository (#658 stated blind spot)" {
+  # the first half reddens when git is asked although .git is a directory
+  _wt_setup
+  _add_project projC "$DEVAGENT_TMP/src/projC"
+  _wt_add "$SOURCE_DIR" "$DEVAGENT_TMP/src/projC"
+  _guard_from "$SOURCE_DIR" projC env
+  _died_naming "$TEST_PROJECT"
+  # This half pins a documented gap, not a wish: $PWD is projC's own source_dir,
+  # so a refusal naming projC would be right. See docs/resolver-scope-triage.md.
+  _guard_from "$DEVAGENT_TMP/src/projC" "$TEST_PROJECT" env
+  _silent
+  # a source_dir is tried before the repository at the same level, so the refusal
+  # names projC, not the first project in config order that shares the repository
+  _guard_from "$DEVAGENT_TMP/src/projC" projB env
+  _died_naming projC
+}
+
+@test "common root: an exported CDPATH does not add a line to the answer (#658)" {
+  # `cd .git` through CDPATH prints the directory it found, beside pwd's line
+  run env CDPATH=. bash -c "$(_src); _active_common_root '$SOURCE_DIR'"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(cd "$SOURCE_DIR/.git" && pwd -P)" ]
 }

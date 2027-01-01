@@ -4590,13 +4590,16 @@ or network call. The guard is tri-state:
   class: an inherited `DEVAGENT_ACTIVE_PROJECT` is contamination, not an
   assertion (#458), and is guarded exactly like the pointer.
 - `$PWD` inside the RESOLVED project's `source_dir` (identity by `-ef`, never
-  string comparison — drive-form and case differences are real, #553) →
-  allow silently.
-- `$PWD` demonstrably inside a DIFFERENT configured project → **die**, naming
+  string comparison — drive-form and case differences are real, #553), or in a
+  linked git worktree of its repository, at any path (#658: one `git rev-parse
+  --git-common-dir`, before any project enumeration) → allow silently.
+- `$PWD` demonstrably inside a DIFFERENT configured project, or in a linked
+  worktree of its repository → **die**, naming
   both projects, both active issues, the resolution source, and the literal
   `SCOPE MISMATCH` tag.
-- Undecidable (`$PWD` under no configured `source_dir`, or the project
-  enumeration itself failed — the two causes are distinguished) → allow with
+- Undecidable (`$PWD` under no configured `source_dir` and in no worktree git can
+  tie to one, or the project enumeration itself failed — the two causes are
+  distinguished; the worktree blind spots are in the triage doc) → allow with
   ONE stderr warning that names the resolved project and its resolution
   source; that warning is a contract, not diagnostics. (Since #664, a config
   `get-each` cannot frame, such as a project name holding a TAB, adds one
