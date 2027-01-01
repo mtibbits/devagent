@@ -639,7 +639,8 @@ _active_origin_is() {
 # uses). Call it in a subshell only. An exported GIT_DIR or GIT_COMMON_DIR answers for
 # its own repository, whatever directory git runs in: the scope guard would take one
 # project's worktree for another's, and the tree guard would judge the wrong checkout
-# (#658). _active_git <git args...> is git without them.
+# (#658). _active_git <git args...> is git without them. The callers' own reads, such as
+# run-suite.sh's `rev-parse HEAD`, are not covered.
 _active_git_env_clear() { unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES; }
 _active_git() ( _active_git_env_clear; "${DEVAGENT_GIT:-git}" "$@" )
 

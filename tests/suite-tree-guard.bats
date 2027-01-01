@@ -185,6 +185,16 @@ _tree_guard() {
     _tree_guard "$SRC_B" "$SOURCE_DIR/.git"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ -z "$output" ]
+    # a subdirectory of the measured tree is allowed, though GIT_DIR names another repository
+    mkdir -p "$SOURCE_DIR/sub"
+    _tree_guard "$SOURCE_DIR/sub" "$SRC_B/.git"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -z "$output" ]
+    # a linked worktree of the measured tree is refused, though GIT_DIR names nothing
+    git -C "$SOURCE_DIR" worktree add -q --detach "$DEVAGENT_TMP/linked"
+    _tree_guard "$DEVAGENT_TMP/linked" /nonexistent
+    [ "$status" -eq 1 ] || { echo "allowed: $output"; return 1; }
+    [[ "$output" == *"TREE MISMATCH"*"$DEVAGENT_TMP/linked"* ]]
 }
 
 @test "#656 leg A: cwd in a clone whose natural origin is the measured tree REFUSES, though the measured tree has no origin" {
