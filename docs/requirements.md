@@ -630,7 +630,7 @@ tracker.
   register layer with a committed version and names each lost citation, each
   lost copy of a plugin entry and each break of the file format (#912).
   {refines: SR-14}
-- FR-156: devagent drafts a smaller version of one private register layer towards
+- FR-157: devagent drafts a smaller version of one private register layer towards
   a given size or the layer's ceiling, and changes the layer only when the operator
   approves that draft by its digest. A draft that loses a citation is refused, a
   dropped lesson stays on record with its reason outside what the readers load, and
@@ -816,6 +816,11 @@ tracker.
   program, the devDoc items nobody has modified for a time the caller gives,
   one commit each. It leaves the rest as they are, reports each item with every
   reason it is held, and never pushes. {refines: SR-4}
+- FR-156: `/devagent:devdoc-commit` commits those items on this machine. With the
+  operator present it lists every item first, unless the operator already names
+  what to commit or to hold back; unattended it asks nothing and commits only
+  what nobody is editing. It reports each item, and ends done, incomplete or
+  failed with an exit status for each. {refines: SR-4}
 
 ### Gates, trust and unattended callers
 

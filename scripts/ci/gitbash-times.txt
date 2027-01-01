@@ -95,6 +95,8 @@
 # replaces it.
 # devdoc-commit-target.bats (#1388): PROVISIONAL, an estimate on the lib_answer.bats rule
 # (Linux 70 s, one file at a time, scaled by 248/65). The PR's own first run replaces it.
+# devdoc-commit.bats (#1414): PROVISIONAL, the same estimate (Linux 67 s, one file at a time on
+# a loaded machine). The PR's own first run replaces it.
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -110,6 +112,7 @@ checklist-round.bats 113
 claims-check.bats 453
 commit-guard.bats 56
 devdoc-commit-target.bats 267
+devdoc-commit.bats 256
 devdoc-sync-entry.bats 87
 devdoc-sync.bats 324
 evidence-stamp.bats 302

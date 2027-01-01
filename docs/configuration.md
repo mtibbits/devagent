@@ -49,6 +49,10 @@ merge_checks = "required"   # the default: step 20 merges only on green CI and s
 # suite_slot_dir = "C:/Users/you/suite-slot"   # WSL config: "/mnt/c/Users/you/suite-slot" (the same
                                               # directory, not a ~ path); unset: no slot; [defaults] only
 # suite_slot_wait_secs = 7200         # how long a run waits for the slot; [defaults] only
+# The quiet time of /devagent:devdoc-commit (#1414), optional: an item is committed once
+# nothing in it changed for this long. Whole minutes from 1 up; [defaults] only; unset: 90.
+# Its --quiet option wins. A bad value is refused, and nothing is committed.
+# devdoc_quiet_minutes = 90
 
 # Operator capacity (#743), optional: see "Capacity" below.
 # devagent does not know the subscription's limits: every value here is an example.
@@ -593,8 +597,10 @@ session on one of them: with no host, on the one machine that has the issue
 (every machine is asked first), else on the named one. Both tables are
 optional; with no `[hosts]` table (or no `config.toml` at all) `--list` lists
 this machine alone and says no other machines are configured, and a start can
-reach only this machine. No other
-command reads them. The same `[hosts]` tables can be copied to every
+reach only this machine.
+`/devagent:devdoc-commit` (#1414) reads the `[hosts]` tables for this machine's
+name only, which its report prints and its item names take, and calls no other
+machine. No command but these two reads them. The same `[hosts]` tables can be copied to every
 machine: each machine finds its own entry by its hostname.
 `[launch]` is per machine: set it only where the default ssh program below is
 the wrong one.
@@ -667,6 +673,9 @@ with `Permission denied (publickey)` where Windows OpenSSH logged in
 `scripts/lib/hosts.py` checks every entry before anything runs and prints one
 stderr line per violation, in config order; the command then exits 3 with no
 table. A missing file is no table; an unreadable file or invalid TOML exits 4.
+`/devagent:devdoc-commit` (#1414) gives the same lines, without `launch: `, as the
+reason of a failed run, commits nothing and exits 1. That holds for a bad
+`[launch]` table too, since one reader checks both.
 
 ```
 launch: config: [hosts] is not a table
