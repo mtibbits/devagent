@@ -165,6 +165,12 @@ trust_quarantine_label() {
   printf '%s' "${TRUST_VAL[quarantine]:-null}" | jq -r '. // empty' 2>/dev/null | tr -d '\r'
 }
 
+# trust_claim_label: the policy's claim label (#719), or nothing when the
+# policy maps none.
+trust_claim_label() {
+  printf '%s' "${TRUST_VAL[claim]:-null}" | jq -r '. // empty' 2>/dev/null | tr -d '\r'
+}
+
 # trust_key <backend> <repo> [<num>]: the canonical repo key, or issue key
 # with <num>, the host taken from the policy's trackers.
 trust_key() {

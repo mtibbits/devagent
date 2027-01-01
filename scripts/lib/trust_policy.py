@@ -350,6 +350,27 @@ def _approval_rules(pol: dict) -> None:
         raise Defect("revoking needs a tracker with status ids; every scope is github")
 
 
+def _claim_rules(pol: dict) -> None:
+    """#719: pull writes the `claim` label and reads its history, so the name
+    must be the claim's alone. Names are compared as the readers compare them:
+    an ASCII case fold, never a Unicode one."""
+    claim = pol.get("claim")
+    if claim is None:
+        return
+
+    def same(other: str) -> bool:
+        return claim.encode().lower() == other.encode().lower()
+
+    if "," in claim:
+        raise Defect(f"claim '{claim}' contains a comma, which gh splits into two labels")
+    if "quarantine" in pol and same(pol["quarantine"]):
+        raise Defect(f"claim '{claim}' is also the quarantine label")
+    if "in_progress" in pol and same(pol["in_progress"]):
+        raise Defect(f"claim '{claim}' is also in_progress")
+    if any(same(e) for e in pol.get("later_stages", [])):
+        raise Defect(f"claim '{claim}' is also in later_stages")
+
+
 def normalise(raw: dict) -> dict:
     """Validate a parsed policy and return it with defaults applied."""
     for k in raw:
@@ -392,6 +413,7 @@ def normalise(raw: dict) -> dict:
         raise Defect('screen_model must be set (a model name, or "off")')
     if not SCREEN_MODEL_RE.fullmatch(pol["screen_model"]):
         raise Defect(f"screen_model '{pol['screen_model']}' is not a model name")
+    _claim_rules(pol)
     return pol
 
 

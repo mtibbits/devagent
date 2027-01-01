@@ -212,7 +212,7 @@ _label_check() {
   qf_policy separate
   local rc
   for rc in 1 3; do
-    _label_check "$rc" 10 "state-exists for the quarantine label $QF_LABEL on acme/widgets could not run (exit $rc)"
+    _label_check "$rc" 10 "state-exists for the trust policy label $QF_LABEL on acme/widgets could not run (exit $rc)"
     [[ "$stderr" != *"events for"* ]] || { echo "$stderr" >&2; return 1; }
   done
 }
