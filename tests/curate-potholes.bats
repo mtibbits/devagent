@@ -750,7 +750,7 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
         cmp "$PROJ_REG" <(git -C "$DEVDOC_REPO" show HEAD:testproj/templates/potholes.md)
         [ ! -e "$PROJ_REG.lock" ]
         if [ "$i" -eq 0 ]; then grep -q 'dropped by curation' "$PROJ_REG"; [ -e "$DIR/applied" ]
-        else ! grep -q 'dropped by curation' "$PROJ_REG"; [ ! -e "$DIR/applied" ]; fi
+        else [ "$(grep -c 'dropped by curation' "$PROJ_REG")" -eq 0 ]; [ ! -e "$DIR/applied" ]; fi
         [ "$who" = group ] || [ "$i" -eq 0 ]              # git was not hit, so the commit stands
         rm -f "$hook"
     done

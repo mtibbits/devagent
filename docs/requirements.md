@@ -630,6 +630,12 @@ tracker.
   register layer with a committed version and names each lost citation, each
   lost copy of a plugin entry and each break of the file format (#912).
   {refines: SR-14}
+- FR-155: devagent drafts a smaller version of one private register layer towards
+  a given size or the layer's ceiling, and changes the layer only when the operator
+  approves that draft by its digest. A draft that loses a citation is refused, a
+  dropped lesson stays on record with its reason outside what the readers load, and
+  an approval stops when a listed entry changed or has a staged operation in any
+  project that shares the layer (#1360). {refines: SR-14}
 
 ### Work breakdown and status reports
 

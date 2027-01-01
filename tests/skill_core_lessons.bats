@@ -67,3 +67,7 @@ setup() {
 @test "the skill names --check-curation beside the cap sentence (#912)" {
   tr -s ' \n' ' ' < "$SKILL/SKILL.md" | grep -qF 'Record the lesson now all the same. A curation outside the session (a committed devdoc edit) is checked with `promote-potholes.sh <project> --check-curation --layer <layer>` before it is committed.'
 }
+
+@test "the skill names the operator's command that drafts a curation (#1360)" {
+  tr -s ' \n' ' ' < "$SKILL/SKILL.md" | grep -qF 'The operator can have one drafted with `/devagent:curate <project> --layer <layer>`; you cannot run that command, so name it in your report.'
+}
