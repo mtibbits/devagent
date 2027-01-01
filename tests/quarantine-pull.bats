@@ -428,6 +428,55 @@ PLANT
   [ "$(_resumed)" -eq 1 ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
 }
 
+@test "pull: a released parked issue refused once is un-parked by the next pull, pinned or not (#719)" {
+  qf_policy separate
+  local pin
+  for pin in "" Issue-7; do
+    cp "$STATE" "$BATS_TEST_TMPDIR/before.toml"
+    cp "$DEVDOC/Issue-7/checklist.md" "$BATS_TEST_TMPDIR/before.md"
+    _parked_release
+    echo 1 > "$QB_DIR/label.claim.rc"
+    DEVAGENT_ACTIVE_ISSUE="$pin" run --separate-stderr "$PULL" wid origin 7
+    [ "$status" -eq 10 ] || { echo "pin=$pin rc=$status stderr=$stderr" >&2; return 1; }
+    [ "$(_row scope)" = P ]
+    rm "$QB_DIR/label.claim.rc"
+    DEVAGENT_ACTIVE_ISSUE="$pin" run --separate-stderr "$PULL" wid origin 7
+    [ "$status" -eq 0 ] || { echo "pin=$pin retry rc=$status stderr=$stderr" >&2; return 1; }
+    [ "$(_row scope)" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+    [ "$(_resumed)" -eq 1 ]
+    cp "$BATS_TEST_TMPDIR/before.toml" "$STATE"
+    cp "$BATS_TEST_TMPDIR/before.md" "$DEVDOC/Issue-7/checklist.md"
+    rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq" "$DEVDOC/Issue-7/QUARANTINE"
+  done
+}
+
+# _refused_release: a pull that saw Issue-7's release and was then refused.
+_refused_release() {
+  _parked_release
+  echo 1 > "$QB_DIR/label.claim.rc"
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 10 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(qf_get released.Issue-7)" = true ]
+}
+
+@test "pull: park ends a release that no pull has finished (#719)" {
+  qf_policy separate
+  _refused_release
+  run "$PLUGIN_ROOT/scripts/park.sh" wid Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  qf_absent released.Issue-7
+}
+
+@test "pull: resume ends a release that no pull has finished (#719)" {
+  qf_policy separate
+  _refused_release
+  run "$PLUGIN_ROOT/scripts/resume.sh" wid Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  qf_absent released.Issue-7
+  [ "$(qf_get active_issue)" = Issue-7 ]
+  [ "$(_row scope)" = "~" ]
+}
+
 @test "pull: a pinned pull of a released parked issue returns its [P] row too (#1048)" {
   qf_policy separate
   _parked_release

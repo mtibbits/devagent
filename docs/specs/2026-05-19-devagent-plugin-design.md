@@ -559,6 +559,9 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 [claims]                                  # #719: who holds each pulled issue's claim
 "Issue-676" = "github:1001"
 
+[released]                                # #719: released quarantines no pull has finished yet
+"Issue-203" = true
+
 [efficiency_closed_here]                  # #1169: issues cleanup closed on this host
 "Issue-670" = true
 ```
@@ -566,7 +569,7 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 `[pulled]` (#1155) holds boolean-true keys like `[parked]`: every issue pulled on this
 machine, pinned or not. `pull.sh` adds the key after its promote (`state_add_pulled`,
 creating the file if needed); cleanup removes it with the issue's `[context.<issue>]`,
-`[displaced]`, `[parked]` and `[claims]` entries in one transaction (`state_issue_forget`). Nothing
+`[displaced]`, `[parked]`, `[claims]` and `[released]` entries in one transaction (`state_issue_forget`). Nothing
 else writes it; `/devagent:launch`'s ask reads it, and an issue dir it names counts as in
 flight for cleanup's unowned report.
 
@@ -575,6 +578,13 @@ that held the issue's claim when this machine last pulled it. `pull.sh` writes i
 (`state_claim_set`) after `[pulled]`, only under a trust policy in scope, whether the pull
 made the claim or found it its own. It is a record: the tracker decides who holds an
 issue (§8.2, "The claim at pull"). A state file with no claim has no such table.
+
+`[released]` (#719) holds boolean-true keys: an issue whose quarantine was released
+after work had begun, from the pull that saw the release until a pull of it passes.
+That pull removes the `QUARANTINE` file at once, even when it then refuses, so the
+file never stops a command on an issue that is free; the entry tells the next pull to
+restore the issue's context and return its `[P]` row to `[~]`. `park`, `resume`
+and cleanup remove it too.
 
 `[efficiency_closed_here]` holds boolean-true keys like `[parked]`: the
 issues this host's cleanup closed, which an efficiency review has not
@@ -6748,7 +6758,8 @@ tracker.
 **The claim.** `claim_take` runs after the verdict and before `issue.md` is written.
 An issue this worker already holds is kept, with no write. Otherwise it writes the
 reserved stage `claim` (§9.1), then fires `on_draft_start` as a courtesy to people who
-read the board, then reads `events` up to `CLAIM_VERIFY_READS` (6) times,
+read the board, unless the issue has a `checklist.md` already (work on it has begun, and the
+move would take it back from a later stage), then reads `events` up to `CLAIM_VERIFY_READS` (6) times,
 `CLAIM_VERIFY_WAIT` (2) seconds apart, until this worker shows as the holder. A read
 that shows another holder, or `ambiguous`, exits 8 at once. The loser's label write is
 left alone: it changes nothing, and a removal by a loser would not count. Both workers
@@ -6762,7 +6773,8 @@ not stop the claim label: without it two workers would not see each other.
 the label is also one of the project's stage labels (a transition removes the other
 stages' labels, so the worker's own `on_ship` would end its claim), the label is not on
 the tracker, or the backend cannot look a label up. A pull refused after a quarantine's
-release leaves the `QUARANTINE` marker, so that the next pull restores the issue's context. 10: the claim
+release has removed the `QUARANTINE` marker; the state file's `[released]` entry (§3.3) makes the
+next pull restore the issue's context. 10: the claim
 could not be written, the history could not be read, or the record did not show in any
 read. An exit 10 can leave the claim on the issue; the next pull finds it and keeps it.
 
@@ -6774,7 +6786,8 @@ read. An exit 10 can leave the claim on the issue; the next pull finds it and ke
 
 - Every host whose workers share a queue must carry the same `worker_identities`,
   `trusted_approvers`, `claim` and `later_stages`. Hosts whose worker lists differ
-  refuse each other's claims as `unowned`; hosts whose `claim` differs do not see each
+  refuse each other's claims as `unowned`, as long as nobody removes the label: any removal
+  frees an unowned issue, and such hosts can then read different holders. Hosts whose `claim` differs do not see each
   other's claims at all, and both can work one issue.
 - The label is matched by name. GitHub's older records keep the name the label had when
   they were written, so renaming the claim label, or giving the policy another one,
@@ -8532,7 +8545,7 @@ backend exits non-zero — any non-zero exit means the write did not land
 Tracker-state failures do not block real work.
 
 Under a trust policy in scope, `pull` fires `on_draft_start` too, with its claim
-write (§8.2, "The claim at pull"), and `draft` fires it again: an issue already in
+write, when work on the issue has not begun (§8.2, "The claim at pull"), and `draft` fires it again: an issue already in
 that state is not written. "The step proceeds anyway" covers that move and not the
 claim label, whose failure stops the pull.
 

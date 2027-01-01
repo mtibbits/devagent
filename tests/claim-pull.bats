@@ -140,7 +140,7 @@ _reset() {
   done
 }
 
-@test "pull claim: hosts whose policies list different workers never both proceed" {
+@test "pull claim: hosts whose policies list different workers refuse each other's claims" {
   local first
   for first in 1001 1003; do
     _reset
@@ -257,7 +257,7 @@ _released_in_work() {
   echo 9 > "$QB_DIR/seq"
 }
 
-@test "pull claim: a refusal after a release keeps the marker, and the next pull restores the context" {
+@test "pull claim: a refusal after a release leaves no marker, and the next pull restores the context" {
   local row want
   while read -r row want; do
     qf_policy separate 'later_stages = ["In Review"]'
@@ -270,16 +270,71 @@ _released_in_work() {
       fetch) export GH_STUB_CASE=fail ;;
     esac
     run --separate-stderr "$PULL" wid origin 7; _rc "$want" "$row"
-    [ -e "$DEVDOC/Issue-7/QUARANTINE" ] || { echo "$row: marker gone" >&2; false; }
+    # The release stands: no marker holds the issue, and the state remembers it.
+    [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ] || { echo "$row: marker kept" >&2; false; }
+    [ "$(qf_get released.Issue-7)" = true ] || { echo "$row: no released entry" >&2; false; }
     unset GH_STUB_CASE
     rm -f "$QB_DIR/label.claim.rc" "$QB_DIR/transition.claim.rc"
     [ "$row" != later ] || qf_claim_rec 30 77 4004 U 'LA_r In Review' >> "$QB_DIR/events.tsv"
     qf_policy separate 'later_stages = ["In Review"]'
     run --separate-stderr "$PULL" wid origin 7; _rc 0 "$row, retry"
-    [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
+    qf_absent released.Issue-7
     [ "$(qf_get active_issue)" = Issue-7 ]
     [ "$(qf_get branch)" = feat/7-widgets ] || { echo "$row: branch [$(qf_get branch)]" >&2; false; }
   done <<< $'unmapped 9\nflake 10\nlater 8\nwrite 10\nfetch 1'
+}
+
+# _cleanup_guard: what cleanup does first on Issue-7.
+_cleanup_guard() {
+  run bash -c '
+    set -euo pipefail
+    for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+    trust_entry_check cleanup wid; quarantine_guard cleanup wid Issue-7'
+}
+
+@test "pull claim: a released issue whose ticket is closed, or held elsewhere, does not stay quarantined" {
+  local row
+  for row in closed held; do
+    QF_WORKERS='"github:1001", "github:1003"' qf_policy separate
+    _released_in_work
+    case "$row" in
+      closed) qf_rec 2026-11-02T09:40:00Z 10 4004 user transitioned '? closed' ;;
+      held) qf_claim_rec 1 41 1003 L >> "$QB_DIR/events.tsv" ;;
+    esac
+    _cleanup_guard
+    [ "$status" -eq 11 ] || { echo "$row: guard before the pull rc=$status" >&2; false; }
+    run --separate-stderr "$PULL" wid origin 7; _rc 8 "$row"
+    _cleanup_guard
+    [ "$status" -eq 0 ] || { echo "$row: guard after the pull rc=$status $output" >&2; false; }
+  done
+}
+
+@test "pull claim: a question held before a quarantine can be answered after the release" {
+  qf_policy separate
+  _reset
+  cp "$BATS_TEST_TMPDIR/state.inwork" "$STATE"
+  printf '## Question\n\nWhich way?\n\n## Impediment\n\nscope: two ways.\n\n## Options\n\n- `a` (recommended) This way.\n- `b` That way.\n\n## Evidence\n\nimPlan.md\n' \
+    > "$BATS_TEST_TMPDIR/q.md"
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/hold.sh" wid Issue-7 --step scope --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ -e "$DEVDOC/Issue-7/STUCK" ]
+  qf_ev 2026-11-02T09:00:00Z 5 4004 user labeled
+  run "$PLUGIN_ROOT/scripts/answer.sh" wid Issue-7 01 a
+  [ "$status" -eq 11 ]
+  qf_ev 2026-11-02T09:30:00Z 9 2002 user unlabeled
+  echo 9 > "$QB_DIR/seq"
+  run --separate-stderr "$PULL" wid origin 7; _rc 12
+  run "$PLUGIN_ROOT/scripts/answer.sh" wid Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "answer rc=$status $output" >&2; false; }
+}
+
+@test "pull claim: a claim on an issue already in work does not fire on_draft_start" {
+  qf_policy separate
+  cp "$BATS_TEST_TMPDIR/state.inwork" "$STATE"
+  [ -f "$DEVDOC/Issue-7/checklist.md" ]
+  run --separate-stderr "$PULL" wid origin 7; _rc 0
+  [ "$(qf_get claims.Issue-7)" = github:1001 ]
+  [ "$(_claims)" -eq 1 ]
+  run ! grep -q on_draft_start "$QB_DIR/calls"
 }
 
 @test "pull claim: try-later table exits 10 and writes nothing" {

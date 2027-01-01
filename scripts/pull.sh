@@ -192,7 +192,7 @@ _pull_staged() {
   sow_hash_check "$issue_dir"
   # #719: claim the ticket and see the claim in its history before issue.md is
   # written; exits 8 (held elsewhere) or 10 (try later) with nothing written here.
-  claim_take "$project" "$issue_id"
+  claim_take "$project" "$issue_id" "$issue_dir"
   rc=0
   staging_promote "$issue_dir" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); the claim stays on the ticket, and pulling again continues from it"
@@ -353,7 +353,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # #715: staged, rendered and checked before anything reads or prints it;
     # issue.md is written only on PASS (or this exits 6, or dies).
     _pull_staged "$project" "$issue_id" "$issue_dir" "$devdoc" "$backend" "$repo" "$num"
-    quarantine_release_clear "$issue_dir"
+    quarantine_release_done "$project" "$issue_id"
   else
     mkdir -p "$issue_dir"
 

@@ -127,6 +127,7 @@ quarantine_guard "park" "$project" "$issue"
   # instead of resurrecting old context. Load-bearing: closes the MAJ-1 hole at
   # the consumption point regardless of how a marker might have leaked in.
   state_remove_displaced "$project" "$issue"
+  state_remove_released "$project" "$issue"   # #719: the same, for a release no pull has finished
   if [[ "$active" == "$issue" ]]; then
     state_context_save "$project" "$issue"
     state_unset "$project" active_issue

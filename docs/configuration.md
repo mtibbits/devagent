@@ -1049,7 +1049,7 @@ reads `events`, and `pull` reads `issue-fields` in place of `fetch`, then
 `events` and `comment-records` for the trusted comments, the human PASS and
 the provenance decision (#716). `pull` also reads `events` to see who holds the
 issue's claim, and `events --kinds` when the issue is assigned to another worker
-(#719). Under a policy the `on_draft_start` move fires at `pull`, with the claim,
+(#719). Under a policy the `on_draft_start` move of an issue not yet in work fires at `pull`, with the claim,
 and again at `draft`.
 With trust off none of them is read, except that the leak gate asks `whoami`
 with trust off. `repo-owner` is the read verb beside it. `post-comment` and

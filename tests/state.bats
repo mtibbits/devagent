@@ -413,14 +413,26 @@ CFG
   [ "$(sha256sum "$f")" = "$sum" ]
 }
 
-@test "#719: state_issue_forget on a state file with no claims table adds none" {
+@test "#719: state_issue_forget on a state file with no claims or released table adds none" {
   state_init volk
   state_add_pulled volk Issue-7
   state_issue_forget volk Issue-7
-  run ! grep -q claims "$DA_HOME/state/volk.toml"
+  run ! grep -qE 'claims|released' "$DA_HOME/state/volk.toml"
 }
 
-@test "#1155: state_issue_forget drops context, displaced, parked, pulled and claims for one issue in one transaction" {
+@test "#719: the released entry is added, read and removed per issue" {
+  run state_is_released volk Issue-7
+  [ "$status" -eq 1 ]
+  state_add_released volk Issue-7
+  state_is_released volk Issue-7
+  run state_is_released volk Issue-8
+  [ "$status" -eq 1 ]
+  state_remove_released volk Issue-7
+  run state_is_released volk Issue-7
+  [ "$status" -eq 1 ]
+}
+
+@test "#1155: state_issue_forget drops context, displaced, parked, pulled, claims and released for one issue in one transaction" {
   state_init volk
   local f="$DA_HOME/state/volk.toml" T="$PLUGIN_ROOT/scripts/lib/_toml.py"
   state_set volk updated_at "2000-01-01T00:00:00+00:00"
@@ -429,6 +441,7 @@ CFG
   state_add_parked volk Issue-7
   state_add_pulled volk Issue-7
   state_claim_set volk Issue-7 github:1001
+  state_add_released volk Issue-7
   state_add_parked volk Issue-8
   state_add_pulled volk Issue-8
   state_claim_set volk Issue-8 github:1001
@@ -446,7 +459,7 @@ SH
   muts="$(awk '{print $2}' "$BATS_TEST_TMPDIR/toml-calls.log" | grep -cE '^(set|set-int|set-bool|set-many|set-many-if|set-if|unset|transact)$')"
   [ "$muts" -eq 1 ]
   grep -q ' transact ' "$BATS_TEST_TMPDIR/toml-calls.log"
-  for k in context.Issue-7 displaced.Issue-7 parked.Issue-7 pulled.Issue-7 claims.Issue-7; do
+  for k in context.Issue-7 displaced.Issue-7 parked.Issue-7 pulled.Issue-7 claims.Issue-7 released.Issue-7; do
     run python3 "$T" get "$f" "$k"
     [ "$status" -ne 0 ]
   done

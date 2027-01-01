@@ -222,7 +222,7 @@ _seq() {
   TRUST_WHOAMI="$BK:$1" QB_WHOAMI="$1"
   quarantine_events_forget
   claim_pull_guard wid Issue-9
-  claim_take wid Issue-9
+  claim_take wid Issue-9 "$DEVDOC/Issue-9"
 }
 
 @test "claim sequence, JIRA-shaped: same-second race in both orders, and seq ? refuses both (#719)" {
@@ -311,12 +311,13 @@ _reads_then() {
   run _seq "$A"
   [ "$status" -eq 8 ]
   [ "$(cat "$QB_DIR/events.n")" -eq 3 ]
-  # A person's label lands between the guard and the write: no holder, no retry.
+  # A person's label lands between the guard and the write: no holder on any read.
   _reads_then 20 0
   qf_claim_rec 1 11 "$P" L | tee "$QB_DIR"/events.{2,3,4,5,6,7}.tsv >/dev/null
   run _seq "$A"
   [ "$status" -eq 8 ]
   [ "${lines[-3]}" = "CLAIMED ELSEWHERE: $QK_KEY carries the claim label, but no worker this policy lists holds it." ]
+  [ "$(cat "$QB_DIR/events.n")" -eq 7 ]
 }
 
 @test "claim_pull_guard: the assignment rule and coverage (#719)" {
@@ -340,6 +341,7 @@ _reads_then() {
   echo 5 > "$QB_DIR/kinds.rc"
   quarantine_events_forget; run claim_pull_guard wid Issue-9
   [ "$status" -eq 10 ]
+  [[ "$output" == *"events for acme/widgets#9 could not run (exit kinds)"* ]]
   # A held ticket that a person assigns to another worker refuses its holder
   # too, until a person resolves it; a partial coverage proves no assignee.
   qf_claim_rec 2 12 "$A" L >> "$QB_DIR/events.tsv"

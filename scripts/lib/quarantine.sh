@@ -703,7 +703,9 @@ quarantine_guard_dir() {
 # renamed label stops the queue. Then the decision in pull mode:
 # exit 7 while quarantined. On a release by a trusted approver it leaves
 # QUARANTINE_RELEASED=prework|inwork for the promotion block and the parked row's
-# flip. The marker stays until pull calls quarantine_release_clear.
+# flip, and removes the marker. Pull can still refuse after this (#719), so an
+# in-work release is kept in the state file until quarantine_release_done: a
+# later pull finds it there, with no marker left to stop the other commands.
 quarantine_pull_guard() {
   local project="$1" id="$2" dir="$3" label
   if [ "${TRUST_IN_SCOPE:-0}" = 1 ]; then
@@ -713,13 +715,18 @@ quarantine_pull_guard() {
     [ -z "$QK_REPO" ] || _quarantine_label_check "$label" quarantine-label-missing
   fi
   _quarantine_decide "$dir" "$project" "$id" pull
+  if [ -n "$QUARANTINE_RELEASED" ]; then
+    [ "$QUARANTINE_RELEASED" != inwork ] || state_add_released "$project" "$id"
+    rm -f "$dir/QUARANTINE"
+  elif [ "${TRUST_IN_SCOPE:-0}" = 1 ] && state_is_released "$project" "$id"; then
+    QUARANTINE_RELEASED=inwork
+  fi
 }
 
-# quarantine_release_clear <issue_dir>: remove the marker of the quarantine this
-# pull found released. Called once the pull can no longer refuse (#719): until
-# then the marker is what tells the next pull to restore the saved context.
-quarantine_release_clear() {
-  [ -z "$QUARANTINE_RELEASED" ] || rm -f "$1/QUARANTINE"
+# quarantine_release_done <project> <issue_id>: this pull can no longer refuse,
+# so it finishes the in-work release itself.
+quarantine_release_done() {
+  [ "$QUARANTINE_RELEASED" != inwork ] || state_remove_released "$1" "$2"
 }
 
 # quarantine_verdict <project> <issue_dir> [<candidate>]: `PASS` or

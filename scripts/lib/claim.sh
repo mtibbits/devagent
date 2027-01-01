@@ -224,22 +224,27 @@ claim_pull_guard() {
   _quarantine_label_check "$label" claim-label-missing
 }
 
-# claim_take <project> <issue_id>: claim the ticket the guard let through, and
-# return only when the tracker names this worker as its holder. A ticket the
-# guard saw held by this worker is kept: no write and no read. Else it writes
-# the claim label, fires on_draft_start as a courtesy (which alone obeys
-# fork_only, and never stops the pull), and reads the history back until the
-# holder shows: another holder, or an order nobody can tell, exits 8 at once; a
-# failed write, or no record after CLAIM_VERIFY_READS reads, exits 10. It never
-# removes a label. SETTER-GLOBAL CLAIM_TOOK (written|kept) and claim_read's;
-# call it bare, before anything of the ticket is written to disk.
+# claim_take <project> <issue_id> <issue_dir>: claim the ticket the guard let
+# through, and return only when the tracker names this worker as its holder. A
+# ticket the guard saw held by this worker is kept: no write and no read. Else it
+# writes the claim label, fires on_draft_start as a courtesy when work on the
+# issue has not begun (the move alone obeys fork_only, and never stops the pull),
+# and reads the history back until the holder shows: another holder, or an order
+# nobody can tell, exits 8 at once; a label that still has no holder after
+# CLAIM_VERIFY_READS reads exits 8 too; a failed write, or no record after those
+# reads, exits 10. It never removes a label. SETTER-GLOBAL CLAIM_TOOK
+# (written|kept) and claim_read's; call it bare, before anything of the ticket is
+# written to disk.
 claim_take() {
-  local project="$1" id="$2" rc=0 n
+  local project="$1" id="$2" dir="$3" rc=0 n
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
   [ "$CLAIM_TOOK" != kept ] || return 0
   _quarantine_stage_write "$project" claim || rc=$?
   [ "$rc" -eq 0 ] || try_later claim-write-failed "$QK_REPO#$QK_NUM" "$rc${QW_DIAG:+; $QW_DIAG}"
-  transition_fire pull "$project" "$id" on_draft_start "$QK_BACKEND" "$QK_REPO" "$QK_NUM"
+  # An issue already in work keeps its place on the board: the move would take it
+  # back from a later stage, and nothing would put it there again.
+  [ -f "$dir/checklist.md" ] \
+    || transition_fire pull "$project" "$id" on_draft_start "$QK_BACKEND" "$QK_REPO" "$QK_NUM"
   for (( n = 1; n <= CLAIM_VERIFY_READS; n++ )); do
     [ "$n" -eq 1 ] || sleep "$CLAIM_VERIFY_WAIT"
     quarantine_events_forget
