@@ -45,6 +45,8 @@
 # a time), times 0.76; ship.bats gained three tests (5.4 s there), so 70 became 75.
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
+# Hand-derived (#1360): promote-potholes-rails.bats, summed test seconds on that box (5.5 s),
+# times 0.76, rounded up.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -261,6 +263,7 @@ preship-evidence.bats 75
 preship-preflight.bats 4
 preship-verified-head.bats 27
 promote-potholes-ops.bats 40
+promote-potholes-rails.bats 5
 promote-potholes.bats 30
 prompt-size-canary.bats 1
 provenance-lib.bats 23
