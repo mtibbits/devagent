@@ -172,8 +172,8 @@ _active_src_has_common() {
 # The project→source_dir list is enumerated ONCE, before the ancestor walk
 # (register Issue-566: measure a guard's cost — the walk itself spawns nothing
 # further, except one git call for a source_dir that is itself a linked worktree,
-# and only from inside a worktree, #658), and the enumeration's own failure is DISTINGUISHED from
-# "cwd under no project" (register Issue-314: `|| true` on a config-layer
+# and only from inside a worktree, #658), and the enumeration's own failure is
+# DISTINGUISHED from "cwd under no project" (register Issue-314: `|| true` on a config-layer
 # failure must not read as an empty list). #664: the enumeration is ONE python3
 # spawn whatever the project count (config_get_project_field_each → _toml.py
 # get-each), falling back to the per-project reads (2+N spawns) when get-each
@@ -206,7 +206,7 @@ active_context_project() {
     for i in "${!_names[@]}"; do
       if [ "$dir" -ef "${_srcs[$i]}" ]; then printf '%s\n' "${_names[$i]}"; return 0; fi
     done
-    # the worktree's own root: the only level whose `.git` can share <common>
+    # the first level with a `.git` is the root of the worktree <common> came from
     if [ -n "$common" ] && [ -e "$dir/.git" ]; then
       for i in "${!_names[@]}"; do
         if _active_src_has_common "${_srcs[$i]}" "$common"; then printf '%s\n' "${_names[$i]}"; return 0; fi
