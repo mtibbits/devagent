@@ -46,7 +46,7 @@
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
 # Hand-derived (#1360): curate-potholes.bats and promote-potholes-rails.bats, summed test seconds
-# on that box (20.7 and 5.5 s), times 0.76, rounded up.
+# on that box (52.9 and 5.5 s), times 0.76, rounded up.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -118,7 +118,7 @@ config-reads-equiv.bats 18
 config.bats 8
 conn-diag.bats 1
 crrf.bats 1
-curate-potholes.bats 16
+curate-potholes.bats 41
 depends-check.bats 11
 depends.bats 1
 devdoc-commit-dir.bats 2

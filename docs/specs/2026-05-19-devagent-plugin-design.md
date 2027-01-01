@@ -88,10 +88,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (64)
+├── commands/                # one .md file per command-form slash command (65)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 64 + 3 = the 67 slash commands
+│                            #   (SKILL.md + references/, #452) — 65 + 3 = the 68 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned

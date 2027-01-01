@@ -163,6 +163,21 @@ _parse_stage() {
     _b_flush
 }
 
+# potholes_stage_targets <staging file> <layer> — the line that each staged retire and amend
+# of that layer takes away, one a line; nothing for a file that is not pending. rc 1, with
+# the reason on stderr, when the file cannot be read or a block is malformed. A subshell: the
+# parser's die ends only this call. Call it with errexit on, or test its rc.
+potholes_stage_targets() (
+    stage="$1" OP_SEC=() OP_LAYER=() OP_KIND=() OP_A=() OP_B=() rc=0
+    grep -q '^status: pending' -- "$stage" || rc=$?
+    [ "$rc" -ne 1 ] || exit 0
+    [ "$rc" -eq 0 ] || exit 1
+    _parse_stage
+    for rc in "${!OP_KIND[@]}"; do
+        [ "${OP_KIND[rc]}" = add ] || [ "${OP_LAYER[rc]}" != "$2" ] || printf '%s\n' "${OP_A[rc]}"
+    done
+)
+
 # --- the rails -------------------------------------------------------------------
 # Both functions exit 3 themselves, after one line that says why. Call them bare: on the
 # left of `||` or in `$( )` the exit, the trap and the variables they set would be lost.

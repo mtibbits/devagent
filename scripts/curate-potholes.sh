@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# scripts/curate-potholes.sh — /devagent:curate (#1360): a smaller version of one private
-# pothole layer, drafted by the model for the operator to approve.
+# scripts/curate-potholes.sh — /devagent:curate and /devagent:curate-apply (#1360): a smaller
+# version of one private pothole layer, drafted by the model and applied by the operator.
 #
 #   start <project> --layer project|workflow [--triggers <N>] [--bytes <N>]
 #   check <project> <draft-id> [--strike <n>[,<n>...]]
+#   apply <project> <draft-id> <digest> [--strike <n>[,<n>...]]
 #
 # start claims <devdoc_dir>/PotholeCurations/<YYYY-MM-DD>-<layer>-<NN>/ and writes meta (the
 # layer and its target), base.md (a copy of the layer) and entries-NN.md (the entries the
@@ -23,10 +24,18 @@
 # through it, and a citation list filled in here could not show a loss. A dropped lesson
 # goes, with its citations and the reason, under the layer's Retired heading.
 #
+# apply is the operator's alone. It holds the devDoc lock, makes sure that each listed entry
+# still stands in the layer as it did and that no project sharing the layer has a staged
+# operation on one, builds the result on the layer as it is now, and commits that one file.
+# It refuses an unattended session, but it cannot tell the operator from a model that runs it
+# in an attended one: a guard against accidents, not a security boundary.
+#
 # A draft quotes the register, so it stays in the private devDoc. Declining one is deleting
 # its folder; until then cleanup lists it as uncommitted.
 #
-# Exit: 0 done | 1 refused or failed, the layer unchanged | 2 usage.
+# Exit: 0 done | 1 refused or failed, the layer unchanged | 2 usage | 3 apply: the layer
+# cannot be written now (commit_devdoc not true, a lock held, the file dirty or untracked,
+# the repository mid-merge, the path outside the devDoc repository or a link).
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -34,6 +43,9 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/permission.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
+: "${DEVAGENT_GIT:=git}"
 . "$DEVAGENT_ROOT/scripts/lib/devdoc-repo.sh"
 . "$DEVAGENT_ROOT/scripts/lib/potholes-write.sh"     # the rules the drain follows too
 
@@ -43,12 +55,13 @@ DRAFT_ID_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}-(project|workflow)-[0-9]{2}$'
 usage() {
     [ "$#" -eq 0 ] || echo "$(_io_progname): $*" >&2
     echo "usage: curate-potholes.sh start <project> --layer project|workflow [--triggers <N>] [--bytes <N>]
-       curate-potholes.sh check <project> <draft-id> [--strike <n>[,<n>...]]" >&2
+       curate-potholes.sh check <project> <draft-id> [--strike <n>[,<n>...]]
+       curate-potholes.sh apply <project> <draft-id> <digest> [--strike <n>[,<n>...]]" >&2
     exit 2
 }
 
 verb="${1:-}" project="${2:-}"
-case "$verb" in start|check) ;; *) usage ;; esac
+case "$verb" in start|check|apply) ;; *) usage ;; esac
 [ -n "$project" ] || usage
 config_is_project "$project" || die "unknown project '$project'"
 shift 2
@@ -244,8 +257,15 @@ _strikes() {
     left=$((P_N - ${#STRUCK[@]}))
     [ "$left" -gt 0 ] || die "--strike leaves no proposal; to decline a draft, delete its folder $DIR"
 }
+# _strike_arg <argument>… — SETTER: STRIKE, the list of an optional --strike.
 _strike_arg() {
-    [[ "$1" =~ ^[1-9][0-9]{0,5}(,[1-9][0-9]{0,5})*$ ]] || usage "--strike takes proposal numbers such as 2,5, got '$1'"
+    STRIKE=""
+    [ "$#" -gt 0 ] || return 0
+    [ "$1" = --strike ] || usage "unknown argument '$1'"
+    [ "$#" -ge 2 ] || usage "--strike needs a value"
+    [ "$#" -eq 2 ] || usage "unknown argument '$3'"
+    STRIKE="$2"
+    [[ "$2" =~ ^[1-9][0-9]{0,5}(,[1-9][0-9]{0,5})*$ ]] || usage "--strike takes proposal numbers such as 2,5, got '$2'"
 }
 # _read_proposals — SETTER: P_N, P_KIND[<n>], STOPPED, and per "<n>.<key>" the number of
 # lines (P_COUNT) and their values, one a line (P_VALUE). Only the format is judged here.
@@ -509,26 +529,23 @@ _render_rest() {
         while IFS= read -r l; do [ -z "$l" ] || printf '> %s\n>\n' "$l"; done <<< "${P_GONE[i]}"
     done
 }
-# _seal <draft body> — one sha256 over everything an approval stands for.
+# _seal — one sha256 over everything an approval stands for; draft.md without the apply
+# command's line comes on stdin.
 _seal() {
     local f
-    for f in "$DIR/meta" "$DIR/base.md" "$DIR/proposals.md" "$1"; do sha256sum < "$f" || return 1; done | sha256sum | cut -d' ' -f1
+    { for f in "$DIR/meta" "$DIR/base.md" "$DIR/proposals.md"; do sha256sum < "$f" || return 1; done; sha256sum; } | sha256sum | cut -d' ' -f1
 }
+# _apply_line <draft-id> <digest>
+_apply_line() { printf -- '- Apply: `/devagent:curate-apply %s %s %s`\n' "$project" "$1" "$2"; }
 cmd_check() {
-    local id="${1:-}" strike="" seal apply
+    local id="${1:-}" seal
     [ -n "$id" ] || usage
-    shift
-    if [ "$#" -gt 0 ]; then
-        [ "$1" = --strike ] || usage "unknown argument '$1'"
-        [ "$#" -ge 2 ] || usage "--strike needs a value"
-        [ "$#" -eq 2 ] || usage "unknown argument '$3'"
-        strike="$2"; _strike_arg "$strike"
-    fi
+    _strike_arg "${@:2}"
     _open_draft "$id"
     _layer_file
-    [ -n "$strike" ] || rm -f "$DIR/draft.md" "$DIR/checked"     # an older draft must not outlive a refusal
+    [ -n "$STRIKE" ] || rm -f "$DIR/draft.md" "$DIR/checked"     # an older draft must not outlive a refusal
     _read_proposals
-    _strikes "$strike"
+    _strikes "$STRIKE"
     _load "$DIR/base.md"
     _judge_proposals
     tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -539,7 +556,7 @@ cmd_check() {
     potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B"; SIZE_BEFORE="Size before: $POTHOLES_SIZE_TEXT"
     _size "$tmp/result.md"
     potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B"; SIZE_AFTER="Size after: $POTHOLES_SIZE_TEXT"
-    if [ -n "$strike" ]; then
+    if [ -n "$STRIKE" ]; then
         printf 'Left after the strikes: %s %s\n%s\n%s\n' "$(_n "$((P_N - ${#STRUCK[@]}))" proposal proposals)" "$(_kinds)" "$SIZE_BEFORE" "$SIZE_AFTER"
         return 0
     fi
@@ -549,12 +566,136 @@ cmd_check() {
         REACHED="Target reached: NO — $STOPPED"
     fi
     _render_head "$id" > "$tmp/head"; _render_rest > "$tmp/rest"
-    cat "$tmp/head" "$tmp/rest" > "$tmp/body"
-    seal="$(_seal "$tmp/body")"
-    apply="/devagent:curate-apply $project $id ${seal:0:12}"
-    { cat "$tmp/head"; printf -- '- Apply: `%s`\n' "$apply"; cat "$tmp/rest"; } > "$DIR/draft.md"
+    seal="$(cat "$tmp/head" "$tmp/rest" | _seal)"
+    { cat "$tmp/head"; _apply_line "$id" "${seal:0:12}"; cat "$tmp/rest"; } > "$DIR/draft.md"
     printf '%s\n' "$seal" > "$DIR/checked"
-    printf 'draft: %s\n%s\n%s\n%s\nThe operator alone approves it, with: %s\n' "$DIR/draft.md" "$SIZE_BEFORE" "$SIZE_AFTER" "$REACHED" "$apply"
+    printf 'draft: %s\n%s\n%s\n%s\nThe operator alone approves it, with: %s\n' "$DIR/draft.md" "$SIZE_BEFORE" "$SIZE_AFTER" "$REACHED" \
+        "/devagent:curate-apply $project $id ${seal:0:12}"
+}
+
+# --- apply ---------------------------------------------------------------------------
+
+# _still_there — each listed entry stands in the layer once, read by the readers, with the
+# bytes the draft saw. Names every one that does not, then exits 1.
+_still_there() {
+    local rows class bytes text i ord bad=0
+    local -A count=() seen=()
+    rows="$(_entries "$LAYER_FILE")" || die "cannot read the entries of $LAYER_FILE"
+    while IFS=$'\t' read -r class _ _ _ bytes text; do
+        [ -n "$class" ] || continue
+        count[$text]=$((${count[$text]:-0} + 1)); seen[$text]="$class $bytes"
+    done <<< "$rows"
+    for ((i = 1; i <= P_N; i++)); do
+        [ -z "${STRUCK[i]:-}" ] || continue
+        for ord in ${P_ORD[i]}; do
+            text="${E_TEXT[ord]}"
+            [ "${count[$text]:-0}" -ne 1 ] || [ "${seen[$text]}" != "read ${E_BYTES[ord]}" ] || continue
+            warn "proposal $i: E$ord.${E_BYTES[ord]} has changed in the layer since the draft, or is gone; strike proposal $i, or start a new draft"
+            bad=1
+        done
+    done
+    [ "$bad" -eq 0 ] || exit 1
+}
+# _no_staged_ops — no project that shares this file has a staged operation on a listed entry:
+# applied first, the curation would leave that operation stale. What cannot be read stops the
+# apply too, unlike in _dse_kind_ok: it could hide one. Staging takes no lock, so an
+# operation staged after this scan goes stale, loudly, at its own drain.
+_no_staged_ops() {
+    local names pr dd paths ly f dir old i ord bad=0
+    local -A where=()
+    for ((i = 1; i <= P_N; i++)); do
+        [ -z "${STRUCK[i]:-}" ] || continue
+        for ord in ${P_ORD[i]}; do where[${E_TEXT[ord]}]="E$ord.${E_BYTES[ord]} $i"; done
+    done
+    names="$(config_list_projects)" || die "cannot list the projects of config.toml; repair it"
+    while IFS= read -r pr; do
+        pr="${pr%$'\r'}"; [ -n "$pr" ] || continue
+        dd="$(project_devdoc_dir "$pr")" || die "cannot look up the devDoc of project $pr; repair [project.$pr] devdoc_dir in config.toml"
+        [ -d "$dd" ] || continue                             # a project of another machine
+        paths="$(potholes_workflow_path "$pr" && potholes_project_path "$pr")" \
+            || die "cannot look up the pothole layers of project $pr; repair potholes and potholes_workflow under [project.$pr.paths] or [paths] in config.toml"
+        for ly in workflow project; do
+            if [ "$ly" = workflow ]; then f="${paths%%$'\n'*}"; else f="${paths#*$'\n'}"; fi
+            [ -n "$f" ] && [ "$f" -ef "$LAYER_FILE" ] || continue
+            for f in "$dd"/*/potholes-promotion.md; do
+                [ -e "$f" ] || continue
+                dir="$(dirname -- "$f")"
+                old="$(potholes_stage_targets "$f" "$ly")" \
+                    || die "cannot read the staged operations of $pr ${dir##*/} in $f; repair or remove that file"
+                while IFS= read -r old; do
+                    [ -n "$old" ] && [ -n "${where[$old]:-}" ] || continue
+                    i="${where[$old]#* }" bad=1
+                    warn "$pr ${dir##*/} has a staged operation on ${where[$old]% *} (proposal $i): close that issue or drop the operation first, or strike proposal $i"
+                    ! quarantine_marked "$dir" \
+                        || warn "That issue is quarantined: a trusted approver releases it, or you remove the operation from $f by hand"
+                done <<< "$old"
+            done
+        done
+    done <<< "$names"
+    [ "$bad" -eq 0 ] || exit 1
+}
+# _commit_layer <draft-id> — SETTER: SHA. Writes $tmp/result.md over the layer and commits it.
+# HUP, INT and TERM are ignored over both, so this script outlives git and decides by what
+# HEAD then holds: the new text is a commit that stands; anything else puts the old text
+# back, because a dirty layer makes the next drain defer. Only a KILL here leaves one. The
+# caller restores the signals.
+_commit_layer() {
+    local want
+    want="$("$DEVAGENT_GIT" -C "$LAYER_REPO" hash-object --path="$LAYER_REL" -- "$tmp/result.md")" || die "git hash-object failed"
+    cat -- "$LAYER_FILE" > "$tmp/before.md"
+    trap '' HUP INT TERM
+    if ! cat -- "$tmp/result.md" > "$LAYER_FILE"; then
+        cat -- "$tmp/before.md" > "$LAYER_FILE" || die "$LAYER_FILE could not be written and could not be restored; restore it with git checkout"
+        die "$LAYER_FILE could not be written and is restored; the draft can still be applied"
+    fi
+    if ! devdoc_commit_paths "$LAYER_REPO" --no-add -s -q -m "chore: curate the $layer pothole layer" \
+        -m "draft: $1; $(_kinds); struck: ${STRIKE:-none}" -- "$LAYER_REL"; then
+        if [ "$("$DEVAGENT_GIT" -C "$LAYER_REPO" rev-parse -q --verify "HEAD:$LAYER_REL" 2>/dev/null)" = "$want" ]; then
+            devdoc_git_index -C "$LAYER_REPO" reset -q -- "$LAYER_REL" || true    # git was cut off before it wrote its index
+        else
+            cat -- "$tmp/before.md" > "$LAYER_FILE" \
+                || die "the layer was not committed ($DEVDOC_COMMIT_WHY) and could not be restored; restore it with git checkout"
+            die "the layer was not committed ($DEVDOC_COMMIT_WHY) and is restored; the draft can still be applied"
+        fi
+    fi
+    SHA="$("$DEVAGENT_GIT" -C "$LAYER_REPO" log -1 --format=%H -- "$LAYER_REL")"
+}
+cmd_apply() {
+    local id="${1:-}" digest="${2:-}" seal left
+    [ -n "$id" ] && [ -n "$digest" ] || usage
+    _strike_arg "${@:3}"
+    ! devagent_unattended || die "only the operator approves a curation, and this session is unattended"
+    _open_draft "$id"
+    [ -f "$DIR/checked" ] && [ -f "$DIR/draft.md" ] || die "$id has not been checked; run check first"
+    seal="$(cat -- "$DIR/checked")"
+    [ "$digest" = "${seal:0:12}" ] || die "$digest is not the digest of this draft; read $DIR/draft.md again, it shows the command to give"
+    [ "$(grep -vxF -- "$(_apply_line "$id" "$digest")" "$DIR/draft.md" | _seal)" = "$seal" ] \
+        || die "$id has changed since it was checked; run check again and read the new draft.md"
+    _layer_file
+    _read_proposals
+    _strikes "$STRIKE"
+
+    LAYER_WHO="curate-potholes" LAYER_KEPT="the draft stays as it is" LAYER_RERUN="/devagent:curate-apply"
+    layer_write_open - "/devagent:curate-apply $project $id $digest${STRIKE:+ --strike $STRIKE}"
+    layer_rail "$layer" "$LAYER_FILE"
+    tmp="$(mktemp -d)"
+    _load "$DIR/base.md"
+    _judge_proposals
+    _still_there
+    _no_staged_ops
+    _build_result "$LAYER_FILE" "$tmp/result.md"
+    _result_checks "$LAYER_FILE" "$tmp/result.md"
+    permission_gate "$project" commit_devdoc "curate-potholes plan: commit $LAYER_REL in $LAYER_REPO for draft $id"
+    _commit_layer "$id"
+    printf 'commit: %s\nstruck: %s\n' "$SHA" "${STRIKE:-none}" > "$DIR/applied"
+    trap - HUP INT TERM
+    rm -f "$DIR/base.md" "$DIR"/entries-*.md
+    devdoc_commit_dir "$devdoc_dir" "$DIR" - "chore: record pothole curation $id" || true
+    _size "$LAYER_FILE"
+    potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B"
+    left=$((P_N - ${#STRUCK[@]}))
+    printf '%s %s applied to %s\ncommit: %s (not pushed; the sync of the next close pushes it)\nsize: %s\n' \
+        "$(_n "$left" proposal proposals)" "$(_kinds)" "$LAYER_FILE" "$SHA" "$POTHOLES_SIZE_TEXT"
 }
 
 "cmd_$verb" "$@"

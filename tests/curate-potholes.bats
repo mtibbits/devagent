@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# scripts/curate-potholes.sh (#1360): a draft of a smaller pothole layer, and its check.
+# scripts/curate-potholes.sh (#1360): a draft of a smaller pothole layer, its check, and the
+# apply that only the operator gives.
 bats_require_minimum_version 1.5.0
 load 'helpers/common'
 load 'helpers/potholes-fixture'
@@ -499,6 +500,296 @@ EOF
     run "$CUR" check "$TEST_PROJECT" 2026-01-01-project-01
     [ "$status" -eq 1 ]
     [[ "$output" == *"there is no draft $OUT/2026-01-01-project-01"* ]]
+}
+
+# --- apply -------------------------------------------------------------------------
+
+# ready — a layer, a checked draft of four kinds of change, and its digest in DIG.
+ready() { layer "$@"; draft; four_kinds; recheck; }
+recheck() { check; [ "$status" -eq 0 ] || { echo "$output"; return 1; }; DIG="$(cut -c1-12 "$DIR/checked")"; }
+apply() { run "$CUR" apply "$TEST_PROJECT" "$DRAFT" "$DIG" "$@"; }
+# stops <rc> <message> [<apply argument>…] — apply refuses, and layer and history stay.
+stops() {
+    local rc="$1" want="$2" sum head; shift 2
+    sum="$(sha)" head="$(git -C "$DEVDOC_REPO" rev-parse HEAD)"
+    apply "$@"
+    [ "$status" -eq "$rc" ] && [[ "$output" == *"$want"* ]] && [ "$(sha)" = "$sum" ] \
+        && [ "$(git -C "$DEVDOC_REPO" rev-parse HEAD)" = "$head" ] && [ ! -e "$DIR/applied" ] && return 0
+    echo "wanted $rc: $want"; echo "got $status: $output"; return 1
+}
+applied() { [ "$status" -eq 0 ] || { echo "$output"; return 1; }; }
+clean() { [ -z "$(git -C "$DEVDOC_REPO" status --porcelain -- "${1:-$PROJ_REG}")" ]; }
+stage() { bash "$PP" "$TEST_PROJECT" "$ID" "$@" 2>/dev/null; }
+BETA='- beta: this is a very long way of saying that a generated file must never be edited by hand (Issue-14).'
+
+@test "nothing is applied without the approval" {
+    layer
+    local sum head
+    sum="$(sha)" head="$(git -C "$DEVDOC_REPO" rev-parse HEAD)"
+    draft; four_kinds; recheck
+    [ "$(sha)" = "$sum" ]
+    [ "$(git -C "$DEVDOC_REPO" rev-parse HEAD)" = "$head" ]
+    DEVAGENT_UNATTENDED=1 stops 1 "only the operator approves a curation, and this session is unattended"
+    apply; applied
+}
+
+@test "merge, shorten, drop and one lesson out of a merged entry" {
+    ready
+    local base show t
+    base="$(git -C "$DEVDOC_REPO" rev-parse HEAD)"
+    apply; applied
+    [[ "$output" == *"4 proposals (1 merge, 2 shorten, 1 drop) applied to $PROJ_REG"* ]]
+    [[ "$output" == *"(not pushed; the sync of the next close pushes it)"* ]]
+    [[ "$output" == *"size: triggers 6 of 6, bytes "* ]]
+    run bash "$PP" "$TEST_PROJECT" --check-curation --layer project --base "$base"
+    [ "$status" -eq 0 ]
+    show="$(bash "$DEVAGENT_ROOT/scripts/template.sh" --project "$TEST_PROJECT" show potholes)"
+    for t in 'second lesson' 'old lesson no one needs' 'alpha again'; do [[ "$show" != *"$t"* ]]; done
+    for t in '- alpha: set pipefail, or a pipe hides the first failure (Issue-11; Issue-12; Issue-13).' \
+        '- beta: never edit a generated file by hand (Issue-14).' '- gamma: one lesson here (Issue-15).' \
+        '- epsilon: keep me (Issue-18).' '- another seed line (Issue-8).' "$RETIRED_LINE" \
+        '- [Docs / edit-neighborhood hygiene] second lesson | with a bar there — dropped by curation: a test covers it now (Issue-16).' \
+        '- [Project-only heading] delta: an old lesson no one needs — dropped by curation: nobody uses the old form (Issue-17).'; do
+        [ "$(grep -cxF -- "$t" "$PROJ_REG")" -eq 1 ] || { echo "not once: $t"; return 1; }
+    done
+    potholes_lib
+    [ "$(potholes_layer_sizes "$TEST_PROJECT" | cut -f2)" -eq 6 ]
+    # the folder keeps the record, without the copy of the layer, and is committed
+    [ "$(cat "$DIR/applied")" = "commit: $(git -C "$DEVDOC_REPO" log -1 --format=%H -- "$PROJ_REG")"$'\n'"struck: none" ]
+    [ ! -e "$DIR/base.md" ]
+    [ -z "$(ls "$DIR" | grep '^entries-' || true)" ]
+    clean "$DIR"
+}
+
+@test "a struck proposal is not applied and the rest is" {
+    ready
+    apply --strike 1,4; applied
+    grep -qxF -- '- alpha again: a pipe hides the first failure unless pipefail is set in the script (Issue-12; Issue-13).' "$PROJ_REG"
+    grep -qxF -- '- delta: an old lesson no one needs (Issue-17).' "$PROJ_REG"
+    grep -qxF -- '- beta: never edit a generated file by hand (Issue-14).' "$PROJ_REG"
+    [ "$(tail -n 1 "$DIR/applied")" = "struck: 1,4" ]
+}
+
+@test "striking all, or a number that is not there, is refused" {
+    ready
+    stops 1 "--strike leaves no proposal; to decline a draft, delete its folder $DIR" --strike 1,2,3,4
+    stops 1 "--strike 9: the draft has 4 proposals" --strike 9
+    stops 2 "--strike takes proposal numbers such as 2,5, got 'x'" --strike x
+}
+
+@test "an entry added after the draft survives" {
+    ready
+    sed -i 's/^- epsilon: keep me (Issue-18)\.$/&\n- zeta: came later (Issue-40)./' "$PROJ_REG"
+    devdoc_commit later
+    apply; applied
+    grep -qxF -- '- zeta: came later (Issue-40).' "$PROJ_REG"
+    grep -qxF -- '- gamma: one lesson here (Issue-15).' "$PROJ_REG"
+}
+
+@test "a listed entry changed since the draft stops the apply" {
+    ready
+    sed -i 's/^- beta: this is/- beta: that is/' "$PROJ_REG"
+    devdoc_commit changed
+    stops 1 "proposal 2: $(grep -o 'E3\.[0-9]*' "$DIR/proposals.md") has changed in the layer since the draft, or is gone; strike proposal 2, or start a new draft"
+    apply --strike 2; applied
+}
+
+@test "a listed entry that gained a line of its own stops the apply" {
+    ready
+    sed -i 's/^- delta: .*$/&\n  and more on it/' "$PROJ_REG"
+    devdoc_commit grown
+    stops 1 "proposal 4: $(grep -o 'E6\.[0-9]*' "$DIR/proposals.md") has changed in the layer since the draft, or is gone"
+}
+
+@test "a result that changes an unlisted entry stops the apply" {
+    ready
+    sed -i 's/^- epsilon: keep me (Issue-18)\.$/&\n- delta: an old lesson no one needs (Issue-41)./' "$PROJ_REG"
+    devdoc_commit twin
+    stops 1 "an entry that no proposal lists would change: - delta: an old lesson no one needs (Issue-41)."
+}
+
+@test "a staged operation of this project stops the apply and is named" {
+    ready
+    stage --amend --layer project "$BETA" '- beta: reworded (Issue-14; Issue-1).'
+    stops 1 "testproj Issue-1 has a staged operation on $(grep -o 'E3\.[0-9]*' "$DIR/proposals.md") (proposal 2)"
+    [[ "$output" == *"close that issue or drop the operation first, or strike proposal 2"* ]]
+    [[ "$output" != *"reworded"* ]]
+    printf 'devagent-quarantine 1\n' > "$ID/QUARANTINE"
+    stops 1 "That issue is quarantined: a trusted approver releases it, or you remove the operation from $ID/potholes-promotion.md by hand"
+    rm "$ID/QUARANTINE"
+    # control: an operation that touches no listed entry, and one already applied
+    sed -i "s/^old: .*/old: - epsilon: keep me (Issue-18)./" "$ID/potholes-promotion.md"
+    apply --strike 1; applied
+}
+
+# two_projects — a shared layer that testproj and lawFirm both use, found through the config.
+two_projects() {
+    LAW="$DEVDOC_REPO/lawFirm"
+    mkdir -p "$LAW/Issue-7" "$DEVAGENT_TMP/src/law"
+    python3 - "$HOME/.claude/devagent/config.toml" "$WF" "$DEVAGENT_TMP/src/law" "$LAW" <<'EOF'
+import sys
+cfg, wf, src, dd = sys.argv[1:]
+with open(cfg, "a", encoding="utf-8") as f:
+    f.write(f'\n[paths]\npotholes_workflow = "{wf}"\n\n[project.lawFirm]\nsource_dir = "{src}"\ndevdoc_dir = "{dd}"\n')
+EOF
+    seed_workflow_layer '- one: a shared lesson in many more words than it needs (acme Issue-3).' '- two: keep (acme Issue-5; acme Issue-6).'
+    devdoc_commit wf
+    draft --layer workflow --triggers 2
+    props <<< "stopped: s"$'\n'"## 1 shorten"$'\n'"entry: $(eid 'one:')"$'\n'"new: - one: a shared lesson (acme Issue-3)."$'\n'"reason: r"
+    recheck
+}
+law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
+
+@test "a staged operation of another project on the same layer stops the apply" {
+    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow DEVAGENT_TEST_DEVDOC
+    two_projects
+    law_stage --retire --layer workflow '- one: a shared lesson in many more words than it needs (acme Issue-3).' 'a test'
+    PROJ_REG="$WF" stops 1 "lawFirm Issue-7 has a staged operation on $(grep -o 'E1\.[0-9]*' "$DIR/proposals.md") (proposal 1)"
+    # control: the same line staged for lawFirm's own layer, a file this draft does not touch
+    sed -i 's/^layer: workflow$/layer: project/' "$LAW/Issue-7/potholes-promotion.md"
+    apply; applied
+    grep -qxF -- '- one: a shared lesson (acme Issue-3).' "$WF"
+}
+
+@test "staged operations that cannot be read stop the apply" {
+    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow DEVAGENT_TEST_DEVDOC
+    two_projects
+    local f="$LAW/Issue-7/potholes-promotion.md" cfg="$HOME/.claude/devagent/config.toml"
+    PROJ_REG="$WF"
+    mkdir "$f"
+    stops 1 "cannot read the staged operations of lawFirm Issue-7 in $f; repair or remove that file"
+    rmdir "$f"
+    printf 'status: pending\n\n## Docs / edit-neighborhood hygiene\nop: retire\nlayer: workflow\n' > "$f"
+    stops 1 "cannot read the staged operations of lawFirm Issue-7 in $f; repair or remove that file"
+    [[ "$output" == *"needs 'old:' and 'mechanism:'"* ]]
+    rm "$f"
+    cp "$cfg" "$BATS_TEST_TMPDIR/cfg"
+    printf '\n[project.broken]\nsource_dir = "/nowhere"\n' >> "$cfg"
+    stops 1 "cannot look up the devDoc of project broken; repair [project.broken] devdoc_dir in config.toml"
+    # a devDoc that is not on this machine is no failure
+    sed "s|^source_dir = \"/nowhere\"|&\ndevdoc_dir = \"$DEVAGENT_TMP/not-here\"|" "$cfg" > "$cfg.2" && mv "$cfg.2" "$cfg"
+    apply; applied
+}
+
+@test "a failed lookup of another project's layers stops the apply" {
+    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow DEVAGENT_TEST_DEVDOC
+    two_projects
+    local cfg="$HOME/.claude/devagent/config.toml"
+    # testproj names its own file; lawFirm falls back to a [paths] value that is no absolute path
+    sed -i 's|^potholes_workflow = .*|potholes_workflow = "relative.md"|' "$cfg"
+    printf '\n[project.testproj.paths]\npotholes_workflow = "%s"\n' "$WF" >> "$cfg"
+    PROJ_REG="$WF" stops 1 "cannot look up the pothole layers of project lawFirm; repair potholes and potholes_workflow under [project.lawFirm.paths] or [paths] in config.toml"
+}
+
+@test "potholes_stage_targets prints what real staged operations take away" {
+    layer
+    use_workflow
+    seed_workflow_layer '- shared (acme Issue-3).'
+    devdoc_commit wf
+    stage --amend --layer project "$BETA" '- beta: reworded (Issue-14; Issue-1).'
+    stage --retire --layer project '- delta: an old lesson no one needs (Issue-17).' 'a test'
+    stage --add --layer project "Docs / edit-neighborhood hygiene" '- new (Issue-1).'
+    stage --retire --layer workflow '- shared (acme Issue-3).' 'a test'
+    potholes_lib
+    . "$DEVAGENT_ROOT/scripts/lib/potholes-write.sh"
+    run potholes_stage_targets "$ID/potholes-promotion.md" project
+    [ "$status" -eq 0 ]
+    [ "$output" = "$BETA"$'\n''- delta: an old lesson no one needs (Issue-17).' ]
+    run potholes_stage_targets "$ID/potholes-promotion.md" workflow
+    [ "$output" = '- shared (acme Issue-3).' ]
+    sed -i 's/^status: pending/status: applied/' "$ID/potholes-promotion.md"
+    run potholes_stage_targets "$ID/potholes-promotion.md" project
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "commit_devdoc off is refused even with DA_YES=1" {
+    ready
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.permissions.commit_devdoc" false
+    DA_YES=1 stops 3 "permissions.commit_devdoc is not true for testproj"
+}
+
+@test "a layer that cannot be written now stops the apply with exit 3" {
+    ready
+    printf 'an edit in flight\n' >> "$PROJ_REG"
+    stops 3 "testproj/templates/potholes.md is dirty in $DEVDOC_REPO (another session's in-flight edit) — the draft stays as it is; re-run /devagent:curate-apply once it lands"
+    git -C "$DEVDOC_REPO" checkout -q -- "$PROJ_REG"
+    mkdir "$PROJ_REG.lock"
+    stops 3 "lock $PROJ_REG.lock is held"
+    rmdir "$PROJ_REG.lock"
+    apply; applied
+    [ ! -e "$PROJ_REG.lock" ]
+}
+
+@test "a failed commit restores the layer, and the same apply passes later" {
+    ready
+    local hook="$DEVDOC_REPO/.git/hooks/pre-commit"
+    mkdir -p "${hook%/*}"
+    printf '#!/bin/sh\nexit 1\n' > "$hook"; chmod +x "$hook"
+    stops 1 "the layer was not committed (git commit failed) and is restored; the draft can still be applied"
+    clean
+    rm "$hook"
+    apply; applied
+    clean
+}
+
+@test "a signal during the commit leaves layer and HEAD equal" {
+    local hook="$DEVDOC_REPO/.git/hooks/pre-commit" mark="$BATS_TEST_TMPDIR/in-hook" who pid i
+    for who in script group; do
+        ready
+        mkdir -p "${hook%/*}"
+        printf '#!/bin/sh\n: > "%s"\nsleep 1\n' "$mark" > "$hook"; chmod +x "$hook"
+        rm -f "$mark"
+        setsid "$CUR" apply "$TEST_PROJECT" "$DRAFT" "$DIG" > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- & pid=$!
+        for i in $(seq 200); do [ ! -e "$mark" ] || break; sleep 0.05; done
+        [ -e "$mark" ]
+        if [ "$who" = script ]; then kill -TERM "$pid"; else kill -TERM -- "-$pid"; fi
+        i=0; wait "$pid" || i=$?
+        sleep 1.2                                          # an orphaned hook ends
+        clean || { echo "$who: $(git -C "$DEVDOC_REPO" status --porcelain)"; return 1; }
+        cmp "$PROJ_REG" <(git -C "$DEVDOC_REPO" show HEAD:testproj/templates/potholes.md)
+        [ ! -e "$PROJ_REG.lock" ]
+        if [ "$i" -eq 0 ]; then grep -q 'dropped by curation' "$PROJ_REG"; [ -e "$DIR/applied" ]
+        else ! grep -q 'dropped by curation' "$PROJ_REG"; [ ! -e "$DIR/applied" ]; fi
+        [ "$who" = group ] || [ "$i" -eq 0 ]              # git was not hit, so the commit stands
+        rm -f "$hook"
+    done
+}
+
+@test "the next drain applies an add and an amend without deferring" {
+    ready
+    local n
+    n="$(git -C "$DEVDOC_REPO" rev-list --count HEAD -- "$PROJ_REG")"
+    apply; applied
+    [ "$(git -C "$DEVDOC_REPO" rev-list --count HEAD -- "$PROJ_REG")" -eq $((n + 1)) ]
+    clean
+    stage --add --layer project "Docs / edit-neighborhood hygiene" '- new (Issue-1).'
+    stage --amend --layer project '- gamma: one lesson here (Issue-15).' '- gamma: one better lesson (Issue-15; Issue-1).'
+    run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    applied
+    grep -qxF -- '- gamma: one better lesson (Issue-15; Issue-1).' "$PROJ_REG"
+    clean
+}
+
+@test "an approval holds for the text that was read, and once" {
+    ready
+    local old="$DIG"
+    run "$CUR" apply "$TEST_PROJECT" "$DRAFT"
+    [ "$status" -eq 2 ]
+    DIG=000000000000 stops 1 "000000000000 is not the digest of this draft; read $DIR/draft.md again, it shows the command to give"
+    sed -i 's/^reason: same lesson/reason: the same lesson/' "$DIR/proposals.md"
+    stops 1 "$DRAFT has changed since it was checked; run check again and read the new draft.md"
+    recheck
+    DIG="$old" stops 1 "$old is not the digest of this draft"
+    sed -i 's/Reason: the same lesson/Reason: another lesson/' "$DIR/draft.md"
+    stops 1 "$DRAFT has changed since it was checked"
+    rm "$DIR/checked"
+    stops 1 "$DRAFT has not been checked; run check first"
+    recheck
+    apply; applied
+    apply
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$DRAFT has been applied; start a new draft"* ]]
 }
 
 # --- the command body ------------------------------------------------------------
