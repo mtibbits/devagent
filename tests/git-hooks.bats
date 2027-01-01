@@ -48,11 +48,8 @@ setup() {
 @test "#250: pre-push hook refuses to pass when shellcheck cannot emit SC2314 (too old)" {
   printf '#!/usr/bin/env bats\n@test "x" { run true; [ "$status" -eq 0 ]; }\n' \
     > "$REPO/tests/good.bats"
-  local stub="$BATS_TEST_TMPDIR/stub"
-  mkdir -p "$stub"
-  printf '#!/usr/bin/env bash\necho "ShellCheck 0.8.0"\nexit 0\n' > "$stub/shellcheck"
-  chmod +x "$stub/shellcheck"
-  run bash -c "cd '$REPO' && PATH='$stub:$PATH' '$HOOK' origin file:///dev/null < /dev/null"
+  _old_shellcheck
+  run bash -c "cd '$REPO' && PATH='$OLD_SC:$PATH' '$HOOK' origin file:///dev/null < /dev/null"
   [ "$status" -ne 0 ]
   [[ "$output" == *"SC2314"* ]]
 }
@@ -122,6 +119,14 @@ _count_shellcheck() {
 _linted() { sed -n 's/^file //p' "$SC_LOG" | sort; }
 _reset_log() { : > "$SC_LOG"; }
 
+# A shellcheck too old to emit SC2314, in $OLD_SC. The caller puts it on PATH.
+_old_shellcheck() {
+  OLD_SC="$BATS_TEST_TMPDIR/stub"
+  mkdir -p "$OLD_SC"
+  printf '#!/usr/bin/env bash\necho "ShellCheck 0.8.0"\nexit 0\n' > "$OLD_SC/shellcheck"
+  chmod +x "$OLD_SC/shellcheck"
+}
+
 # Exactly one call (the hook's self-test, which shows the stub was the shellcheck the
 # hook used) and no tests/ file.
 _none_linted() {
@@ -137,21 +142,27 @@ _refused() {
   [[ "$output" == *"$3:"* ]] || { echo "$3 not named: $output"; return 1; }
 }
 
-# _passed <branch> [tree]: the push succeeded and the remote branch is the local one.
+# _passed <branch>: the push succeeded and the remote branch is the local one.
 _passed() {
   [ "$status" -eq 0 ] || { echo "push failed: $output"; return 1; }
-  [ "$(_remote_sha "$1")" = "$(git -C "${2:-$REPO}" rev-parse "$1")" ] || { echo "remote $1 is not the pushed commit"; return 1; }
+  [ "$(_remote_sha "$1")" = "$(git -C "$REPO" rev-parse "$1")" ] || { echo "remote $1 is not the pushed commit"; return 1; }
 }
 
-# Move origin's <branch> from a second clone, so $REPO does not have the remote's commit.
+# Give origin's <branch> a commit that $REPO does not have.
 _move_remote() {
-  local c="$BATS_TEST_TMPDIR/clone2"
-  rm -rf "$c"
-  git clone -q -b "$1" "$ORIGIN" "$c"
-  git -C "$c" config user.name other
-  git -C "$c" config user.email other@example.invalid
-  _readme "$c" "moved by the other clone"
-  git -C "$c" push -q --no-verify origin "$1"
+  local c
+  c="$(git -C "$ORIGIN" -c user.name=other -c user.email=other@example.invalid \
+    commit-tree -p "refs/heads/$1" -m "moved on the remote" "refs/heads/$1^{tree}")" || return 1
+  git -C "$ORIGIN" update-ref "refs/heads/$1" "$c"
+}
+
+# _bad_branch <branch> <file>: a branch off main whose one commit makes tests/<file>
+# bad. $REPO is back on main afterwards.
+_bad_branch() {
+  git -C "$REPO" checkout -q -b "$1" main
+  _bad "$REPO/tests/$2"
+  _commit "$REPO" "$1 is bad"
+  git -C "$REPO" checkout -q main
 }
 
 # Run the hook as git does, with its two arguments, and <printf format> on stdin.
@@ -170,6 +181,28 @@ _git_failing() {
   printf '#!/usr/bin/env bash\nfor a in "$@"; do if [ "$a" = "%s" ]; then exit 1; fi; done\nexec "%s" "$@"\n' \
     "$1" "$real" > "$GITSTUB/git"
   chmod +x "$GITSTUB/git"
+}
+
+# _failing_git_lints <expected files> <git subcommand>...: `side` adds tests/only.bats.
+# With each subcommand failing in turn, the hook is fed side's first push: it passes,
+# and lints exactly the expected files.
+_failing_git_lints() {
+  local want="$1" tip sub
+  shift
+  _push_fixture
+  _count_shellcheck
+  git -C "$REPO" checkout -q -b side main
+  _good "$REPO/tests/only.bats"
+  _commit "$REPO" "side adds a file"
+  git -C "$REPO" checkout -q main
+  tip="$(git -C "$REPO" rev-parse side)"
+  for sub in "$@"; do
+    _reset_log
+    _git_failing "$sub"
+    PATH="$GITSTUB:$PATH" _run_hook "refs/heads/side $tip refs/heads/side $_ZERO\\n"
+    [ "$status" -eq 0 ] || { echo "$sub: $output"; return 1; }
+    [ "$(_linted)" = "$want" ] || { echo "$sub linted: $(_linted)"; return 1; }
+  done
 }
 
 @test "#1367: a push that changes no bats file lints none" {
@@ -252,10 +285,7 @@ _git_failing() {
   _count_shellcheck
   git -C "$REPO" checkout -q -b ok main
   _readme "$REPO" "ok branch"
-  git -C "$REPO" checkout -q -b bad main
-  _bad "$REPO/tests/only.bats"
-  _commit "$REPO" bad
-  git -C "$REPO" checkout -q main
+  _bad_branch bad only.bats
   run git -C "$REPO" push origin ok bad
   _refused bad "" "tests/only.bats"
 
@@ -277,10 +307,7 @@ _git_failing() {
   git -C "$REPO" checkout -q -b ok main
   _good "$REPO/tests/a.bats" "ok edit"
   _commit "$REPO" "ok edit"
-  git -C "$REPO" checkout -q -b bad main
-  _bad "$REPO/tests/a.bats"
-  _commit "$REPO" bad
-  git -C "$REPO" checkout -q main
+  _bad_branch bad a.bats
   run git -C "$REPO" push origin ok bad
   _refused bad "" "tests/a.bats"
 }
@@ -394,51 +421,17 @@ _git_failing() {
 }
 
 @test "#1367: a failing rev-list or diff-tree checks every file of the pushed commit" {
-  _push_fixture
-  _count_shellcheck
-  git -C "$REPO" checkout -q -b side main
-  _good "$REPO/tests/only.bats"
-  _commit "$REPO" "side adds a file"
-  git -C "$REPO" checkout -q main
-  local tip sub
-  tip="$(git -C "$REPO" rev-parse side)"
-  for sub in rev-list diff-tree; do
-    _reset_log
-    _git_failing "$sub"
-    run env PATH="$GITSTUB:$PATH" bash -c \
-      "cd '$REPO' && printf 'refs/heads/side $tip refs/heads/side $_ZERO\n' | '$HOOK' origin '$ORIGIN'"
-    [ "$status" -eq 0 ] || { echo "$sub: $output"; return 1; }
-    [ "$(_linted)" = $'tests/a.bats\ntests/b.bats\ntests/only.bats\ntests/sp ace.bats' ] \
-      || { echo "$sub linted: $(_linted)"; return 1; }
-  done
+  _failing_git_lints $'tests/a.bats\ntests/b.bats\ntests/only.bats\ntests/sp ace.bats' rev-list diff-tree
 }
 
 @test "#1367: a pushed commit that cannot be read checks the working tree" {
-  _push_fixture
-  _count_shellcheck
-  git -C "$REPO" checkout -q -b side main
-  _good "$REPO/tests/only.bats"
-  _commit "$REPO" "side adds a file"
-  git -C "$REPO" checkout -q main
-  local tip sub
-  tip="$(git -C "$REPO" rev-parse side)"
-  for sub in read-tree ls-files checkout-index; do
-    _reset_log
-    _git_failing "$sub"
-    run env PATH="$GITSTUB:$PATH" bash -c \
-      "cd '$REPO' && printf 'refs/heads/side $tip refs/heads/side $_ZERO\n' | '$HOOK' origin '$ORIGIN'"
-    [ "$status" -eq 0 ] || { echo "$sub: $output"; return 1; }
-    [ "$(_linted)" = "$_THREE" ] || { echo "$sub linted: $(_linted)"; return 1; }
-  done
+  _failing_git_lints "$_THREE" read-tree ls-files checkout-index
 }
 
 @test "#1367: a readable ref and an unreadable line are both checked, in either order" {
   _push_fixture
   _count_shellcheck
-  git -C "$REPO" checkout -q -b side main
-  _bad "$REPO/tests/a.bats"
-  _commit "$REPO" "side is bad"
-  git -C "$REPO" checkout -q main
+  _bad_branch side a.bats
   # The working tree has a finding of its own, in a file the ref does not touch, so
   # each half of the check is visible in the output.
   _bad "$REPO/tests/b.bats"
@@ -485,10 +478,7 @@ _git_failing() {
 
   _reset_log
   git -C "$REPO" push -q --no-verify origin main:gone
-  git -C "$REPO" checkout -q -b bad main
-  _bad "$REPO/tests/a.bats"
-  _commit "$REPO" bad
-  git -C "$REPO" checkout -q main
+  _bad_branch bad a.bats
   run git -C "$REPO" push origin :gone bad
   _refused bad "" "tests/a.bats"
   [ -n "$(_remote_sha gone)" ]
@@ -511,9 +501,7 @@ _git_failing() {
 @test "#1367: a push from a tree with no bats files still reads the pushed ref" {
   _push_fixture
   _count_shellcheck
-  git -C "$REPO" checkout -q -b bad main
-  _bad "$REPO/tests/a.bats"
-  _commit "$REPO" bad
+  _bad_branch bad a.bats
   git -C "$REPO" checkout -q --orphan empty
   git -C "$REPO" rm -rqf .
   printf 'nothing here\n' > "$REPO/NOTE"
@@ -525,13 +513,11 @@ _git_failing() {
 
 @test "#1367: a push that changes no bats file is refused when shellcheck is too old" {
   _push_fixture
-  local stub="$BATS_TEST_TMPDIR/stub" before
-  mkdir -p "$stub"
-  printf '#!/usr/bin/env bash\necho "ShellCheck 0.8.0"\nexit 0\n' > "$stub/shellcheck"
-  chmod +x "$stub/shellcheck"
+  _old_shellcheck
+  local before
   _readme "$REPO" "readme only"
   before="$(_remote_sha main)"
-  run env PATH="$stub:$PATH" git -C "$REPO" push origin main
+  run env PATH="$OLD_SC:$PATH" git -C "$REPO" push origin main
   [ "$status" -ne 0 ]
   [[ "$output" == *"does not emit SC2314"* ]]
   [ "$(_remote_sha main)" = "$before" ]

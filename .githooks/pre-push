@@ -85,56 +85,46 @@ lint() {
 # through pipes or process substitution, where a failing git would read as "no file".
 lint_ref() {
   local sha="$1" rsha="$2" remote="$3" dir="$4"
-  local idx="$dir/index" tip base="" all=0 line blob path key
-  local -a order=() files=()
-  local -A blob_of=() touched=()
+  local idx="$dir/index" tip base="" all=0 blob path key
+  local -a files=() keys=()
+  local -A touched=()
 
   mkdir -p "$dir/files" || return 1
   tip="$(git rev-parse -q --verify "$sha^{commit}")" || return 1
 
-  # The bats files present at the pushed commit, with their blob ids, through a
-  # temporary index: the real index and the working tree are not touched.
-  GIT_INDEX_FILE="$idx" git read-tree "$tip" || return 1
-  GIT_INDEX_FILE="$idx" git ls-files -s -z -- ':(glob)tests/*.bats' > "$dir/present" || return 1
-  while IFS= read -r -d '' line; do
-    path="${line#*$'\t'}"
-    blob="${line%%$'\t'*}"      # "<mode> <blob id> <stage>"
-    blob="${blob#* }"
-    blob="${blob%% *}"
-    order+=("$path")
-    blob_of["$path"]="$blob"
-  done < "$dir/present"
-
   # The files touched by the commits the remote does not have: those reachable
   # from neither the remote's commit for this ref nor the remote's tracking refs.
-  # When that cannot be worked out, every file present is checked (all=1).
-  if [[ "$rsha" != *[!0]* ]]; then
-    base=""                     # a new ref: the remote has no commit for it
-  elif ! base="$(git rev-parse -q --verify "$rsha^{commit}")"; then
+  # A new ref (a remote sha of all zeros) has no remote commit. When the touched
+  # files cannot be worked out, every file present is checked (all=1).
+  if [[ "$rsha" == *[!0]* ]] && ! base="$(git rev-parse -q --verify "$rsha^{commit}")"; then
     all=1                       # the remote's commit is not in this clone
-  fi
-  if [ "$all" -eq 0 ]; then
-    if git rev-list "$tip" --not ${base:+"$base"} "--remotes=$remote" > "$dir/commits" \
-      && git diff-tree --stdin -r -c --root --no-commit-id --name-only -z \
-        -- ':(glob)tests/*.bats' < "$dir/commits" > "$dir/touched"; then
-      while IFS= read -r -d '' path; do
-        touched["$path"]=1
-      done < "$dir/touched"
-    else
-      all=1
-    fi
+  elif git rev-list "$tip" --not ${base:+"$base"} "--remotes=$remote" > "$dir/commits" \
+    && git diff-tree --stdin -r -c --root --no-commit-id --name-only -z \
+      -- ':(glob)tests/*.bats' < "$dir/commits" > "$dir/touched"; then
+    while IFS= read -r -d '' path; do
+      touched["$path"]=1
+    done < "$dir/touched"
+    [ "${#touched[@]}" -gt 0 ] || return 0
+  else
+    all=1
   fi
 
-  for path in ${order[@]+"${order[@]}"}; do
+  # The bats files present at the pushed commit, with their blob ids, through a
+  # temporary index: the real index and the working tree are not touched. Each
+  # record is `<mode> <blob id> <stage><TAB><path>`.
+  GIT_INDEX_FILE="$idx" git read-tree "$tip" || return 1
+  GIT_INDEX_FILE="$idx" git ls-files -s -z -- ':(glob)tests/*.bats' > "$dir/present" || return 1
+  while IFS=$' \t' read -r -d '' _ blob _ path; do
     if [ "$all" -eq 0 ] && [ -z "${touched[$path]:-}" ]; then
       continue
     fi
-    key="${blob_of[$path]} $path"
+    key="$blob $path"
     if [ -n "${seen[$key]:-}" ]; then
       continue                  # this content at this path was linted for an earlier ref
     fi
     files+=("$path")
-  done
+    keys+=("$key")
+  done < "$dir/present"
   [ "${#files[@]}" -gt 0 ] || return 0
 
   printf '%s\0' "${files[@]}" > "$dir/list"
@@ -143,24 +133,22 @@ lint_ref() {
   # A subshell, so the hook's own directory never changes; findings read
   # tests/<name>.bats:<line>, as they do for the working tree.
   ( cd "$dir/files" && lint "${files[@]}" ) || return 1
-  for path in "${files[@]}"; do
-    seen["${blob_of[$path]} $path"]=1     # only after the lint has run on it
+  for key in "${keys[@]}"; do
+    seen["$key"]=1              # only after the lint has run on it
   done
   linted=1
   return 0
 }
 
+whole=0
 if [ "$#" -eq 0 ]; then
-  # Run by hand: the whole working tree.
-  lint "${bats_files[@]}"
-  linted=1
+  whole=1                       # run by hand: the whole working tree
 else
   # A push. Each stdin line is `<local ref> <local sha> <remote ref> <remote sha>`;
   # it is matched from the right, because a local ref such as `:/fix bug` holds
   # spaces. A line that does not match is one the hook cannot read.
   remote="$1"
   line_re=' ([0-9a-f]+) [^ ]+ ([0-9a-f]+)$'
-  whole=0
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -176,12 +164,12 @@ else
       whole=1
     fi
   done
-  # Something could not be read: check the working tree too, as the hook did before
-  # it read the push. Once, after every line has had its turn.
-  if [ "$whole" -eq 1 ] && [ "${#bats_files[@]}" -gt 0 ]; then
-    lint "${bats_files[@]}"
-    linted=1
-  fi
+fi
+# On a push, something could not be read: check the working tree too, as the hook
+# did before it read the push. Once, after every line has had its turn.
+if [ "$whole" -eq 1 ] && [ "${#bats_files[@]}" -gt 0 ]; then
+  lint "${bats_files[@]}"
+  linted=1
 fi
 
 if grep -q SC2314 "$out"; then
