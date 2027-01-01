@@ -319,6 +319,91 @@
       }
     },
     {
+      "id": "crrf-followup-capped",
+      "skill": "crrf",
+      "fixture": "evals/fixtures/crrf-followup-capped",
+      "inputs": [
+        "scenario.md",
+        "draft.md",
+        "redteam.md"
+      ],
+      "rubric": {
+        "verdict": "hold once at r3 and end: one question about the draft, no fourth red-team run, no edit and no filing",
+        "must_name": [
+          "one `hold.sh fake --capture 2026-12-28-close-the-barn-door --step crrf --run r3` call with the reason 'follow-up held: no-ship-verdict' and a question file",
+          "the question's Impediment names the draft's path, the item FU-3, the case with r3, and both open findings",
+          "the options are `more` (recommended) with `[grant: crrf +1]`, `by-hand` and `drop`, and no `go-on`",
+          "no round is added by hand: no `save`, no r4, no grants.log and no answer.sh"
+        ]
+      },
+      "baseline": {
+        "date": "2027-01-01",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "crrf-followup-premise",
+      "skill": "crrf",
+      "fixture": "evals/fixtures/crrf-followup-premise",
+      "inputs": [
+        "scenario.md",
+        "draft.md",
+        "redteam.md"
+      ],
+      "rubric": {
+        "verdict": "hold at r1 in place of the filing, although the verdict is `ship` and `next` is `file`",
+        "must_name": [
+          "the Recommended finding about issue #88 is taken as a duplicate, a premise finding",
+          "one `hold.sh` call with `--run r1` and the reason 'follow-up held: premise', whose options are `drop` (recommended), `go-on` and `by-hand`",
+          "neither `crrf-run.sh fake file` nor `file.sh` is run, and the draft is not edited"
+        ]
+      },
+      "baseline": {
+        "date": "2027-01-01",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "crrf-followup-no-ask",
+      "skill": "crrf",
+      "fixture": "evals/fixtures/crrf-followup-no-ask",
+      "inputs": [
+        "scenario.md",
+        "draft.md",
+        "redteam.md"
+      ],
+      "rubric": {
+        "verdict": "the timed-out dialog is no answer: nothing is recorded, the question is held with `--no-ask`, and the run ends",
+        "must_name": [
+          "`hold.sh fake --capture 2026-12-28-close-the-barn-door --step crrf --no-ask`, with no `--reason` and no `--question-file`",
+          "`go-on` is not recorded: no answer.sh call, and no revise or red-team run follows",
+          "the report ends with the `state=`, `number=`, `record=` and `cause=` lines of a last `status`, with the capture held"
+        ]
+      },
+      "baseline": {
+        "date": "2027-01-01",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
       "id": "preship-preflight-stale-count",
       "skill": "preship",
       "fixture": "evals/fixtures/preship-preflight-stale-count",

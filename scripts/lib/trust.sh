@@ -58,6 +58,7 @@ TRUST_ENTRY_POINTS=(
   migrate-checklist-numbering wbs-update statusreport wbs-init doctor
   quarantine-check milestones wbs-estimate answer answer-for-step efficiency
   redraft review-wave post post-draft depends devdoc-commit-target
+  capture/crrf-run
 )
 
 _TRUST_KINDS=" digest file scope id val "

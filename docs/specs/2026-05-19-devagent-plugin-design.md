@@ -88,10 +88,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (63)
+├── commands/                # one .md file per command-form slash command (64)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 63 + 3 = the 66 slash commands
+│                            #   (SKILL.md + references/, #452) — 64 + 3 = the 67 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -163,7 +163,8 @@ devAgent/
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
 │   │                        #     denylist-status, denylist-paths (§9.1 "Leak gate"))
 │   ├── capture/             # capture.sh, reap.sh, file.sh, stamp-review.sh (#968); deps.sh — #1105
-│   │                        #   `check --slug <slug>`: file.sh's block check without the filing, for the capture skill and the red-team
+│   │                        #   `check --slug <slug>`: file.sh's block check without the filing, for the capture skill and the red-team;
+│   │                        #   crrf-run.sh — #928 what crrf's follow-up mode reads from disk, its run count and its one filing call (§6.5)
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
@@ -198,6 +199,7 @@ devAgent/
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   launch-target.sh (#1154, #1155; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> [<host>]: answers the read-only ask (--ask), or decides, starts and confirms one pinned background session,
 │   │   devdoc-commit-target.sh (#1388; lib/devdoc_commit.py) — commits the devDoc items nobody is editing, on this machine, for a calling program (§3.3),
+│   │   devdoc-commit.sh (#1414; lib/devdoc_report.py) — /devagent:devdoc-commit: options, config and refusals, then devdoc-commit-target.sh's records as a printed report (§3.3),
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
@@ -255,6 +257,8 @@ ship_as_draft      = false               # default; overridable per-project and 
                                          #   PreToolUse hook denies reflexive destructive git on a
                                          #   dirty tree. Default off. A [project.<name>] git_guard
                                          #   value overrides this for the active project (#433).
+# devdoc_quiet_minutes = 90              # #1414: /devagent:devdoc-commit's quiet time, whole minutes from 1 up;
+                                         #   [defaults] only; unset: 90
 
 [paths]                                  # #611: GLOBAL top-level table (every project) — four keys
 potholes_workflow = "~/src/devDoc/templates/potholes.md"   # shared WORKFLOW pothole register; absolute after ~ expansion; default none
@@ -467,7 +471,8 @@ second remote command: a constant locator program under `sh -c`, followed by `[-
 and three values (the project name, the issue number and a time budget), each validated to
 a safe alphabet on this machine and quoted for `sh`. Copying `[hosts]` to a machine therefore lets it list
 sessions on the named machines and start them there. The keys, rules and lines are pinned
-in `docs/configuration.md` "Hosts".
+in `docs/configuration.md` "Hosts". `/devagent:devdoc-commit` (#1414) reads the same tables
+for this machine's name only (§3.3).
 
 **The launcher-to-target contract (#1154).** The locator reads the target's
 `installed_plugins.json` (under `CLAUDE_CONFIG_DIR`, else `~/.claude`). It picks the
@@ -903,8 +908,8 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   sync pushes them.
 - **Quiet items (#1388).** `scripts/devdoc-commit-target.sh` commits, on this
   machine, what no step has committed yet and nobody is editing. A program calls
-  it; it has no command of its own until #1414. It never pushes and calls no
-  other machine.
+  it; `/devagent:devdoc-commit` is its command (below). It never pushes and calls
+  no other machine.
 
   ```
   devdoc-commit-target.sh v1 <list|commit> <quiet-minutes> <seconds>
@@ -992,6 +997,43 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   The script also calls itself as `devdoc-commit-target.sh gate <project>`, one
   project's trust check and permission in a process of its own. That form is
   internal and answers no records.
+
+  *The command (#1414).* `scripts/devdoc-commit.sh`, the script of
+  `/devagent:devdoc-commit`, runs the script above on this machine and prints its
+  records as a report. It adds no rule about an item and needs no Claude session:
+
+  ```
+  devdoc-commit.sh [--here] [--quiet <minutes>] [--time-limit <seconds>]
+                   [--unattended | --list | --item <machine>:<item>... | --hold <machine>:<item>...]
+  ```
+
+  The last four exclude each other; with none, every quiet item is committed.
+  The quiet time is `--quiet`, else `[defaults] devdoc_quiet_minutes`, else 90; the
+  time limit is 300 seconds by default. `--here` changes nothing yet (#1413). An
+  item is named with its machine, which must be this one: its `[hosts]` name, else
+  `local`. The first `:` ends the machine. `--item` is refused in a session marked
+  as unattended. The page passes `--slash` on its first call, which the usage
+  leaves out: with none of the four it means `--list`, or in a marked session
+  `--unattended`, so that the script decides which. With one of the four it changes
+  nothing, so an operator's own `--hold` or `--item` commits with no listing first.
+
+  Bad options, another machine's name and bad config values are refused before the
+  script above starts. That script refuses a missing config, and a `--hold` name that
+  matches no changed item, before its first commit. So a refused run has committed
+  nothing.
+
+  The report has one line per record, printed as the record arrives, under this
+  machine's name: `committed`, `held` or `quiet` with the item and its reasons, `left
+  out` for an `off` note and `not read` for any other known one. A listing adds the age,
+  and `in flight`. The last line is the result with its counts, or the reason of a
+  failed run, and the exit status is the result's. Only an `end` or a `failed`
+  record proves how a run ended: without one the run is `failed`, with a note, for
+  a commit run, that some items may have been committed. An interrupt, a
+  termination or a hangup that reaches the whole run ends it that way too. One that
+  reaches only `devdoc-commit.sh` does not stop it: it goes on to its end, and the
+  report gives the real result. That each line is out
+  before the next commit starts is not enforced: the script above does not wait
+  for its reader.
 
 `WBS.md` itself is replaced atomically under the lock (`write_document`,
 §13.2), and its replace retries a `PermissionError` for about 8 s (20
@@ -1120,6 +1162,7 @@ Captures/2026-05-19-corn-planting/
 ├── draft.md                             # the captured issue or epic
 ├── redteam.md                           # populated by /devagent:redissue; its Reviewed-sha256: line by stamp-review.sh (#968)
 ├── .review-hash                         # #968: from a redissue run's start to its stamp (a filing removes a leftover): the hashes of the draft and of the redteam.md found there
+├── revisions/r<N>/redteam.md            # the report of red-team run N: crrf's copies, in its follow-up mode made by crrf-run.sh alone (#928)
 ├── gate.log                             # #968: the leak gate's verdicts, and each --yes override, one line each, per filing run
 ├── filed.toml                           # populated by /devagent:file: issue_num, url; [blocked_by]: one `"<N>" = "<state>"` line per native link (#1390)
 ├── tiers.toml                           # #1101 model-tier proposal (thinking/checking); /devagent:file labels departures
@@ -2394,6 +2437,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968); on every tier it checks the draft's Dependencies block, and from Standard up each `Blocked by` entry on its tracker (#1105) |
 | `/devagent:file <capture-slug> [origin\|fork]`, `/devagent:file --links-only <capture-slug>` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
 | `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
+| `/devagent:crrf --follow-up <slug> [--id <item id>] [--no-drop] [topic hint]` | alias | The follow-up mode (#928, §7.6): takes one recorded draft through red-team, revise and file with no prompt, or holds it with one question. `capture/crrf-run.sh` decides from disk what comes next (§6.5) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
 ### 6.3 Family B — Workflow (22 mandatory steps + the optional research, spike, and mergetoall steps)
@@ -2551,6 +2595,7 @@ omits.
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:launch <project> <issue> [<host>]` | Start one background session for the issue on the one machine whose state has it (every machine is asked first, read-only; refused when two or more have it, or none does, #1155) or on the named machine (refused when another machine has it), pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
+| `/devagent:devdoc-commit [--here] [--quiet <minutes>] [--time-limit <seconds>] [--unattended \| --list \| --item <machine>:<item>... \| --hold <machine>:<item>...]` | Commit the devDoc items nobody is editing, on this machine, one commit each (§3.3, "Quiet items"). With the operator present and none of the last four options it lists first, then commits the quiet ones, and Claude may hold one back, saying why; `--unattended` asks nothing. Never pushes (#1414) |
 | `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues; refused (`quarantine-refused`) while the active issue it would displace is quarantined (#1280) |
@@ -2795,6 +2840,34 @@ says nothing the gate has not read.
 
 An edit made to `draft.md` between the checks and the `create` call is not seen
 (accepted).
+
+**The follow-up mode's script (#928).** `/devagent:crrf --follow-up <slug>` keeps
+no count and no decision in a session: one script reads them from the capture's
+directory. Its forms are
+
+    crrf-run.sh <project> status --capture <slug>
+    crrf-run.sh <project> save --capture <slug>
+    crrf-run.sh <project> file --capture <slug>
+
+`status` writes nothing and makes no trust entry check. It prints, always all and
+in this order, `dir=`, `runs=`, `allowed=`, `verdict=`, `reviewed=`, `answer=`,
+`settled=`, `target=`, `number=`, `record=`, `cause=`, `case=`, `state=` (`filed`,
+`dropped`, `held` or `due`, for a caller) and `next=`, the mode's next act. The
+table that gives `next=` and `case=` is the script's header, its one home. `save`
+copies a finished, stamped report to the next `revisions/r<N>/redteam.md` and
+prints `r<N>`; called again it writes nothing, and it counts a report only when
+`next=` is `save`: not past `allowed=`, and not while a question waits. `file` works `next=` out again,
+marks the newest answer as acted on, calls `file.sh` once and never with `--yes`,
+and prints `result=` (`filed`, `refused`, or `unknown` when the issue may exist),
+`number=`, `exit=` (`file.sh`'s) and `causes=` (the leak gate's). It sets the
+backend, the repo and the `push_mr` gate from the project's config, not from what the
+session exports (`DEVAGENT_ISSUE_BACKEND_DIR` and `DEVAGENT_JIRA_PROJECT_KEY` still
+count, as for `file.sh`); a trust policy's own `file` gate still decides under a policy.
+
+Exits: `0` done, for `file` filed; `2` usage; `3` something that decides cannot be
+read, or a write failed, with the reason on stderr and nothing on stdout; `5`
+`save` with no run to count now, `file` when the draft is not to be filed now; `6`
+`file` did not file; `9` and `10` the trust entry check of `save` and `file`.
 
 **Retrying links (#1390).** `file.sh --links-only --slug <slug> [--yes]` writes
 the links that `filed.toml` holds as `pending` or `failed`, in this order: usage
@@ -5762,6 +5835,21 @@ or scope change, one that overturns the approach, and a redmr finding the
 checker tagged `[UNCLASSIFIED]` are asked about at once, never fixed or classed
 silently. The loop, its questions and their answers are
 `docs/fix-recheck-rounds.md`.
+
+**Follow-ups (#928, operator ruling of 2026-11-08).** A follow-up that a step or a
+harvest recorded as a capture draft is filed without asking: the ruling counts as
+the invocation of `/devagent:crrf` for that draft. The draft gets at most three
+red-team runs plus the operator's grants, and only the very text that the last
+run gave `Verdict: ship` is filed, to the project's own tracker. Where forks come
+first (`fork_first`, `fork_only`, with a code host that is not `local`) that is the
+fork's tracker or none, never upstream (ruling of 2026-12-31). The limit is one question about the draft,
+`hold.sh --capture`, asked when no run is left and when only the operator can
+settle what stands in the way; an answer can grant one more run
+(`[grant: crrf +1]`). A denylist cause keeps its own question
+(§6.5). The issue that the follow-up came from is never held for it. The mode, its
+questions and what each answer does are in `commands/crrf.md`; what it reads is
+`scripts/capture/crrf-run.sh` (§6.5). No step calls the mode yet: the ledger is
+#1474, the steps are #1475.
 
 ## 8. Permission gates
 
