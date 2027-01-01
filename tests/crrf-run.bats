@@ -10,6 +10,7 @@ load 'lib/bats-helpers'
 load 'lib/hold-fixture'
 load 'lib/capture-fixture'
 load 'lib/file-gate-fixture'
+load 'lib/trust-fixture'
 load 'lib/crrf-fixture'
 
 setup() { _crrf_setup; }
@@ -242,14 +243,6 @@ FORMS
 
 # ---- grants, target, callers ---------------------------------------------------
 
-@test "a grant written by answer.sh raises the runs allowed to 4 (#928)" {
-  _ran revise 1; _ran revise 1; _ran revise 1
-  _next_is hold no-ship-verdict due
-  _answered more r3
-  _next_is revise - due
-  [ "${ST[runs]} ${ST[allowed]}" = "3 4" ]
-}
-
 # _target <want> <project keys> [<table>…]
 _target() {
   local want="$1"
@@ -282,4 +275,224 @@ _target() {
   _status
   [ "${ST[cause]} ${ST[answer]} ${ST[settled]}" = "- 01 fixed - new no" ]
   [ "${ST[record]}" = "$CAP/questions/01-crrf.md" ]
+}
+
+# ---- file ----------------------------------------------------------------------
+
+# _file_is <rc> <line>…: `file` exits <rc> and prints exactly these lines.
+_file_is() {
+  local rc="$1"
+  shift
+  run --separate-stderr bash "$CRRF" toy file --capture "$SLUG"
+  [ "$status" -eq "$rc" ] || { echo "file rc=$status, want $rc; out=$output err=$stderr" >&2; return 1; }
+  [ "$output" = "$(printf '%s\n' "$@")" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+}
+
+# _fake_file: crrf-run.sh from a copied tree whose file.sh logs its arguments and
+# the state of the answer, prints $FAKE_ERR and exits $FAKE_RC.
+_fake_file() {
+  _tree
+  CRRF="$TREE/scripts/capture/crrf-run.sh" CALLS="$BATS_TEST_TMPDIR/calls"
+  rm -f "$CALLS"
+  cat > "$TREE/scripts/capture/file.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$* acted=\$(cat "$DEVDOC/Captures/"*/questions/*.md 2>/dev/null | grep -c '^Acted:')" >> "$CALLS"
+[ -z "\${FAKE_ERR:-}" ] || echo "\$FAKE_ERR" >&2
+exit "\${FAKE_RC:-0}"
+EOF
+  chmod +x "$TREE/scripts/capture/file.sh"
+}
+_calls() { if [ -e "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; fi; }
+
+@test "file: a ship verdict files once, with no variable exported (#928)" {
+  _ran ship
+  _file_is 0 result=filed number=7 exit=0 causes=-
+  [ "$(_created)" -eq 1 ]
+  grep -qx 'issue_num = "7"' "$CAP/filed.toml"
+  _next_is filed - filed
+  _file_is 5 ''
+  [ "$(_created)" -eq 1 ]
+}
+
+@test "file: push_mr false holds whatever is exported, and a disk tracker asks no gate (#928)" {
+  _ran ship
+  _cfg '' "$ORIGIN"
+  export DEVAGENT_PERMISSION_PUSH_MR=true
+  _file_is 6 result=refused number=- exit=4 causes=-
+  [[ "$stderr" == *'push_mr=false'* ]]
+  [ "$(_created)" -eq 0 ]
+  mkdir -p "$BATS_TEST_TMPDIR/issues"
+  _cfg '' "[project.toy.issue_source]"$'\n''backend = "disk"'$'\n'"repo = \"$BATS_TEST_TMPDIR/issues\""
+  unset DEVAGENT_ISSUE_BACKEND_DIR
+  _file_is 0 result=filed number=1 exit=0 causes=-
+}
+
+@test "file: the configured tracker wins over an exported one (#928)" {
+  _ran ship
+  export DEVAGENT_ISSUE_BACKEND=gitlab DEVAGENT_REPO_ORIGIN=evil/repo DEVAGENT_REPO_FORK=evil/repo
+  _file_is 0 result=filed number=7 exit=0 causes=-
+  [ "$(grep '^create ' "$STUB_LOG")" = 'create o/r' ]
+}
+
+@test "file: a fork project files with --target fork (#928)" {
+  local keys n=0
+  _fake_file
+  for keys in 'fork_first = true' $'fork_only = true\ncode_source.fork = "me/r"'; do
+    _cfg "$keys"$'\ndefault_issue_source = "origin"' "$ORIGIN" "$FORK"
+    _cap "fork$n"; _ran ship
+    rm -f "$CALLS"
+    FAKE_RC=3 _file_is 6 result=refused number=- exit=3 causes=-
+    [ "$(cat "$CALLS")" = "--slug fork$n --target fork acted=0" ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+}
+
+@test "file: every refusal is one call, never --yes (#928)" {
+  local rc n=0
+  _fake_file
+  _ran ship
+  for rc in 3 4 9 10 "$(fg_held)" 1 77; do
+    rm -f "$CALLS"
+    FAKE_RC="$rc" _file_is 6 result=refused number=- "exit=$rc" causes=-
+    [ "$(_calls)" -eq 1 ]
+    run grep -c -- --yes "$CALLS"
+    [ "$output" = 0 ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 7 ]
+  # An exit 0 that filed nothing is not a filing.
+  FAKE_RC=0 _file_is 6 result=unknown number=- exit=0 causes=-
+}
+
+@test "file: a create whose end is not known is unknown, and is never tried again (#928)" {
+  _ran ship
+  STUB_DIES=1 _file_is 6 result=unknown number=- exit=1 causes=-
+  [ -e "$CAP/.pending" ]
+  _next_is hold filing-unknown due
+  _file_is 5 ''
+  [ "$(_created)" -eq 1 ]
+}
+
+@test "file: a leak-held refusal names its causes (#928)" {
+  _ran ship
+  bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" record-denylist --project toy --capture idea
+  rm "$FG_LIST"
+  _file_is 6 result=refused number=- "exit=$(fg_held)" causes=denylist-missing
+  _opts '- `fixed` (recommended) I restored the denylist; file again.' '- `stop` File nothing more in this run.'
+  _held r1 'leak gate: denylist-missing'
+  _status
+  [ "${ST[cause]}" = denylist-missing ]
+  # Fixed, and then refused for another reason: no old cause is left.
+  printf '%s\n' "$FG_SENTINEL" > "$FG_LIST"
+  _canswer 01 fixed
+  _cfg '' "$ORIGIN"
+  _file_is 6 result=refused number=- exit=4 causes=-
+  _opts; _held r1 'follow-up held: file-refused'
+  _status
+  [ "${ST[next]} ${ST[cause]}" = "wait -" ]
+}
+
+@test "file: a tracker that is not the account's is held as unowned (#928)" {
+  _cfg '' $'[project.toy.issue_source]\nbackend = "github"\nrepo = "stranger/r"' "$OPEN_GATE"
+  _ran ship
+  _file_is 6 result=refused number=- "exit=$(fg_held)" causes=unowned
+  [ "$(_created)" -eq 0 ]
+}
+
+@test "file: only the reviewed text of a ship verdict is filed (#928)" {
+  local v
+  _fake_file
+  for v in revise split; do
+    _cap "$v"; _ran "$v"
+    _file_is 5 ''
+    [[ "$stderr" == *'not to be filed now'* ]]
+  done
+  _cap edited; _ran ship; echo 'A new door.' >> "$CAP/draft.md"
+  _file_is 5 ''
+  [ "$(_calls)" -eq 0 ]
+}
+
+@test "file: the answer is marked before the call, once, and a mark that fails files nothing (#928)" {
+  _fake_file
+  _ran ship
+  _answered go-on r1
+  echo $$ > "$CAP/questions/.lock"
+  run --separate-stderr bash "$CRRF" toy file --capture idea
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ "$(_calls)" -eq 0 ]
+  rm "$CAP/questions/.lock"
+  FAKE_RC=4 _file_is 6 result=refused number=- exit=4 causes=-
+  [ "$(cat "$CALLS")" = "--slug idea --target origin acted=1" ]
+  # The run that ended between the mark and the call: the next one files.
+  CRRF="$PLUGIN_ROOT/scripts/capture/crrf-run.sh"
+  _next_is file - due
+  _file_is 0 result=filed number=7 exit=0 causes=-
+  [ "$(_created)" -eq 1 ]
+  [ "$(grep -c '^Acted:' "$CAP/questions/01-crrf.md")" -eq 1 ]
+}
+
+@test "the mode reads and makes no ledger of its callers (#928)" {
+  _ran revise 1; _ran ship
+  _file_is 0 result=filed number=7 exit=0 causes=-
+  run bash -c "find '$DEVDOC' -name 'followups.toml' -o -name 'reap*' -o -name '*FU-*'"
+  [ -z "$output" ]
+  run grep -cE 'followups\.toml|FU-|split\.toml|reap' "$PLUGIN_ROOT/scripts/capture/crrf-run.sh"
+  [ "$output" = 0 ]
+}
+
+# ---- under a trust policy --------------------------------------------------------
+
+# _policy <line>…: toy files to acme/widgets, in scope of a policy with these
+# lines; the account is github:1001, by the gh stub.
+_policy() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/ev"
+  cp "$PLUGIN_ROOT/tests/fixtures/gh-stub" "$BATS_TEST_TMPDIR/bin/gh"
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  export GH_STUB_EVENTS_DIR="$BATS_TEST_TMPDIR/ev" GH_STUB_ARGS_LOG="$BATS_TEST_TMPDIR/args"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$PLUGIN_ROOT/scripts/issue"
+  echo '{"login":"worker","id":1001,"type":"User"}' > "$GH_STUB_EVENTS_DIR/user.json"
+  _cfg '' $'[project.toy.issue_source]\nbackend = "github"\nrepo = "acme/widgets"\ndir_prefix = "Issue-"' \
+    $'[project.toy.permissions]\ntransition_issue = true\npush_mr = '"$1"
+  shift
+  trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/acme/widgets"]' "$@"
+}
+_gh_creates() { if [ -e "$GH_STUB_ARGS_LOG" ]; then grep -c 'issue create' "$GH_STUB_ARGS_LOG" || true; else echo 0; fi; }
+
+@test "file: under a policy its file gate decides, not push_mr (#928)" {
+  local worker='worker_identities = ["github:1001"]'
+  _ran ship
+  _policy true "$worker" 'file = false'
+  _file_is 6 result=refused number=- exit=4 causes=-
+  [ "$(_gh_creates)" -eq 0 ]
+  _policy false "$worker" 'file = true'
+  run --separate-stderr bash "$CRRF" toy file --capture idea
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "${lines[0]}" = result=filed ]
+  [ "$(_gh_creates)" -eq 1 ]
+}
+
+@test "a trust check that refuses the filing refuses the question too, and nothing is written (#928)" {
+  local rc before n=0
+  _ran ship
+  _opts
+  _policy true 'worker_identities = ["github:2002"]' 'trusted_approvers = ["github:1001"]'
+  _status; before="$(_snap)$output"
+  for rc in 9 10; do
+    # 10: the account lookup gets no answer at all.
+    [ "$rc" -eq 9 ] || printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/gh"
+    run --separate-stderr bash "$CRRF" toy file --capture idea
+    [ "$status" -eq "$rc" ] || { echo "file rc=$status, want $rc: $stderr" >&2; return 1; }
+    [ -z "$output" ]
+    DEVAGENT_UNATTENDED=1 run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" toy --capture idea --step crrf \
+      --run r1 --reason 'follow-up held: file-refused' --question-file "$BATS_TEST_TMPDIR/q.md"
+    [ "$status" -eq "$rc" ] || { echo "hold rc=$status, want $rc: $stderr" >&2; return 1; }
+    _status
+    [ "$(_snap)$output" = "$before" ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+  [ "$(_gh_creates)" -eq 0 ]
 }

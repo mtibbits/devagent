@@ -4,6 +4,7 @@
 #
 #   crrf-run.sh <project> status --capture <slug>
 #   crrf-run.sh <project> save --capture <slug>
+#   crrf-run.sh <project> file --capture <slug>
 #
 # `status` reads only. It prints these lines, always all, in this order, `-`
 # for none; of a filed capture only dir, number, state and next are read:
@@ -24,7 +25,8 @@
 #   next=      the first of these rows that applies:
 #     filed      filed.toml has a number
 #     (exit 3)   something that decides cannot be read, or a run is missing
-#     wait       a question is open or unfinished
+#     wait       a question is open, or its answer is unfinished; then stderr
+#                has the line that finishes it
 #     dropped    the newest answer is `drop`, acted on or not
 #     by-hand    the newest answer is `by-hand`, acted on or not
 #     stop       the newest answer is `stop`, not acted on
@@ -46,10 +48,23 @@
 # go-on, more or fixed not acted on yet as acted (it led to this run), and
 # prints r<N>. Called again it prints the same r<N> and writes nothing.
 #
-# Exits: 0 done · 2 usage · 3 cannot tell, or cannot write (the reason on
-# stderr, nothing on stdout) · 5 `save`: no run to save · 9, 10 the trust entry
-# check of `save`. `status` makes no such check. Two runs on one capture at a
-# time are the caller's to prevent.
+# `file` works `next` out again and, unless it is `file`, makes no call. Else it
+# marks the newest answer as acted on, calls file.sh once, never with --yes, and
+# prints what the call left on disk:
+#   result=    filed; refused; or unknown: the issue may exist (.pending is
+#              left, or file.sh reported success and filed nothing)
+#   number=    issue_num of filed.toml, or -
+#   exit=      file.sh's exit
+#   causes=    the leak gate's causes, comma-separated, from file.sh's
+#              leak-held line, or -
+# The tracker and the permission gate are the project's configured ones,
+# whatever the session exports. file.sh's output goes to stderr.
+#
+# Exits: 0 done (`file`: filed) · 2 usage · 3 cannot tell, or cannot write (the
+# reason on stderr, nothing on stdout) · 5 `save`: no run to save; `file`: not
+# to be filed now · 6 `file`: not filed · 9, 10 the trust entry check of `save`
+# and `file`. `status` makes no such check. Two runs on one capture at a time
+# are the caller's to prevent.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -105,7 +120,10 @@ read_questions() {
     [[ -n "${row}" ]] || continue
     _question_row_in "${row}"
     if [[ "${_QF_ROW[0]}" != "done" ]]; then
-      [[ -n "${WAITING}" ]] || WAITING="${_QF_ROW[4]}"
+      [[ -z "${WAITING}" ]] || continue
+      WAITING="${_QF_ROW[4]}"
+      [[ "${_QF_ROW[0]}" != unfinished ]] || printf 'crrf-run.sh: an answer is unfinished; finish it: %s\n' \
+        "$(question_finish_line "${project}" "--capture ${slug}" "${_QF_ROW[1]}")" >&2
     elif [[ "${_QF_ROW[2]}" == crrf && "${_QF_ROW[4]##*/}" != STUCK ]]; then
       ANS_NN="${_QF_ROW[1]}" ANS_PATH="${_QF_ROW[4]}"
     fi
@@ -298,3 +316,36 @@ if [[ "${verb}" == save ]]; then
   echo "r${RUNS}"
   exit 0
 fi
+
+# ---- file --------------------------------------------------------------------
+if [[ "${NEXT}" != file ]]; then
+  echo "crrf-run.sh: ${slug} is not to be filed now: next=${NEXT}, case=${CASE}" >&2
+  exit 5
+fi
+[[ -z "${ANS_NN}" ]] || mark_acted
+pg_tmp "${TMPDIR:-/tmp}/devagent-crrf.XXXXXX" || stop "no temporary file; nothing was filed"
+err="${PG_TMP}"
+# file.sh reads its gate and its tracker from the environment first, so both are
+# set from the config here. A trust policy's own gate still replaces this one.
+rc=0
+env -u DEVAGENT_ISSUE_BACKEND -u DEVAGENT_REPO_ORIGIN -u DEVAGENT_REPO_FORK \
+  DEVAGENT_DEVDOC_DIR="${dir%/Captures/*}" DEVAGENT_PROJECT="${project}" \
+  DEVAGENT_PERMISSION_PUSH_MR="$(permission_value "${project}" push_mr)" \
+  bash "${SCRIPT_DIR}/file.sh" --slug "${slug}" --target "${TARGET}" >&2 2>"${err}" || rc=$?
+cat -- "${err}" >&2
+
+causes="-"
+if (( rc == $(trust_exit_code leak-held) )); then
+  line="$(LC_ALL=C sed -n "s/^file\.sh: leak-held: capture .* was not filed: //p" "${err}")"
+  causes="${line//, /,}"
+fi
+# Disk decides, not the exit: a filing that wrote its number is done, and one
+# that left .pending may have made the issue.
+result=refused number="-"
+if [[ -e "${dir}/filed.toml" ]] && number="$(_config_toml get "${dir}/filed.toml" issue_num 2>/dev/null)"; then
+  result=filed
+elif [[ -e "${dir}/.pending" || -e "${dir}/filed.toml" || "${rc}" -eq 0 ]]; then
+  result=unknown number="-"
+fi
+printf '%s\n' "result=${result}" "number=${number}" "exit=${rc}" "causes=${causes:--}"
+[[ "${result}" == filed ]] || exit 6
