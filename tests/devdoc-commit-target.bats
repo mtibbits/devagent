@@ -78,6 +78,9 @@ _is() { # <status> <line>...: the records, exactly, in any order, and the exit s
     [ "$status" -eq "$want" ] || { echo "status $status: $output / $stderr"; return 1; }
     diff <(printf '%s\n' "$@" | sort) <(_recs | sort)
 }
+# _top <dir>: the repository's top as an item's name spells it. Not "$R" as typed: /tmp is a
+# mount under Git Bash and can be a link elsewhere, and git reports the folder behind it.
+_top() { ( cd "$(git -C "$1" rev-parse --show-toplevel)" && pwd -P ); }
 _new() { git -C "$R" rev-list --count "$BEFORE..HEAD"; }
 _files() { git -C "$R" show --name-only --format= "${1:-HEAD}"; }
 _text() { [[ "$output" == *"\"why\":\"$1\",\"text\":\"$2"* ]] || { echo "no $1 text '$2' in: $output"; return 1; }; }
@@ -397,6 +400,7 @@ _stub_git() {
 }
 
 @test "#1388 git cannot read a repository: one note, incomplete, and the others still run" {
+    local N; N="$(_top "$R")"
     mkdir -p "$DEVAGENT_TMP/bad/c" "$DEVAGENT_TMP/bad/d" "$DEVAGENT_TMP/off/e"
     printf 'junk\n' > "$DEVAGENT_TMP/bad/.git"
     git init -q "$DEVAGENT_TMP/off"
@@ -405,9 +409,9 @@ _stub_git() {
     _project e "$DEVAGENT_TMP/off/e" false
     _put a/Issue-1/plan.md '2 hours'
     _go list 90 300
-    _is 3 'note|bad-repo' 'note|off' "quiet|$R//a/Issue-1|" 'end|incomplete'
+    _is 3 'note|bad-repo' 'note|off' "quiet|$N//a/Issue-1|" 'end|incomplete'
     _commit
-    _is 3 'note|bad-repo' 'note|off' "committed|$R//a/Issue-1|" 'end|incomplete'
+    _is 3 'note|bad-repo' 'note|off' "committed|$N//a/Issue-1|" 'end|incomplete'
     printf 'x' > "$R/.git/index"
     _commit
     _is 3 'note|bad-repo' 'note|bad-repo' 'note|off' 'end|incomplete'
@@ -612,21 +616,22 @@ ROWS
 }
 
 @test "#1388 two repositories with the same path give two names" {
-    local R2="$DEVAGENT_TMP/dd2"
+    local R2="$DEVAGENT_TMP/dd2" N N2
     git clone -q "$R" "$R2"
+    N="$(_top "$R")" N2="$(_top "$R2")"
     _project c "$R2/a" true
     _put a/Issue-1/plan.md '2 hours'
     cp "$R/a/Issue-1/plan.md" "$R2/a/Issue-1/plan.md"; touch -d '2 hours ago' "$R2"/a/Issue-1/*
     _go list 90 300
-    _is 0 "quiet|$R//a/Issue-1|" "quiet|$R2//a/Issue-1|" 'end|done'
-    _commit --item "$R2//a/Issue-1"
-    _is 0 "committed|$R2//a/Issue-1|" 'end|done'
+    _is 0 "quiet|$N//a/Issue-1|" "quiet|$N2//a/Issue-1|" 'end|done'
+    _commit --item "$N2//a/Issue-1"
+    _is 0 "committed|$N2//a/Issue-1|" 'end|done'
     [ "$(_new)" -eq 0 ]
     _commit --item a/Issue-1
     _is 3 'held|a/Issue-1|unknown' 'end|incomplete'
     sed -i '/project.c.permissions/,$s/true/false/' "$CFG"      # the other one is switched off: same name
     _commit
-    _is 0 "committed|$R//a/Issue-1|" 'note|off' 'end|done'
+    _is 0 "committed|$N//a/Issue-1|" 'note|off' 'end|done'
 }
 
 @test "#1388 a run makes no ssh call" {
@@ -641,19 +646,20 @@ ROWS
 }
 
 @test "#1388 a name in a left-out repository gets its reason, and a missing devdoc_dir keeps its project" {
-    local R2="$DEVAGENT_TMP/off"
+    local R2="$DEVAGENT_TMP/off" N N2
     mkdir -p "$R2/e/Issue-1"; printf 'v1\n' | tee "$R2/e/Issue-1/x" "$R2/loose.md" > /dev/null
     git -c init.defaultBranch=main init -q "$R2"
+    N="$(_top "$R")" N2="$(_top "$R2")"
     touch -d '2 hours ago' "$R2/e/Issue-1/x" "$R2/loose.md"
     _project e "$R2/e" false
-    _commit --item "$R2//e/Issue-1" --item "$R2//loose.md"
-    _is 0 'note|off' "held|$R2//e/Issue-1|off" "held|$R2//loose.md|off" 'end|done'
+    _commit --item "$N2//e/Issue-1" --item "$N2//loose.md"
+    _is 0 'note|off' "held|$N2//e/Issue-1|off" "held|$N2//loose.md|off" 'end|done'
     _text off 'commit_devdoc is not true for any project there'
     [ -z "$(git -C "$R2" for-each-ref)" ]
     # The folder of the switched-off project b is gone: its deletion is still b's.
     rm -r "$R/b"; touch -d '2 hours ago' "$R"
     _commit
-    _is 3 'note|off' "held|$R//b/Issue-1|deleted,off" 'end|incomplete'
+    _is 3 'note|off' "held|$N//b/Issue-1|deleted,off" 'end|incomplete'
     [ "$(_new)" -eq 0 ]
 }
 
