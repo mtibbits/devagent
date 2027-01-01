@@ -11,10 +11,9 @@ setup() {
   devagent_fixture_projB 1
   LIB="$BATS_TEST_DIRNAME/../scripts/lib"
   # config spells each source_dir as git prints it: C:/... on Windows
-  local d
-  for d in "$SOURCE_DIR" "$SRC_B"; do
-    sed -i "s|\"$d\"|\"$(git -C "$d" rev-parse --show-toplevel)\"|" "$HOME/.claude/devagent/config.toml"
-  done
+  local cfg="$HOME/.claude/devagent/config.toml"
+  devagent_config_set "$cfg" "project.$TEST_PROJECT.source_dir" "$(git -C "$SOURCE_DIR" rev-parse --show-toplevel)"
+  devagent_config_set "$cfg" project.projB.source_dir "$(git -C "$SRC_B" rev-parse --show-toplevel)"
   git -C "$SOURCE_DIR" worktree add -q --detach "$DEVAGENT_TMP/ad hoc/a"
   git -C "$SRC_B" worktree add -q --detach "$DEVAGENT_TMP/ad hoc/b"
 }

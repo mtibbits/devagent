@@ -455,8 +455,7 @@ _silent() { [ "$status" -eq 0 ] && [ -z "$output" ] || _why; }
   [ "$status" -eq 0 ]
   [ "$output" = "$TEST_PROJECT" ]
   # a config spelling only an identity comparison matches
-  sed -i "s|^source_dir       = .*|source_dir = \"$SOURCE_DIR/.\"|" "$HOME/.claude/devagent/config.toml"
-  grep -qF "source_dir = \"$SOURCE_DIR/.\"" "$HOME/.claude/devagent/config.toml"
+  devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.source_dir" "$SOURCE_DIR/."
   run bash -c "cd '$WT_A'; $(_src); active_context_project"
   [ "$status" -eq 0 ]
   [ "$output" = "$TEST_PROJECT" ]
