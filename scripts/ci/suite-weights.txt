@@ -44,8 +44,11 @@
 # Hand-derived (#828): lib_depends.bats, summed test seconds on that box (7 s, one file at
 # a time), times 0.76; ship.bats gained three tests (5.4 s there), so 70 became 75.
 # Hand-derived (#1388): devdoc-commit-target.bats, the same way (70 s, one file at a time).
+# Hand-derived (#1414): devdoc-commit.bats, the same way (67 s, one file at a time).
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
+# Hand-derived (#928): crrf-run.bats and crrf-followup.bats, summed test seconds on that box (83 s and
+# 89 s, a loaded run divided by 1.45), times 0.76.
 # Hand-derived (#658): active-scope-guard gained 12 tests and scope-mismatch-regression 2,
 # 90% and 27% of each file's test seconds on the maintainer's box, so 5 and 38 became
 # 10 and 49. The file scope-guard-bench runs six legs where it ran four, 39% more test
@@ -120,11 +123,14 @@ config-reads-bench.bats 5
 config-reads-equiv.bats 18
 config.bats 8
 conn-diag.bats 1
+crrf-followup.bats 68
+crrf-run.bats 63
 crrf.bats 1
 depends-check.bats 11
 depends.bats 1
 devdoc-commit-dir.bats 2
 devdoc-commit-target.bats 53
+devdoc-commit.bats 51
 devdoc-lock.bats 5
 devdoc-sync-nopush.bats 3
 devdoc-sync.bats 28

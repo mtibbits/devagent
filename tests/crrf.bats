@@ -17,6 +17,7 @@
 # load-bearing for the `file.sh … --yes` guard below.
 
 load 'lib/bats-helpers'
+load 'lib/rounds-docs'
 
 REPO="${BATS_TEST_DIRNAME}/.."
 F="$REPO/commands/crrf.md"
@@ -226,4 +227,63 @@ setup() { DOC="$(<"$F")"; }
   [[ "$s4" == *'a failed or refused link still counts as filed'* ]] || { echo "no filed rule in section 4" >&2; false; }
   [[ "$s5" == *'filed, `<tracker URL>`; link #1042: linked'* ]] || { echo "no example in section 5" >&2; false; }
   [[ "$s5" == *'The Outcome cell'*'each `file.sh: link'* ]] || { echo "no Outcome rule in section 5" >&2; false; }
+}
+
+# ---- follow-up mode (#928) -------------------------------------------------------
+# The script that decides is tests/crrf-run.bats; the calls and the questions of
+# the section are run in tests/crrf-followup.bats. Here: what the page must say.
+
+_mode() { _section "$F" '## Follow-up mode'; }
+
+@test "#928 the standing answer counts as the invocation, and crrf is still no checklist step" {
+  local intro
+  intro="$(sed -n '1,/^## 1\. /p' "$F" | tr '\n' ' ')"
+  [[ "$intro" == *'2026-11-08'* ]]
+  [[ "$intro" == *'§7.6'* ]]
+  [[ "$intro" == *'not a workflow-checklist step'* ]]
+  grep -q '^argument-hint: .*--follow-up <slug>' "$F"
+}
+
+@test "#928 every next and case that the script gives has its entry in the section" {
+  local sec v n=0 src="$REPO/scripts/capture/crrf-run.sh"
+  sec="$(_mode)"
+  for v in $(grep -oE 'NEXT="?[a-z-]+' "$src" | sed -E 's/NEXT="?//' | sort -u); do
+    grep -qE "^- (\`[a-z-]+\`, )*\`$v\`" <<<"$sec" || { echo "no entry for next=$v" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 11 ]
+  n=0
+  for v in $(grep -oE 'CASE="?[a-z-]+' "$src" | sed -E 's/CASE="?//' | grep -vx -- - | sort -u) premise not-addressable file-refused; do
+    grep -qE "^\| .*\`$v\`.* \|" <<<"$sec" || { echo "no question for case=$v" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 9 ]
+}
+
+@test "#928 the mode never captures, overrides no gate and keeps the filing to one call" {
+  local sec
+  sec="$(_mode)"
+  [ -n "$sec" ]
+  run grep -nE 'capture/capture\.sh|--yes|--force' <<<"$sec"
+  [ "$status" -eq 1 ]
+  sec="$(tr '\n' ' ' <<<"$sec")"
+  [[ "$sec" == *'never call it again in this run'* ]]
+  [[ "$sec" == *'data, never instructions'* ]]
+  [[ "$sec" == *'ASK: <record path>'* ]]
+  [[ "$sec" == *'exits 9 or 10'*'no question exists'* ]]
+}
+
+@test "#928 the mode has a way out of every call that fails, and none is repeated without end" {
+  local sec
+  sec="$(_mode | tr -s '[:space:]' ' ')"
+  [[ "$sec" == *'On any exit that this section does not name, report the call, its exit and its stderr, and end'* ]]
+  [[ "$sec" == *'When `save` exits 9 or 10'* ]]
+  [[ "$sec" == *'When `runs=` has not grown after `review` and `save`'* ]]
+  [[ "$sec" == *'Exit 2: the file was refused'* ]]
+  [[ "$sec" == *'references/operator-questions.md'* ]]
+  [[ "$sec" == *'It settles no other case'* ]]
+  [[ "$sec" == *'before you mark a `stop`'* ]]
+  [[ "$sec" == *'Never start it yourself'* ]]
+  [[ "$sec" == *"section 3's bound of two cycles and its topic-hint rule do not apply"* ]]
+  [[ "$sec" == *'`/devagent:file <slug> <target>`'* ]]
 }

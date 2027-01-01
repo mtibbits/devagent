@@ -757,7 +757,9 @@ tracker.
   premise or blocking findings survive the last revision, and when the leak
   gate holds a capture, asking one question per run when the cause is the
   denylist. It never confirms past a closed gate, and ends with a manifest of each capture's
-  outcome, its dependency links included.
+  outcome, its dependency links included. Its follow-up mode takes one recorded
+  draft through at most three red-team runs, plus the operator's grants, files
+  only a text whose last verdict is `ship`, and otherwise asks one question (#928).
   {refines: SR-7}
 - FR-82: A capture whose content has landed moves to the captures archive
   with a ledger line, and is never deleted. {refines: SR-7}
@@ -810,6 +812,11 @@ tracker.
   program, the devDoc items nobody has modified for a time the caller gives,
   one commit each. It leaves the rest as they are, reports each item with every
   reason it is held, and never pushes. {refines: SR-4}
+- FR-156: `/devagent:devdoc-commit` commits those items on this machine. With the
+  operator present it lists every item first, unless the operator already names
+  what to commit or to hold back; unattended it asks nothing and commits only
+  what nobody is editing. It reports each item, and ends done, incomplete or
+  failed with an exit status for each. {refines: SR-4}
 
 ### Gates, trust and unattended callers
 
@@ -1057,7 +1064,8 @@ Partly delivered. A requirement here that is not built yet starts with
   the filing gate already is.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
-  without filing one twice, and keeps the harvest's ledger in step.
+  without filing one twice, and keeps the harvest's ledger in step. Shipped in
+  part: the filing of one recorded draft (#928).
   {refines: SR-21}
 - FR-130: When the active issue depends on an open issue, devagent parks it
   and switches to the first unblocked dependency, or, in an issue-pinned
