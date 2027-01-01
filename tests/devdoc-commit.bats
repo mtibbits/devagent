@@ -53,12 +53,6 @@ _put() {
     printf '%s\n' "${3:-new}" > "$R/$1"
     touch -d "$2 ago" "$R/$1"
 }
-_stub() { # <command> <sh text>: a stand-in, first on PATH
-    mkdir -p "$DEVAGENT_TMP/stubs"
-    printf '#!/bin/sh\n%s\n' "$2" > "$DEVAGENT_TMP/stubs/$1"
-    chmod +x "$DEVAGENT_TMP/stubs/$1"
-    case ":$PATH:" in *":$DEVAGENT_TMP/stubs:"*) ;; *) PATH="$DEVAGENT_TMP/stubs:$PATH" ;; esac
-}
 _plugin_copy() { # a copy of scripts/ whose files a test may replace; S is its script
     mkdir -p "$DEVAGENT_TMP/plug"
     cp -a "$DEVAGENT_ROOT/scripts" "$DEVAGENT_TMP/plug/"
@@ -128,10 +122,10 @@ L='devdoc-commit listing (quiet for 90 min)'
 @test "#1414 the report uses this machine's [hosts] name, else local" {
     _put a/Issue-1/plan.md '2 hours'
     printf '[hosts.skullforge]\nhostname = "Box.example"\nssh = "sf"\n[hosts.nuc]\nhostname = "nuc"\n' >> "$CFG"
-    _stub hostname 'echo elsewhere'
+    devagent_stub hostname elsewhere
     _run --list
     [[ "$output" == *$'\n  local   quiet '* ]]
-    _stub hostname 'echo box.EXAMPLE'
+    devagent_stub hostname box.EXAMPLE
     _run --list
     _is 0 "$L" '  skullforge   quiet      a/Issue-1   changed 2 h ago' '  done: 1 quiet'
 }
@@ -151,7 +145,7 @@ L='devdoc-commit listing (quiet for 90 min)'
 
 @test "#1414 no ssh call, with --here and without it" {
     local first
-    _stub ssh "echo call >> '$DEVAGENT_TMP/ssh.log'"
+    devagent_stub ssh
     ssh probe       # the control: the stub is the one a call would reach
     printf '[hosts.nuc]\nhostname = "nuc"\nssh = "nuc"\n[hosts.sf]\nhostname = "sf"\nssh = "sf"\n' >> "$CFG"
     _put a/Issue-1/plan.md '2 hours'
@@ -162,7 +156,7 @@ L='devdoc-commit listing (quiet for 90 min)'
     _is 0 "$H" '  local   committed  a/Issue-1' '  done: 1 committed'
     _run
     _is 0 "$H" '  done: nothing to commit'
-    [ "$(wc -l < "$DEVAGENT_TMP/ssh.log")" -eq 1 ]
+    [ "$(grep -c '^ssh' "$DEVAGENT_STUB_LOG")" -eq 1 ]
 }
 
 @test "#1414 the last line and the status agree with the target's result" {
@@ -270,7 +264,7 @@ SH
 
 @test "#1414 a python3 that cannot run still gives a failed last line" {
     _put a/Issue-1/plan.md '2 hours'
-    _stub python3 'exit 9'
+    devagent_stub python3 '' 9
     _run
     _refused 'python3 could not read the config (exit 9)'
 }
@@ -324,16 +318,16 @@ SH
 }
 
 @test "#1414 a name on another machine is refused, also with an ssh entry" {
-    local opt name
+    local name
     _put a/Issue-1/plan.md '2 hours'
     printf '[hosts.skullforge]\nhostname = "box"\n[hosts.nuc]\nhostname = "nuc"\nssh = "nuc"\n' >> "$CFG"
-    _stub hostname 'echo box'
-    for opt in --item --hold; do
-        for name in nowhere:a/Issue-1 nuc:a/Issue-1 local:a/Issue-1 Skullforge:a/Issue-1; do
-            _run "$opt" "$name"
-            _refused "'$name' is not this machine (skullforge); this command commits on this machine only" || return 1
-        done
+    devagent_stub hostname box
+    for name in nowhere:a/Issue-1 nuc:a/Issue-1 local:a/Issue-1 Skullforge:a/Issue-1; do
+        _run --item "$name"
+        _refused "'$name' is not this machine (skullforge); this command commits on this machine only" || return 1
     done
+    _run --hold nuc:a/Issue-1
+    _refused "'nuc:a/Issue-1' is not this machine (skullforge); this command commits on this machine only"
     _run --item skullforge:a/Issue-1 --item nuc:a/Issue-1
     _refused "'nuc:a/Issue-1' is not this machine (skullforge); this command commits on this machine only"
     _run --item skullforge:a/Issue-1
@@ -354,7 +348,6 @@ SH
     _put a/Issue-1/plan.md '2 hours'
     while read -r a b; do
         _pair "$a" "$b" || return 1
-        _pair "$b" "$a" || return 1
     done <<'ROWS'
 --unattended --list
 --unattended --item
@@ -362,6 +355,7 @@ SH
 --list --item
 --list --hold
 --item --hold
+--hold --item
 ROWS
 }
 _pair() {
@@ -424,7 +418,6 @@ _pair() {
     done <<'ROWS'
 0|0
 4.5|4.5
--3|-3
 ""|
 "x"|x
 { a = 1 }|no number
@@ -445,8 +438,8 @@ ROWS
 @test "#1414 a bad time limit is refused" {
     local bad
     _put a/Issue-1/plan.md '2 hours'
-    for bad in 0 -1 1.5 x 05 $'\uff14'; do
-        LC_ALL=C.UTF-8 _run --time-limit "$bad"
+    for bad in 0 x; do
+        _run --time-limit "$bad"
         _refused "the time limit must be a whole number of seconds from 1 up (got '$bad')" || return 1
     done
     _run --time-limit

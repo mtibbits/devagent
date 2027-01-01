@@ -114,15 +114,14 @@ if [[ -n "$quiet" ]]; then
   _number "$quiet" || _refuse "the quiet time must be a whole number of minutes from 1 up (got '$quiet')"
 elif [[ -f "$cfg" ]]; then      # with no config file the target says so and ends the run
   key=defaults.devdoc_quiet_minutes rc=0
-  if ! quiet="$(config_get "$key" 2>/dev/null)"; then
-    # Absent is the one status 1 of list-keys. Anything else is a value that is no number.
-    quiet="no number"
-    config_list_keys "$cfg" "$key" >/dev/null 2>&1 || rc=$?
-    if (( rc == 1 )); then
-      quiet=$QUIET_MINUTES rc=0
-      config_list_keys "$cfg" defaults >/dev/null 2>&1 || rc=$?
-      (( rc < 2 )) || _refuse "[defaults] in config.toml is not a table"
-    fi
+  config_prime_list_keys "$cfg" "$key" defaults   # one python3 start for both questions
+  config_list_keys "$cfg" "$key" >/dev/null 2>&1 || rc=$?
+  if (( rc == 1 )); then        # absent, and no other status says so
+    quiet=$QUIET_MINUTES rc=0
+    config_list_keys "$cfg" defaults >/dev/null 2>&1 || rc=$?
+    (( rc < 2 )) || _refuse "[defaults] in config.toml is not a table"
+  else
+    quiet="$(config_get "$key" 2>/dev/null)" || quiet="no number"
   fi
   _number "$quiet" \
     || _refuse "[defaults] devdoc_quiet_minutes must be a whole number of minutes from 1 up (got '$quiet')"

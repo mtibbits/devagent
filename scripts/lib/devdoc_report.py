@@ -35,9 +35,9 @@ COUNTS = ("committed", "quiet", "held", "still being edited", "switched off", "n
 
 class Report:
     def __init__(self, mode, machine):
-        self.mode, self.machine = mode, machine
+        self.mode = mode
+        self.margin = machine       # blank after the first row
         self.started = False
-        self.first = True
         self.counts = dict.fromkeys(COUNTS, 0)
 
     def out(self, line):
@@ -55,24 +55,20 @@ class Report:
 
     def row(self, state, name, reasons):
         self.header()
-        machine = self.machine if self.first else " " * len(self.machine)
-        self.first = False
-        line = "  %s   %-9s  %s" % (machine, state, sanitize(name))
+        line = "  %s   %-9s  %s" % (self.margin, state, sanitize(name))
+        self.margin = " " * len(self.margin)
         if reasons:
             line += "   " + sanitize("; ".join(reasons))
         self.out(line)
 
     def item(self, r):
         state, name = r["state"] + "", r["name"] + ""
-        holds = [(h["why"], h["text"] + "") for h in r["holds"]]
-        why = [w for w, _ in holds]
-        texts = [t for _, t in holds]
+        why = [h["why"] for h in r["holds"]]
+        texts = [h["text"] for h in r["holds"]]
         if self.mode == "list":
-            # A busy item's own text is its age: computed again from the record's whole
+            # A busy item's first text is its age: computed again from the record's whole
             # seconds it can differ.
-            if "busy" in why:
-                texts.insert(0, texts.pop(why.index("busy")))
-            else:
+            if "busy" not in why:
                 age = r["age"]
                 texts.insert(0, "age unknown" if age is None else _rules.ago(age))
             if r.get("flight"):
