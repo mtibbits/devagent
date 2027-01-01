@@ -11,8 +11,10 @@
 # pushed, read as committed, for every ref in the push. A push that changes no bats
 # file checks none. When the hook cannot work out what a ref changes (the remote's
 # commit is not in this clone, or a git command fails), it checks every tests/*.bats
-# file of the pushed commit; when it cannot read the pushed commit at all, every
-# tests/*.bats file in the working tree.
+# file of the pushed commit; when it cannot read the pushed commit, or shellcheck
+# cannot open a file taken from it, every tests/*.bats file in the working tree.
+# A bare `!` the remote already has is not reported again, even when a merge that
+# keeps an older copy of a file brings it back to a branch.
 #
 # Run by hand with NO arguments, it checks every tests/*.bats file in the working
 # tree. Git passes two arguments and, on stdin, one line for each ref; a wrapper
@@ -26,6 +28,10 @@
 # non-SC2314 findings that the CI gate tolerates. For the files it checks, the
 # verdict matches CI in both directions for this dimension.
 set -euo pipefail
+
+# Git reads these from the environment, and `git --literal-pathspecs push` (which Magit
+# runs) sets the first: the pathspecs below would match no file, and nothing be checked.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$repo_root"
@@ -48,6 +54,7 @@ fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+tmp="$(cd "$tmp" >/dev/null && pwd)"   # TMPDIR can be relative; lint_ref changes directory
 selftest="$tmp/selftest.bats"
 out="$tmp/out"
 
@@ -68,17 +75,20 @@ fi
 linted=0             # 1 once at least one file has been passed to shellcheck
 declare -A seen=()   # "<blob id> <path>" pairs already linted in this push
 
-# lint <file>...: append the findings for the files to $out.
+# lint <file>...: append the findings for the files to $out. Returns 1 when shellcheck
+# could not process every file: it exits 0 or 1 after a complete check, else above 1.
 lint() {
-  shellcheck -f gcc -x "$@" >> "$out" 2>/dev/null || true
+  local rc=0
+  shellcheck -f gcc -x "$@" >> "$out" 2>/dev/null || rc=$?
+  [ "$rc" -le 1 ]
 }
 
 # lint_ref <local sha> <remote sha> <remote> <work dir>
 #
 # Lints the tests/*.bats files changed by the commits being pushed to one ref, as
 # they are at the pushed commit. <work dir> is new for each ref. Returns 0 when the
-# ref was checked or had nothing to check, and 1 when the pushed commit could not be
-# read: the caller then checks the working tree.
+# ref was checked or had nothing to check, and 1 when the pushed commit, or a file
+# taken from it, could not be read: the caller then checks the working tree.
 #
 # It is called as `lint_ref ... || whole=1`, which turns errexit OFF in here, so
 # every command that matters checks its own status. Git's output goes to files, not
@@ -168,7 +178,7 @@ fi
 # On a push, something could not be read: check the working tree too, as the hook
 # did before it read the push. Once, after every line has had its turn.
 if [ "$whole" -eq 1 ] && [ "${#bats_files[@]}" -gt 0 ]; then
-  lint "${bats_files[@]}"
+  lint "${bats_files[@]}" || true
   linted=1
 fi
 

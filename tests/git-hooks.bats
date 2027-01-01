@@ -428,6 +428,40 @@ _failing_git_lints() {
   _failing_git_lints "$_THREE" read-tree ls-files checkout-index
 }
 
+@test "#1367: a push with literal pathspecs is still checked" {
+  # Git passes the option to the hook as GIT_LITERAL_PATHSPECS. Magit sets it on every push.
+  _push_fixture
+  local before
+  before="$(_remote_sha main)"
+  _bad "$REPO/tests/a.bats"
+  _commit "$REPO" bad
+  run git -C "$REPO" --literal-pathspecs push origin main
+  _refused main "$before" "tests/a.bats"
+}
+
+@test "#1367: a relative TMPDIR does not hide a finding" {
+  _push_fixture
+  _bad_branch side a.bats
+  mkdir "$REPO/reltmp"
+  TMPDIR=reltmp _run_hook "refs/heads/side $(git -C "$REPO" rev-parse side) refs/heads/side $_ZERO\\n"
+  [ "$status" -ne 0 ] || { echo "passed: $output"; return 1; }
+  [[ "$output" == *"tests/a.bats:"* ]] || { echo "not named: $output"; return 1; }
+  [ -z "$(ls -A "$REPO/reltmp")" ] || { echo "left behind: $(ls -A "$REPO/reltmp")"; return 1; }
+}
+
+@test "#1367: a pushed bats file that shellcheck cannot open checks the working tree" {
+  # Only tests/*.bats is taken from the pushed commit, so there the link leads nowhere.
+  _push_fixture
+  local before
+  before="$(_remote_sha main)"
+  mkdir "$REPO/lib"
+  _bad "$REPO/lib/real.bash"
+  ln -s ../lib/real.bash "$REPO/tests/link.bats"
+  _commit "$REPO" "a link to a bad file"
+  run git -C "$REPO" push origin main
+  _refused main "$before" "tests/link.bats"
+}
+
 @test "#1367: a readable ref and an unreadable line are both checked, in either order" {
   _push_fixture
   _count_shellcheck
