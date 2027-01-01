@@ -151,6 +151,31 @@ qf_rec() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "${6:-}" >> "$QB_DIR/events.tsv"
 }
 
+# qf_claim_rec <sec> <seq> <actor> <kind> [<detail>]: print one bc_rec line
+# dated <sec> seconds after 10:00:00 (the stub's own claim is dated 10:00:00)
+# (#719). L and U are the claim label's labeled and unlabeled.
+qf_claim_rec() {
+  local kind="$4" detail="${5:-LA_c ${QB_CLAIM:-devagent:claimed}}"
+  case "$kind" in L) kind=labeled ;; U) kind=unlabeled ;; esac
+  printf '2026-11-02T10:00:%02dZ\t%s\t%s\tuser\t%s\t%s\n' "$1" "$2" "$3" "$kind" "$detail"
+}
+
+# qf_jira <approver> <worker>… [-- <policy line>…]: the stub as the JIRA backend
+# and a JIRA-scoped policy of those account ids (#719).
+qf_jira() {
+  local jb="$BATS_TEST_TMPDIR/jira-backend" approver="$1" workers=""
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do workers+="${workers:+, }\"jira:$1\""; shift; done
+  [ $# -eq 0 ] || shift
+  mkdir -p "$jb"
+  cp "$PLUGIN_ROOT/tests/fixtures/quarantine-backend/github.sh" "$jb/jira.sh"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$jb"
+  trust_fixture_policy "$HOME/.config/devagent/trust" \
+    'scopes = ["jira:corp.atlassian.net/PROJ"]' "worker_identities = [$workers]" \
+    "trusted_approvers = [\"jira:$approver\"]" "quarantine = \"$QF_LABEL\"" \
+    'trackers = { jira = { base_url = "https://corp.atlassian.net" } }' "$@"
+}
+
 # qf_crec <id> <author> <created> <last-edited|""> <body> [<atype>]: append one
 # bc_crec line (id, author, atype, created, last-edited, body) to the stub's
 # comment-records, TSV-escaped as jq's @tsv does; atype defaults to user (#953).

@@ -353,8 +353,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # #715: staged, rendered and checked before anything reads or prints it;
     # issue.md is written only on PASS (or this exits 6, or dies).
     _pull_staged "$project" "$issue_id" "$issue_dir" "$devdoc" "$backend" "$repo" "$num"
-    # #719: the released marker goes only now, when this pull can no longer refuse.
-    if [[ -n "$QUARANTINE_RELEASED" ]]; then rm -f "$issue_dir/QUARANTINE"; fi
+    quarantine_release_clear "$issue_dir"
   else
     mkdir -p "$issue_dir"
 
@@ -642,7 +641,8 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
       info "$screen_line"
     fi
     # #719: the claim this pull holds the ticket by.
-    local claim_line="trust: claim $QK_KEY holder=$QK_BACKEND:$CLAIM_HOLDER seq=$CLAIM_SEQ $CLAIM_TOOK"
+    local claim_line
+    claim_line="$(claim_note)"
     log_append "$issue_dir" "pull" "$claim_line"
     info "$claim_line"
     # #953 redmr: a body that imitates the comments section is the author's
@@ -741,9 +741,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # the machine that has the issue; cleanup removes it (state_issue_forget).
   state_add_pulled "$project" "$issue_id"
   # #719: who holds the claim, for the steps after pull; cleanup removes it too.
-  if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
-    state_claim_set "$project" "$issue_id" "$TRUST_WHOAMI"
-  fi
+  claim_record "$project" "$issue_id"
 
   # #247: targeted feedback when this pull set aside a different in-flight issue.
   # The #98 snapshot already preserved it; without this the operator only sees

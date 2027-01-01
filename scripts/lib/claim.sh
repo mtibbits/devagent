@@ -30,11 +30,6 @@ CLAIM_VERIFY_WAIT=2
 # worker already held the ticket). Reset when this file is sourced.
 CLAIM_TOOK=""
 
-# _claim_is_worker <backend> <actor>: 0 iff the actor is a worker identity.
-_claim_is_worker() {
-  [ "$2" != "?" ] && [ -n "${TRUST_ID["worker_identities|$1:$2"]:-}" ]
-}
-
 # claim_state <label> <backend> <whoami backend:id>: bc_rec lines on stdin →
 # `<holder> <seq> <closed 0|1> <later 0|1> <assigned>` on stdout.
 #   holder    none | unowned | ambiguous | <actor id>
@@ -55,16 +50,12 @@ claim_state() {
   local b="$2" who="$3" recs line kind rest
   local holder=none seq=- closed=0 later=0 carried=0 assigned=none group=0 blocked=0
   local -a g_kind=() g_actor=() g_atype=() g_seq=()
-  recs="$(set -o pipefail; { bc_rec_parse | jq -rs --arg l "$1" --argjson ls "${TRUST_VAL[later_stages]:-[]}" '
-    def fold: ascii_downcase;
-    def num: if (.seq | test("^[0-9]+$")) then (.seq | tonumber) else -1 end;
-    def ord: sort_by([.time, num]);
-    def tok(re): if test(re) then . else "?" end;
+  recs="$(set -o pipefail; { bc_rec_parse | jq -rs --arg l "$1" --argjson ls "${TRUST_VAL[later_stages]:-[]}" "$QUARANTINE_REC_JQ"'
     def is_later: fold as $n | any($ls[]; fold == $n);
-    if any(.[]; .kind == "created") then . else error("no created record") end
-    | ([ .[] | select(.kind == "labeled" or .kind == "unlabeled") | .rest = (.rest // "") ] | ord) as $lab
-    | ([ .[] | select(.kind == "transitioned") ] | ord | last | (.rest // "")) as $status
-    | ([ .[] | select(.kind == "assigned" or .kind == "unassigned") ] | ord) as $asg
+    history
+    | ([ .[] | select(.kind == "labeled" or .kind == "unlabeled") | .rest = (.rest // "") ] | tracker_order) as $lab
+    | ([ .[] | select(.kind == "transitioned") ] | tracker_order | last | (.rest // "")) as $status
+    | ([ .[] | select(.kind == "assigned" or .kind == "unassigned") ] | tracker_order) as $asg
     | ($lab | map(select((.rest | fold) == ($l | fold)))) as $claim
     | (if $status == "closed" then "closed" else empty end),
       (if ($status | is_later)
@@ -72,11 +63,11 @@ claim_state() {
        then "later" else empty end),
       (if ($claim | length) > 0 and ($claim | last.kind) == "labeled" then "carried" else empty end),
       ($asg | group_by(.id)[] | last | select(.kind == "assigned")
-       | "assigned \(.id | tostring | tok("^[A-Za-z0-9:._-]+$"))"),
+       | "assigned \(.id | tostring | token("^[A-Za-z0-9:._-]+$"))"),
       ($claim | group_by(.time)[]
-       | ((length > 1) and (any(.[]; num < 0) or ((map(num) | unique | length) < length))) as $un
+       | ((length > 1) and (any(.[]; seqnum < 0) or ((map(seqnum) | unique | length) < length))) as $un
        | (if $un then "group" else empty end),
-         (.[] | "\(.kind) \(.actor | tok("^[A-Za-z0-9:._-]+$")) \(.atype | tok("^[a-z]+$")) \(.seq | tok("^[0-9]+$"))"),
+         (.[] | "\(.kind) \(actor_token) \(atype_token) \(.seq | token("^[0-9]+$"))"),
          (if $un then "end" else empty end))' | tr -d '\r'; } 2>/dev/null)" || return 1
   while IFS= read -r line; do
     kind="${line%% *}" rest="${line#* }"
@@ -85,7 +76,7 @@ claim_state() {
       later) later=1 ;;
       carried) carried=1 ;;
       assigned)
-        if [ "$assigned" = none ] && [ "$b:$rest" != "$who" ] && _claim_is_worker "$b" "$rest"; then
+        if [ "$assigned" = none ] && [ "$b:$rest" != "$who" ] && trust_is_worker "$b:$rest"; then
           assigned="$rest"
         fi ;;
       group) group=1 g_kind=() g_actor=() g_atype=() g_seq=() ;;
@@ -97,7 +88,7 @@ claim_state() {
           g_kind+=("$kind") g_actor+=("$actor") g_atype+=("$atype") g_seq+=("$s")
         elif [ "$kind" = labeled ]; then
           if [ "$holder" = none ] && [ "$blocked" = 0 ]; then
-            if _claim_is_worker "$b" "$actor"; then holder="$actor" seq="$s"; else blocked=1; fi
+            if trust_is_worker "$b:$actor"; then holder="$actor" seq="$s"; else blocked=1; fi
           fi
         elif [ "$holder" = none ] || { [ "$holder" != ambiguous ] && [ "$actor" = "$holder" ]; } \
              || trust_grants trusted_approvers "$b" "$actor" "$atype"; then
@@ -114,26 +105,23 @@ claim_state() {
 # locals, as are the g_* arrays). The result is `ambiguous` only when two orders
 # of the group give different holders; once ambiguous, a group settles nothing.
 _claim_group() {
-  local b="$1" i j removed=0 worker="" wseq=- many=0 other=0 undone=0
+  local b="$1" i removed=0 worker="" wseq=- many=0 labelers=" " other=0 undone=0
   [ "$holder" != ambiguous ] || return 0
   for i in "${!g_kind[@]}"; do
     [ "${g_kind[$i]}" = labeled ] || continue
-    _claim_is_worker "$b" "${g_actor[$i]}" || { other=1; continue; }
+    trust_is_worker "$b:${g_actor[$i]}" || { other=1; continue; }
     if [ -z "$worker" ]; then worker="${g_actor[$i]}" wseq="${g_seq[$i]}"
     elif [ "$worker" != "${g_actor[$i]}" ]; then many=1; fi
+    labelers+="${g_actor[$i]} "
   done
   for i in "${!g_kind[@]}"; do
     [ "${g_kind[$i]}" = unlabeled ] || continue
     undone=1
+    # With no holder, a worker that labelled in the group may have held between.
     if [ "${g_actor[$i]}" = "$holder" ] \
+       || { [ "$holder" = none ] && [[ "$labelers" == *" ${g_actor[$i]} "* ]]; } \
        || trust_grants trusted_approvers "$b" "${g_actor[$i]}" "${g_atype[$i]}"; then
       removed=1
-    elif [ "$holder" = none ]; then
-      # A worker labelled in the group and removing in it may have held between.
-      for j in "${!g_kind[@]}"; do
-        if [ "${g_kind[$j]}" = labeled ] && [ "${g_actor[$j]}" = "${g_actor[$i]}" ] \
-           && _claim_is_worker "$b" "${g_actor[$j]}"; then removed=1; fi
-      done
     fi
   done
   if [ "$holder" != none ]; then
@@ -142,11 +130,10 @@ _claim_group() {
   elif [ "$blocked" = 1 ] && [ "$undone" = 0 ]; then
     return 0
   elif [ -n "$worker" ]; then
-    if [ "$many" = 0 ] && [ "$removed" = 0 ] && [ "$other" = 0 ] && [ "$blocked" = 0 ]; then holder="$worker" seq="$wseq"
-    else holder=ambiguous seq=-; fi
+    if [ "$many$removed$other$blocked" = 0000 ]; then holder="$worker" seq="$wseq"; else holder=ambiguous seq=-; fi
     blocked=0
   elif [ "$undone" = 1 ]; then blocked=0
-  else blocked="$other"; fi
+  else blocked=1; fi
 }
 
 # claim_read: the QK_* ticket's claim state over one `events` read (the
@@ -154,7 +141,6 @@ _claim_group() {
 # CLAIM_SEQ CLAIM_CLOSED CLAIM_LATER CLAIM_ASSIGNED; returns the read's exit, or
 # 1 when the records do not parse, the CLAIM_* then empty. Call it bare or in a
 # condition.
-# shellcheck disable=SC2034  # CLAIM_SEQ is read by pull.sh's run record
 claim_read() {
   local out
   CLAIM_HOLDER="" CLAIM_SEQ="" CLAIM_CLOSED="" CLAIM_LATER="" CLAIM_ASSIGNED=""
@@ -169,14 +155,6 @@ claim_read() {
 claim_refuse() {
   claim_message "$1" "$QK_KEY" "${2:-}" >&2
   exit "$(trust_exit_code held)"
-}
-
-# _claim_read_failed <rc>: refuse for now on a history that could not be read.
-_claim_read_failed() {
-  if [ "$QE_RC" = 0 ]; then
-    try_later events-unavailable "$QK_REPO#$QK_NUM" parse
-  fi
-  try_later events-unavailable "$QK_REPO#$QK_NUM" "$1${QE_ERR:+; $QE_ERR}"
 }
 
 # _claim_holder_refuse: refuse when CLAIM_HOLDER is another worker, or no
@@ -203,11 +181,11 @@ _claim_assignment_counts() {
 
 # _claim_stage_check <project> <label>: refuse 9 when the project's stage map
 # uses the claim label for a stage: a transition removes the other stages'
-# labels, so this worker's own on_ship would end its claim. JIRA's stages are
-# statuses, which a label cannot be.
+# labels, so this worker's own on_ship would end its claim. A tracker whose
+# stages are statuses cannot clash with a label.
 _claim_stage_check() {
   local s t key
-  [ "$QK_BACKEND" != jira ] || return 0
+  [ "$(stage_map_kind "$QK_BACKEND")" = label ] || return 0
   key="$(_stage_map_key "$QK_BACKEND" "$2")"
   stage_map_prime "$QK_BACKEND" "$1"
   for s in $_TRANSITION_STAGES; do
@@ -228,14 +206,14 @@ _claim_stage_check() {
 # last, and only that. When a claim will be written,
 # the label must exist on the repo (4 and no verb refuse 9, else retry, 10).
 claim_pull_guard() {
-  local label rc=0
+  local label
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
   CLAIM_TOOK=""
   label="$(trust_claim_label)"
   [ -n "$label" ] || refuse claim-unmapped
   if [ -z "$QK_SOURCE" ] || [ -z "$QK_REPO" ]; then return 0; fi
   _claim_stage_check "$1" "$label"
-  claim_read || _claim_read_failed "$?"
+  claim_read || _quarantine_events_unavailable
   [ "$CLAIM_CLOSED" = 0 ] || claim_refuse closed
   _claim_holder_refuse
   if [ "$CLAIM_ASSIGNED" != none ] && _claim_assignment_counts; then
@@ -243,13 +221,7 @@ claim_pull_guard() {
   fi
   if [ "$CLAIM_HOLDER" != none ]; then CLAIM_TOOK=kept; return 0; fi
   [ "$CLAIM_LATER" = 0 ] || claim_refuse later
-  "$(transition_backend_sh "$QK_BACKEND")" state-exists "$QK_REPO" "$label" >/dev/null 2>&1 || rc=$?
-  case "$rc" in
-    0) ;;
-    4) refuse claim-label-missing "$label" "$QK_REPO" ;;
-    2|78) refuse state-exists-unsupported "$QK_BACKEND" "$rc" ;;
-    *) try_later state-exists-unavailable "$label" "$QK_REPO" "$rc" ;;
-  esac
+  _quarantine_label_check "$label" claim-label-missing
 }
 
 # claim_take <project> <issue_id>: claim the ticket the guard let through, and
@@ -262,24 +234,33 @@ claim_pull_guard() {
 # removes a label. SETTER-GLOBAL CLAIM_TOOK (written|kept) and claim_read's;
 # call it bare, before anything of the ticket is written to disk.
 claim_take() {
-  local project="$1" id="$2" rc=0 err diag n
+  local project="$1" id="$2" rc=0 n
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
   [ "$CLAIM_TOOK" != kept ] || return 0
-  err="$(mktemp)"
-  "$(transition_backend_sh "$QK_BACKEND")" transition "$QK_REPO" "$QK_NUM" claim --project "$project" >/dev/null 2>"$err" || rc=$?
-  diag="$(_quarantine_errline "$err")"
-  [ "$rc" -eq 0 ] || try_later claim-write-failed "$QK_REPO#$QK_NUM" "$rc${diag:+; $diag}"
+  _quarantine_stage_write "$project" claim || rc=$?
+  [ "$rc" -eq 0 ] || try_later claim-write-failed "$QK_REPO#$QK_NUM" "$rc${QW_DIAG:+; $QW_DIAG}"
   transition_fire pull "$project" "$id" on_draft_start "$QK_BACKEND" "$QK_REPO" "$QK_NUM"
   for (( n = 1; n <= CLAIM_VERIFY_READS; n++ )); do
     [ "$n" -eq 1 ] || sleep "$CLAIM_VERIFY_WAIT"
     quarantine_events_forget
-    rc=0
-    claim_read || { rc=$?; continue; }
+    claim_read || continue
     [ "$CLAIM_HOLDER" != unowned ] || continue
     _claim_holder_refuse
     if [ "$CLAIM_HOLDER" != none ]; then CLAIM_TOOK=written; return 0; fi
   done
-  [ "$rc" -eq 0 ] || _claim_read_failed "$rc"
+  [ -n "$CLAIM_HOLDER" ] || _quarantine_events_unavailable
   [ "$CLAIM_HOLDER" != unowned ] || claim_refuse unowned
   try_later claim-unconfirmed "$QK_REPO#$QK_NUM" "$CLAIM_VERIFY_READS"
+}
+
+# claim_note: the one line pull prints and logs for the claim it holds, on
+# stdout; after claim_take.
+claim_note() {
+  printf 'trust: claim %s holder=%s:%s seq=%s %s\n' "$QK_KEY" "$QK_BACKEND" "$CLAIM_HOLDER" "$CLAIM_SEQ" "$CLAIM_TOOK"
+}
+
+# claim_record <project> <issue_id>: record in the state file that this worker
+# holds the issue; nothing out of scope. After claim_take.
+claim_record() {
+  [ "${TRUST_IN_SCOPE:-0}" != 1 ] || state_claim_set "$1" "$2" "$TRUST_WHOAMI"
 }

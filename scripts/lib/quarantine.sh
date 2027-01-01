@@ -225,6 +225,20 @@ quarantine_print() {
 
 # ---- the tracker state (the authority) -------------------------------------
 
+# The reader-side record rules of an issue's history, as jq definitions, for
+# every fold over bc_rec lines (quarantine_state, claim.sh's claim_state):
+# history errors unless a `created` record is there; tracker_order sorts by time,
+# then by numeric seq, a seq that is no number first; token prints a field that
+# matches <re>, else `?`; fold is the ASCII case fold that names compare under.
+QUARANTINE_REC_JQ='
+    def history: if any(.[]; .kind == "created") then . else error("no created record") end;
+    def seqnum: if (.seq | test("^[0-9]+$")) then (.seq | tonumber) else -1 end;
+    def tracker_order: sort_by([.time, seqnum]);
+    def token(re): if test(re) then . else "?" end;
+    def actor_token: .actor | token("^[A-Za-z0-9:._-]+$");
+    def atype_token: .atype | token("^[a-z]+$");
+    def fold: ascii_downcase;'
+
 # quarantine_state <label> <set> <backend>: bc_rec lines (an `events` read
 # from <backend>) on stdin →
 # `<none|held|released> <label-present 0|1> <qtime> <qseq> <rtime> <ractor>`
@@ -242,17 +256,15 @@ quarantine_print() {
 # The status does not depend on the caller's pipefail.
 quarantine_state() {
   local label="$1" set="$2" backend="$3" recs line kind actor atype t qt="?" qs="?" present=0 state=none rt="?" ra="?"
-  recs="$(set -o pipefail; { bc_rec_parse | jq -rs --arg l "$label" '
-    if any(.[]; .kind == "created") then . else error("no created record") end
+  recs="$(set -o pipefail; { bc_rec_parse | jq -rs --arg l "$label" "$QUARANTINE_REC_JQ"'
+    history
     | [ .[] | select((.kind == "labeled" or .kind == "unlabeled")
-                   and ((.rest // "") | ascii_downcase) == ($l | ascii_downcase)) ] as $r
-    | ([ $r[] | select(.kind == "labeled") ]
-       | sort_by([.time, (if (.seq | test("^[0-9]+$")) then (.seq | tonumber) else -1 end)])
-       | last) as $q
+                   and ((.rest // "") | fold) == ($l | fold)) ] as $r
+    | ([ $r[] | select(.kind == "labeled") ] | tracker_order | last) as $q
     | if $q == null then "none"
       else "Q \($q.time) \($q.seq)",
         ([ $r[] | select(.kind == "unlabeled" and .time > $q.time)
-         | [.time, "U \(if (.actor | test("^[A-Za-z0-9:._-]+$")) then .actor else "?" end) \(if (.atype | test("^[a-z?]+$")) then .atype else "?" end) \(.time)"] ]
+         | [.time, "U \(actor_token) \(atype_token) \(.time)"] ]
          | sort_by(.[0]) | .[][1])
       end' | tr -d '\r'; } 2>/dev/null)" || return 1
   while IFS= read -r line; do
@@ -416,21 +428,52 @@ _quarantine_read_state() {
   QS_STATE="$QF_STATE" QS_PRESENT="$QF_PRESENT" QS_TIME="$QF_TIME" QS_SEQ="$QF_SEQ" QS_RTIME="$QF_RTIME" QS_RACTOR="$QF_RACTOR"
 }
 
+# _quarantine_stage_write <project> <quarantine|claim>: write that reserved
+# stage's label on the QK_* issue and drop the events memo. Returns the verb's
+# exit; SETTER-GLOBAL QW_DIAG, its stderr line. Call bare or in a condition.
+_quarantine_stage_write() {
+  local rc=0 err
+  err="$(mktemp)"
+  "$(transition_backend_sh "$QK_BACKEND")" transition "$QK_REPO" "$QK_NUM" "$2" --project "$1" >/dev/null 2>"$err" || rc=$?
+  QW_DIAG="$(_quarantine_errline "$err")"
+  quarantine_events_forget
+  return "$rc"
+}
+
+# _quarantine_events_unavailable: refuse for now (10) on a history that could
+# not be read: the read's own exit, or `parse` when it ran and said nothing usable.
+_quarantine_events_unavailable() {
+  [ "$QE_RC" != 0 ] || try_later events-unavailable "$QK_REPO#$QK_NUM" parse
+  try_later events-unavailable "$QK_REPO#$QK_NUM" "$QE_RC${QE_ERR:+; $QE_ERR}"
+}
+
+# _quarantine_label_check <label> <missing id>: the policy label must exist on
+# the QK_* repo. A missing one refuses 9 with <missing id>; so does a backend
+# that cannot look (2, 78), since a renamed label would go unseen; any other
+# failure asks for a retry, naming state-exists (#1048).
+_quarantine_label_check() {
+  local rc=0
+  "$(transition_backend_sh "$QK_BACKEND")" state-exists "$QK_REPO" "$1" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) ;;
+    4) refuse "$2" "$1" "$QK_REPO" ;;
+    2|78) refuse state-exists-unsupported "$QK_BACKEND" "$rc" ;;
+    *) try_later state-exists-unavailable "$1" "$QK_REPO" "$rc" ;;
+  esac
+}
+
 # _quarantine_apply <project> <label> <verb>: one quarantine label write on
 # the QK_* issue, then a fresh read-back into QS_* (QS_STATE `?` when there is
 # none). SETTER-GLOBAL QA_TIME, the write time; call bare or in a condition.
 # A failed write queues a warning (`could not be <verb>`), which the caller's
 # _quarantine_refuse prints, and returns its exit.
 _quarantine_apply() {
-  local rc=0 err diag
+  local rc=0
   QA_TIME="$(_quarantine_now)"
-  err="$(mktemp)"
-  "$(transition_backend_sh "$QK_BACKEND")" transition "$QK_REPO" "$QK_NUM" quarantine --project "$1" >/dev/null 2>"$err" || rc=$?
-  diag="$(_quarantine_errline "$err")"
-  quarantine_events_forget
+  _quarantine_stage_write "$1" quarantine || rc=$?
   QS_STATE="?" QS_PRESENT=0
   if [ "$rc" -ne 0 ]; then
-    _quarantine_warn "quarantine: the quarantine label could not be $3 on $QK_REPO#$QK_NUM (exit $rc${diag:+; $diag}); the next guarded call retries"
+    _quarantine_warn "quarantine: the quarantine label could not be $3 on $QK_REPO#$QK_NUM (exit $rc${QW_DIAG:+; $QW_DIAG}); the next guarded call retries"
     return "$rc"
   fi
   _quarantine_events "$QK_BACKEND" "$QK_REPO" "$QK_NUM"
@@ -482,11 +525,11 @@ _quarantine_decide() {
     0) ;;
     2|78) refuse events-unsupported "$QK_BACKEND" "$QE_RC" ;;
     *) [ "$marked" = 1 ] && _quarantine_refuse "$code" "$QK_KEY"
-       try_later events-unavailable "$QK_REPO#$QK_NUM" "$QE_RC${QE_ERR:+; $QE_ERR}" ;;
+       _quarantine_events_unavailable ;;
   esac
   if ! _quarantine_read_state "$label"; then
     [ "$marked" = 1 ] && _quarantine_refuse "$code" "$QK_KEY"
-    try_later events-unavailable "$QK_REPO#$QK_NUM" parse
+    _quarantine_events_unavailable
   fi
   if [ "$marked" = 1 ]; then
     quarantine_marker_read "$dir"
@@ -655,31 +698,27 @@ quarantine_guard_dir() {
 
 # quarantine_pull_guard <project> <issue_id> <issue_dir>: pull's pre-fetch
 # guard, called bare after trust_entry_check, before the issue dir
-# is created. In scope the policy's label must exist on the repo (4 refuses 9:
-# a deleted or renamed label stops the queue; 2 and 78 refuse 9 too: with no
-# state-exists verb a renamed label would read `none`; any other failure asks
-# for a retry, naming state-exists, #1048). Then the decision in pull mode:
+# is created. In scope the policy's label must exist on the repo: a deleted or
+# renamed label stops the queue. Then the decision in pull mode:
 # exit 7 while quarantined. On a release by a trusted approver it leaves
 # QUARANTINE_RELEASED=prework|inwork for the promotion block and the parked row's
-# flip. The marker stays until pull has passed every check and written issue.md
-# (#719): it is what tells the next pull of a refused one to restore the context.
+# flip. The marker stays until pull calls quarantine_release_clear.
 quarantine_pull_guard() {
-  local project="$1" id="$2" dir="$3" label rc=0
+  local project="$1" id="$2" dir="$3" label
   if [ "${TRUST_IN_SCOPE:-0}" = 1 ]; then
     label="$(trust_quarantine_label)"
     [ -n "$label" ] || refuse quarantine-unmapped
     quarantine_key "$project" "$id"
-    if [ -n "$QK_REPO" ]; then
-      "$(transition_backend_sh "$QK_BACKEND")" state-exists "$QK_REPO" "$label" >/dev/null 2>&1 || rc=$?
-      case "$rc" in
-        0) ;;
-        4) refuse quarantine-label-missing "$label" "$QK_REPO" ;;
-        2|78) refuse state-exists-unsupported "$QK_BACKEND" "$rc" ;;
-        *) try_later state-exists-unavailable "$label" "$QK_REPO" "$rc" ;;
-      esac
-    fi
+    [ -z "$QK_REPO" ] || _quarantine_label_check "$label" quarantine-label-missing
   fi
   _quarantine_decide "$dir" "$project" "$id" pull
+}
+
+# quarantine_release_clear <issue_dir>: remove the marker of the quarantine this
+# pull found released. Called once the pull can no longer refuse (#719): until
+# then the marker is what tells the next pull to restore the saved context.
+quarantine_release_clear() {
+  [ -z "$QUARANTINE_RELEASED" ] || rm -f "$1/QUARANTINE"
 }
 
 # quarantine_verdict <project> <issue_dir> [<candidate>]: `PASS` or

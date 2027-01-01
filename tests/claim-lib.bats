@@ -116,16 +116,7 @@ _github() {
 _jira() {
   BK=jira REPO=PROJ A=5b10ac8d82e05b22cc7d1001 B=5b10ac8d82e05b22cc7d1003 C=5b10ac8d82e05b22cc7d1005
   V=5b10ac8d82e05b22cc7d2002 P=5b10ac8d82e05b22cc7d4004 F=5b10ac8d82e05b22cc7d6006
-  local jb="$BATS_TEST_TMPDIR/jira-backend"
-  mkdir -p "$jb"
-  cp "$PLUGIN_ROOT/tests/fixtures/quarantine-backend/github.sh" "$jb/jira.sh"
-  export DEVAGENT_ISSUE_BACKEND_DIR="$jb"
-  trust_fixture_policy "$HOME/.config/devagent/trust" \
-    'scopes = ["jira:corp.atlassian.net/PROJ"]' \
-    "worker_identities = [\"jira:$A\", \"jira:$B\", \"jira:$C\"]" \
-    "trusted_approvers = [\"jira:$V\"]" "quarantine = \"$QF_LABEL\"" \
-    'approval = { kind = "status", id = "10001" }' \
-    'trackers = { jira = { base_url = "https://corp.atlassian.net" } }' "$@"
+  qf_jira "$V" "$A" "$B" "$C" -- 'approval = { kind = "status", id = "10001" }' "$@"
   _load "${ME:-$A}"
 }
 _load() {
@@ -136,25 +127,17 @@ _load() {
   QK_BACKEND="$BK" QK_REPO="$REPO" QK_NUM=9 QK_SOURCE=origin QK_CANON=1 QK_KEY="$BK:host/$REPO#9"
 }
 
-# _rec <sec> <seq> <actor> <kind> [<detail>]: one bc_rec line on stdout, <sec>
-# seconds after 10:00:00. L and U are the claim label's labeled and unlabeled.
-_rec() {
-  local kind="$4" detail="${5:-LA_c $CLAIM}"
-  case "$kind" in L) kind=labeled ;; U) kind=unlabeled ;; esac
-  printf '2026-11-02T10:00:%02dZ\t%s\t%s\tuser\t%s\t%s\n' "$1" "$2" "$3" "$kind" "$detail"
-}
-
 # _row <name> <want> [<sec> <seq> <actor> <kind>[:<detail>]]…: claim_state over
 # a created record and the given ones prints <want>, compared on as many
 # leading fields as <want> has.
 _row() {
   local name="$1" want="$2" got rc=0 f
   shift 2
-  got="$({ _rec 0 '?' "$P" created ' '
+  got="$({ qf_claim_rec 0 '?' "$P" created ' '
     for f in "$@"; do
       # shellcheck disable=SC2086  # the record's four words
       set -- ${f%%:*}
-      if [[ "$f" == *:* ]]; then _rec "$1" "$2" "$3" "$4" "${f#*:}"; else _rec "$1" "$2" "$3" "$4"; fi
+      if [[ "$f" == *:* ]]; then qf_claim_rec "$1" "$2" "$3" "$4" "${f#*:}"; else qf_claim_rec "$1" "$2" "$3" "$4"; fi
     done; } | claim_state "$CLAIM" "$BK" "$TRUST_WHOAMI")" || rc=$?
   [ "$rc" = 0 ] && [[ "$got " == "$want "* ]] && return 0
   echo "row '$name': rc=$rc got [$got], want [$want]" >&2
@@ -206,9 +189,9 @@ _holder_rows() {
   _github
   _holder_rows
   # No created record, or an unknown escape: the read failed, nothing is printed.
-  run claim_state "$CLAIM" "$BK" "$TRUST_WHOAMI" < <(_rec 1 11 "$A" L)
+  run claim_state "$CLAIM" "$BK" "$TRUST_WHOAMI" < <(qf_claim_rec 1 11 "$A" L)
   [ "$status" -eq 1 ] && [ -z "$output" ]
-  run claim_state "$CLAIM" "$BK" "$TRUST_WHOAMI" < <(_rec 0 '?' "$P" created; _rec 1 11 "$A" L 'LA_c a\q')
+  run claim_state "$CLAIM" "$BK" "$TRUST_WHOAMI" < <(qf_claim_rec 0 '?' "$P" created; qf_claim_rec 1 11 "$A" L 'LA_c a\q')
   [ "$status" -eq 1 ] && [ -z "$output" ]
 }
 
@@ -251,8 +234,8 @@ _seq() {
   for first in "$A" "$B"; do
     # A writes; B's record of the same second lands before or after it.
     rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq"
-    if [ "$first" = "$A" ]; then win="$A" lose="$B"; _rec 5 2 "$B" L > "$QB_DIR/claim.post.tsv"
-    else win="$B" lose="$A"; echo 1 > "$QB_DIR/seq"; _rec 5 1 "$B" L > "$QB_DIR/claim.pre.tsv"; fi
+    if [ "$first" = "$A" ]; then win="$A" lose="$B"; qf_claim_rec 5 2 "$B" L > "$QB_DIR/claim.post.tsv"
+    else win="$B" lose="$A"; echo 1 > "$QB_DIR/seq"; qf_claim_rec 5 1 "$B" L > "$QB_DIR/claim.pre.tsv"; fi
     run _seq "$A"
     [ "$status" -eq "$([ "$win" = "$A" ] && echo 0 || echo 8)" ] || { echo "first=$first rc=$status $output" >&2; false; }
     local again
@@ -266,7 +249,7 @@ _seq() {
   done
   rm -f "$QB_DIR/events.tsv"
   echo '?' > "$QB_DIR/claim.seq"
-  _rec 5 '?' "$B" L > "$QB_DIR/claim.post.tsv"
+  qf_claim_rec 5 '?' "$B" L > "$QB_DIR/claim.post.tsv"
   run _seq "$A"
   [ "$status" -eq 8 ]
   [ "${lines[0]}" = "CLAIMED ELSEWHERE: $QK_KEY has same-second claims with no known order." ]
@@ -277,7 +260,7 @@ _seq() {
 
 @test "claim sequence, JIRA-shaped: a person's move to In Progress makes no holder (#719)" {
   _jira
-  _rec 1 1 "$P" transitioned '10002 In Progress' > "$QB_DIR/events.tsv"
+  qf_claim_rec 1 1 "$P" transitioned '10002 In Progress' > "$QB_DIR/events.tsv"
   _seq "$A"
   [ "$CLAIM_TOOK" = written ]
   [ "$CLAIM_HOLDER" = "$A" ]
@@ -291,7 +274,7 @@ _reads_then() {
   qf_history approved
   touch "$QB_DIR/transition.silent"
   for (( i = 2; i <= $1; i++ )); do echo "$2" > "$QB_DIR/events.$i.rc"; done
-  _rec 1 11 "$A" L > "$QB_DIR/events.$(( $1 + 1 )).tsv"
+  qf_claim_rec 1 11 "$A" L > "$QB_DIR/events.$(( $1 + 1 )).tsv"
 }
 
 @test "claim_take: verify table (#719)" {
@@ -324,13 +307,13 @@ _reads_then() {
   [ "$(cat "$QB_DIR/events.n")" -eq 7 ]
   # A rival's earlier record: refused on that read.
   _reads_then 2 0
-  { _rec 1 11 "$B" L; _rec 2 12 "$A" L; } > "$QB_DIR/events.3.tsv"
+  { qf_claim_rec 1 11 "$B" L; qf_claim_rec 2 12 "$A" L; } > "$QB_DIR/events.3.tsv"
   run _seq "$A"
   [ "$status" -eq 8 ]
   [ "$(cat "$QB_DIR/events.n")" -eq 3 ]
   # A person's label lands between the guard and the write: no holder, no retry.
   _reads_then 20 0
-  _rec 1 11 "$P" L | tee "$QB_DIR"/events.{2,3,4,5,6,7}.tsv >/dev/null
+  qf_claim_rec 1 11 "$P" L | tee "$QB_DIR"/events.{2,3,4,5,6,7}.tsv >/dev/null
   run _seq "$A"
   [ "$status" -eq 8 ]
   [ "${lines[-3]}" = "CLAIMED ELSEWHERE: $QK_KEY carries the claim label, but no worker this policy lists holds it." ]
@@ -339,10 +322,10 @@ _reads_then() {
 @test "claim_pull_guard: the assignment rule and coverage (#719)" {
   _github
   _kinds() { grep -c '^events --kinds' "$QB_DIR/calls" || true; }
-  _rec 1 11 "$P" assigned "$P" > "$QB_DIR/events.tsv"
+  qf_claim_rec 1 11 "$P" assigned "$P" > "$QB_DIR/events.tsv"
   quarantine_events_forget; claim_pull_guard wid Issue-9
   [ "$(_kinds)" -eq 0 ]
-  _rec 1 11 "$P" assigned "$B" > "$QB_DIR/events.tsv"
+  qf_claim_rec 1 11 "$P" assigned "$B" > "$QB_DIR/events.tsv"
   quarantine_events_forget; run claim_pull_guard wid Issue-9
   [ "$status" -eq 8 ]
   [ "${lines[0]}" = "CLAIMED ELSEWHERE: $QK_KEY is assigned to another worker, github:$B." ]
@@ -359,7 +342,7 @@ _reads_then() {
   [ "$status" -eq 10 ]
   # A held ticket that a person assigns to another worker refuses its holder
   # too, until a person resolves it; a partial coverage proves no assignee.
-  _rec 2 12 "$A" L >> "$QB_DIR/events.tsv"
+  qf_claim_rec 2 12 "$A" L >> "$QB_DIR/events.tsv"
   quarantine_events_forget; run claim_pull_guard wid Issue-9
   [ "$status" -eq 10 ]
   rm "$QB_DIR/kinds.rc"
@@ -382,9 +365,9 @@ _reads_then() {
   done <<< $'0 0\n4 9\n2 9\n78 9\n1 10'
   # Never asked when this worker holds the ticket, or another does.
   : > "$QB_DIR/calls"
-  _rec 1 11 "$A" L > "$QB_DIR/events.tsv"
+  qf_claim_rec 1 11 "$A" L > "$QB_DIR/events.tsv"
   quarantine_events_forget; claim_pull_guard wid Issue-9
-  _rec 1 11 "$B" L > "$QB_DIR/events.tsv"
+  qf_claim_rec 1 11 "$B" L > "$QB_DIR/events.tsv"
   quarantine_events_forget; run claim_pull_guard wid Issue-9
   [ "$status" -eq 8 ]
   run ! grep -q '^state-exists' "$QB_DIR/calls"

@@ -81,28 +81,26 @@ case "${1:-}" in
       [ ! -f "$d/transition.err" ] || cat "$d/transition.err" >&2
       exit "$rc"
     fi
-    # #719: the claim's record goes to the issue's own file when it has one.
-    if [ "${4:-}" = claim ] && [ ! -e "$d/transition.silent" ]; then
-      to="$d/events.tsv"
+    case "${4:-}" in
+      quarantine) rec="LA_q ${QB_LABEL:-devagent:quarantine}" ;;
+      claim) rec="LA_c ${QB_CLAIM:-devagent:claimed}" ;;
+      *) exit 0 ;;
+    esac
+    [ ! -e "$d/transition.silent" ] || exit 0
+    seq=$(( $(_rc seq) + 1 ))
+    echo "$seq" > "$d/seq"
+    clock="2026-11-02T10:00:00Z"
+    [ ! -f "$d/clock" ] || clock="$(tr -d '\r\n' < "$d/clock")"
+    to="$d/events.tsv" pre=/dev/null post=/dev/null
+    if [ "$4" = claim ]; then
+      # #719: the claim's record goes to the issue's own file when it has one.
       [ ! -f "$d/events.for-${3:-}.tsv" ] || to="$d/events.for-$3.tsv"
-      seq=$(( $(_rc seq) + 1 ))
-      echo "$seq" > "$d/seq"
       [ ! -f "$d/claim.seq" ] || seq="$(tr -d '\r\n' < "$d/claim.seq")"
-      clock="2026-11-02T10:00:00Z"
-      [ ! -f "$d/clock" ] || clock="$(tr -d '\r\n' < "$d/clock")"
-      if [ -f "$d/claim.pre.tsv" ]; then cat "$d/claim.pre.tsv" >> "$to"; rm -f "$d/claim.pre.tsv"; fi
-      printf '%s\t%s\t%s\tuser\tlabeled\tLA_c %s\n' "$clock" "$seq" "${QB_WHOAMI:-1001}" \
-        "${QB_CLAIM:-devagent:claimed}" >> "$to"
-      if [ -f "$d/claim.post.tsv" ]; then cat "$d/claim.post.tsv" >> "$to"; rm -f "$d/claim.post.tsv"; fi
+      [ ! -f "$d/claim.pre.tsv" ] || pre="$d/claim.pre.tsv"
+      [ ! -f "$d/claim.post.tsv" ] || post="$d/claim.post.tsv"
     fi
-    if [ "${4:-}" = quarantine ] && [ ! -e "$d/transition.silent" ]; then
-      seq=$(( $(_rc seq) + 1 ))
-      echo "$seq" > "$d/seq"
-      clock="2026-11-02T10:00:00Z"
-      [ ! -f "$d/clock" ] || clock="$(tr -d '\r\n' < "$d/clock")"
-      printf '%s\t%s\t%s\tuser\tlabeled\tLA_q %s\n' "$clock" "$seq" "${QB_WHOAMI:-1001}" \
-        "${QB_LABEL:-devagent:quarantine}" >> "$d/events.tsv"
-    fi ;;
+    { cat "$pre"; printf '%s\t%s\t%s\tuser\tlabeled\t%s\n' "$clock" "$seq" "${QB_WHOAMI:-1001}" "$rec"; cat "$post"; } >> "$to"
+    if [ "$4" = claim ]; then rm -f "$d/claim.pre.tsv" "$d/claim.post.tsv"; fi ;;
   state-exists)
     if [ "${3:-}" = "${QB_CLAIM:-devagent:claimed}" ] && [ -f "$d/label.claim.rc" ]; then exit "$(_rc label.claim.rc)"; fi
     exit "$(_rc label.rc)" ;;

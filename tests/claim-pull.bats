@@ -44,14 +44,6 @@ _pull() {
 # _rc <code> [<leg>]: the last pull's exit.
 _rc() { [ "$status" -eq "$1" ] || { echo "${2:-}: rc=$status, want $1; stderr=$stderr" >&2; return 1; }; }
 
-# _ev <sec> <seq> <actor> <kind> [<detail>]: one bc_rec line on stdout (the
-# stub's own claim is dated 10:00:00). L and U are the claim label's records.
-_ev() {
-  local kind="$4" detail="${5:-LA_c $CLAIM}"
-  case "$kind" in L) kind=labeled ;; U) kind=unlabeled ;; esac
-  printf '2026-11-02T10:00:%02dZ\t%s\t%s\tuser\t%s\t%s\n' "$1" "$2" "$3" "$kind" "$detail"
-}
-
 # _elsewhere <the first line's end>: stderr holds the three lines, byte for byte.
 _elsewhere() {
   local want="CLAIMED ELSEWHERE: ${2:-$KEY} $1
@@ -87,7 +79,7 @@ _reset() {
 @test "pull claim: same-second race, both orders, exactly one worker proceeds and the next pulls agree" {
   qf_policy separate
   # 1001's record comes first; 1003's lands right after it.
-  _ev 0 2 1003 L > "$QB_DIR/claim.post.tsv"
+  qf_claim_rec 0 2 1003 L > "$QB_DIR/claim.post.tsv"
   _pull; _rc 0 "1001 first"
   _pull 1003; _rc 8 "1003 second"
   _elsewhere "is held by github:1001."
@@ -96,7 +88,7 @@ _reset() {
   _pull 1003; _rc 8 "1003 again"
   # 1003's record comes first; 1001 already saw no holder, writes, and loses.
   _reset
-  _ev 0 1 1003 L > "$QB_DIR/claim.pre.tsv"; echo 1 > "$QB_DIR/seq"
+  qf_claim_rec 0 1 1003 L > "$QB_DIR/claim.pre.tsv"; echo 1 > "$QB_DIR/seq"
   _pull; _rc 8 "1001 second"
   _elsewhere "is held by github:1003."
   [ "$(_claims)" -eq 1 ]
@@ -110,7 +102,7 @@ _reset() {
 @test "pull claim: seq ? on a same-second pair exits 8 for both workers" {
   qf_policy separate
   echo '?' > "$QB_DIR/claim.seq"
-  _ev 0 '?' 1003 L > "$QB_DIR/claim.post.tsv"
+  qf_claim_rec 0 '?' 1003 L > "$QB_DIR/claim.post.tsv"
   _pull; _rc 8 1001
   _elsewhere "has same-second claims with no known order."
   _nothing_written
@@ -121,29 +113,24 @@ _reset() {
 @test "pull claim: JIRA-shaped race through pull.sh, both orders" {
   # A plugin copy whose jira.sh answers issue-fields (#900 adds the real one),
   # and the stub as the jira backend behind the seam.
-  local P2="$BATS_TEST_TMPDIR/plugin-jira" jb="$BATS_TEST_TMPDIR/jira-backend"
+  local P2="$BATS_TEST_TMPDIR/plugin-jira"
   local A=5b10ac8d82e05b22cc7d1001 B=5b10ac8d82e05b22cc7d1003 V=5b10ac8d82e05b22cc7d2002 R=5b10ac8d82e05b22cc7d3003
-  mkdir -p "$P2" "$jb"
+  mkdir -p "$P2"
   cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$P2/"
   # shellcheck disable=SC2016  # the copy's text
   printf '#!/usr/bin/env bash\n[ "$1" = issue-fields ] || exit 2\nexec "$(dirname "$0")/github.sh" issue-fields acme/widgets "$3"\n' > "$P2/scripts/issue/jira.sh"
-  cp "$PLUGIN_ROOT/tests/fixtures/quarantine-backend/github.sh" "$jb/jira.sh"
-  export DEVAGENT_ISSUE_BACKEND_DIR="$jb"
   "$PLUGIN_ROOT/scripts/issue/github.sh" events --kinds acme/widgets > "$QB_DIR/kinds.tsv"
   trust_fixture_history | sed "s/3003/$R/; s/2002/$V/" > "$QB_DIR/events.base.tsv"
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.issue_source.backend jira
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.issue_source.repo PROJ
-  trust_fixture_policy "$HOME/.config/devagent/trust" \
-    'scopes = ["jira:corp.atlassian.net/PROJ"]' "worker_identities = [\"jira:$A\", \"jira:$B\"]" \
-    "trusted_approvers = [\"jira:$V\"]" "quarantine = \"$QF_LABEL\"" \
-    'trackers = { jira = { base_url = "https://corp.atlassian.net" } }'
+  qf_jira "$V" "$A" "$B"
   PULL="$P2/scripts/pull.sh"
   _jpull() { run --separate-stderr qf_as_worker "$1" "$PULL" wid origin 9; }
   local first lose
   for first in "$A" "$B"; do
     rm -rf "$QB_DIR/events.tsv" "$QB_DIR/seq" "$BATS_TEST_TMPDIR/w$A" "$BATS_TEST_TMPDIR/w$B"
-    if [ "$first" = "$A" ]; then lose="$B"; _ev 0 2 "$B" L > "$QB_DIR/claim.post.tsv"
-    else lose="$A"; _ev 0 1 "$B" L > "$QB_DIR/claim.pre.tsv"; echo 1 > "$QB_DIR/seq"; fi
+    if [ "$first" = "$A" ]; then lose="$B"; qf_claim_rec 0 2 "$B" L > "$QB_DIR/claim.post.tsv"
+    else lose="$A"; qf_claim_rec 0 1 "$B" L > "$QB_DIR/claim.pre.tsv"; echo 1 > "$QB_DIR/seq"; fi
     _jpull "$A"
     if [ "$first" = "$A" ]; then _rc 0 "A first"; else _rc 8 "A second"; fi
     _jpull "$first"; _rc 0 "$first again"
@@ -158,8 +145,8 @@ _reset() {
   for first in 1001 1003; do
     _reset
     QF_WORKERS='"github:1001"' qf_policy separate
-    if [ "$first" = 1001 ]; then _ev 0 2 1003 L > "$QB_DIR/claim.post.tsv"
-    else _ev 0 1 1003 L > "$QB_DIR/claim.pre.tsv"; echo 1 > "$QB_DIR/seq"; fi
+    if [ "$first" = 1001 ]; then qf_claim_rec 0 2 1003 L > "$QB_DIR/claim.post.tsv"
+    else qf_claim_rec 0 1 1003 L > "$QB_DIR/claim.pre.tsv"; echo 1 > "$QB_DIR/seq"; fi
     _pull
     if [ "$first" = 1001 ]; then _rc 0 "1001 first"
     else _rc 8 "1001 second"; _elsewhere "$UNOWNED"; _nothing_written; fi
@@ -171,7 +158,7 @@ _reset() {
 
 @test "pull claim: a non-holder worker's removal does not reset the holder" {
   qf_policy separate
-  { _ev 1 1 1003 L; _ev 2 2 1001 U; } > "$QB_DIR/events.tsv"
+  { qf_claim_rec 1 1 1003 L; qf_claim_rec 2 2 1001 U; } > "$QB_DIR/events.tsv"
   _pull; _rc 8
   _elsewhere "is held by github:1003."
   [ "$(_claims)" -eq 0 ]
@@ -183,12 +170,12 @@ _reset() {
   while IFS='|' read -r row want; do
     _reset
     case "$row" in
-      held) _ev 1 1 1003 L ;;
-      later) _ev 1 1 4004 L 'LA_r In Review' ;;
-      closed) _ev 1 1 4004 transitioned '? closed' ;;
-      assigned) _ev 1 1 4004 assigned 1003 ;;
-      ambiguous) _ev 1 '?' 1001 L; _ev 1 '?' 1003 L ;;
-      unowned) _ev 1 1 4004 L ;;
+      held) qf_claim_rec 1 1 1003 L ;;
+      later) qf_claim_rec 1 1 4004 L 'LA_r In Review' ;;
+      closed) qf_claim_rec 1 1 4004 transitioned '? closed' ;;
+      assigned) qf_claim_rec 1 1 4004 assigned 1003 ;;
+      ambiguous) qf_claim_rec 1 '?' 1001 L; qf_claim_rec 1 '?' 1003 L ;;
+      unowned) qf_claim_rec 1 1 4004 L ;;
     esac > "$QB_DIR/events.tsv"
     _pull; _rc 8 "$row"
     _elsewhere "$want"
@@ -207,14 +194,14 @@ ROWS
 
 @test "pull claim: assignment to a person does not hold" {
   qf_policy separate
-  _ev 1 1 4004 assigned 4004 > "$QB_DIR/events.tsv"
+  qf_claim_rec 1 1 4004 assigned 4004 > "$QB_DIR/events.tsv"
   _pull; _rc 0
   [ "$(_claims)" -eq 1 ]
 }
 
 @test "pull claim: held by whoami proceeds with no second claim write" {
   qf_policy separate
-  _ev 1 41 1001 L > "$QB_DIR/events.tsv"
+  qf_claim_rec 1 41 1001 L > "$QB_DIR/events.tsv"
   _pull; _rc 0
   run ! grep -q '^transition' "$QB_DIR/calls"
   grep -qF "trust: claim $KEY holder=github:1001 seq=41 kept" "$DEVDOC/Issue-9/checklist.md"
@@ -223,7 +210,7 @@ ROWS
 
 @test "pull claim: the holder in a later stage is not refused" {
   qf_policy separate 'later_stages = ["In Review"]'
-  { _ev 1 41 1001 L; _ev 2 42 4004 L 'LA_r In Review'; } > "$QB_DIR/events.tsv"
+  { qf_claim_rec 1 41 1001 L; qf_claim_rec 2 42 4004 L 'LA_r In Review'; } > "$QB_DIR/events.tsv"
   _pull; _rc 0
   [[ "$stderr" == *"holder=github:1001 seq=41 kept"* ]]
   run ! grep -q '^transition' "$QB_DIR/calls"
@@ -231,7 +218,7 @@ ROWS
 
 @test "pull claim: a held ticket assigned to another worker refuses both" {
   qf_policy separate
-  { _ev 1 41 1001 L; _ev 2 42 4004 assigned 1003; } > "$QB_DIR/events.tsv"
+  { qf_claim_rec 1 41 1001 L; qf_claim_rec 2 42 4004 assigned 1003; } > "$QB_DIR/events.tsv"
   _pull; _rc 8 holder
   _elsewhere "is assigned to another worker, github:1003."
   _nothing_written
@@ -278,7 +265,7 @@ _released_in_work() {
     case "$row" in
       unmapped) TRUST_FIXTURE_NO_CLAIM=1 qf_policy separate ;;
       flake) echo 1 > "$QB_DIR/label.claim.rc" ;;
-      later) _ev 1 41 4004 L 'LA_r In Review' >> "$QB_DIR/events.tsv" ;;
+      later) qf_claim_rec 1 41 4004 L 'LA_r In Review' >> "$QB_DIR/events.tsv" ;;
       write) echo 1 > "$QB_DIR/transition.claim.rc" ;;
       fetch) export GH_STUB_CASE=fail ;;
     esac
@@ -286,7 +273,7 @@ _released_in_work() {
     [ -e "$DEVDOC/Issue-7/QUARANTINE" ] || { echo "$row: marker gone" >&2; false; }
     unset GH_STUB_CASE
     rm -f "$QB_DIR/label.claim.rc" "$QB_DIR/transition.claim.rc"
-    [ "$row" != later ] || _ev 30 77 4004 U 'LA_r In Review' >> "$QB_DIR/events.tsv"
+    [ "$row" != later ] || qf_claim_rec 30 77 4004 U 'LA_r In Review' >> "$QB_DIR/events.tsv"
     qf_policy separate 'later_stages = ["In Review"]'
     run --separate-stderr "$PULL" wid origin 7; _rc 0 "$row, retry"
     [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]

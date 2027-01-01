@@ -318,7 +318,7 @@ _gh_transition_policy() {
   if [ "$TRUST_HOST" = 1 ]; then
     _trust_load_try || { echo "github.sh: transition $stage: policy $TRUST_DIR: $TRUST_LOAD_ERR" >&2; return 1; }
     _need jq
-    label="$("trust_${stage}_label")" || return 1
+    label="$(trust_label "$stage")" || return 1
   fi
   if [ -z "${label:-}" ]; then
     echo "github.sh: transition $stage needs a trust policy with a $stage label" >&2
