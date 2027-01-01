@@ -44,6 +44,8 @@ source "$PLUGIN_ROOT/scripts/lib/staging.sh"
 source "$PLUGIN_ROOT/scripts/lib/sow.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/provenance.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/claim.sh"   # #719: the claim on the tracker
 
 PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 
@@ -186,12 +188,14 @@ _pull_staged() {
       die "no quarantine verdict for ${repo}#${num} (exit $rc); nothing was written" ;;
   esac
   # The sow_hash shape check stays FIRST after the verdict: it dies with
-  # nothing written, so no write (#719's claim below) may come before it.
+  # nothing written, so no write, the claim's included, may come before it.
   sow_hash_check "$issue_dir"
-  # #719's claim write and verify go here, between the verdict and the promote.
+  # #719: claim the ticket and see the claim in its history before issue.md is
+  # written; exits 8 (held elsewhere) or 10 (try later) with nothing written here.
+  claim_take "$project" "$issue_id"
   rc=0
   staging_promote "$issue_dir" || rc=$?
-  [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); nothing was written"
+  [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); the claim stays on the ticket, and pulling again continues from it"
   # #717: screen.md beside issue.md. sow_baseline has not run, so a pull that
   # dies here screens again next time.
   rc=0
@@ -339,6 +343,8 @@ trust_entry_check "pull" "$project" "$source"
     quarantine_guard "pull" "$project" "" slot
   fi
 quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
+  # #719: a ticket another worker holds is refused before the fetch (exit 8).
+  claim_pull_guard "$project" "$issue_id"
   # #963: a held issue is never re-pulled (the fetch would rewrite issue.md
   # and drop its saved context); after the trust and quarantine checks, so
   # their codes win.
@@ -633,6 +639,10 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
       log_append "$issue_dir" "pull" "$screen_line"
       info "$screen_line"
     fi
+    # #719: the claim this pull holds the ticket by.
+    local claim_line="trust: claim $QK_KEY holder=$QK_BACKEND:$CLAIM_HOLDER seq=$CLAIM_SEQ $CLAIM_TOOK"
+    log_append "$issue_dir" "pull" "$claim_line"
+    info "$claim_line"
     # #953 redmr: a body that imitates the comments section is the author's
     # text; say so (spec §9.3).
     if [[ "${STAGE_IMITATES:-0}" == 1 ]]; then
@@ -728,6 +738,10 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # #1155: record the pull on this machine, pinned or not, so launch can find
   # the machine that has the issue; cleanup removes it (state_issue_forget).
   state_add_pulled "$project" "$issue_id"
+  # #719: who holds the claim, for the steps after pull; cleanup removes it too.
+  if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+    state_claim_set "$project" "$issue_id" "$TRUST_WHOAMI"
+  fi
 
   # #247: targeted feedback when this pull set aside a different in-flight issue.
   # The #98 snapshot already preserved it; without this the operator only sees

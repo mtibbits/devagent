@@ -46,6 +46,8 @@
 # Hand-derived (#1388): devdoc-commit-target.bats, the same way (70 s, one file at a time).
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
+# Hand-derived (#719): claim-lib.bats and claim-pull.bats, summed test seconds on that box
+# (8.0 and 92.7 s, one file at a time), times 0.76.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -98,6 +100,8 @@ checklist-test-helpers.bats 1
 checklist-unstuck.bats 2
 checklist.bats 4
 cite-hygiene.bats 1
+claim-lib.bats 7
+claim-pull.bats 71
 claims-check.bats 60
 cleanup-concurrency.bats 5
 cleanup.bats 132

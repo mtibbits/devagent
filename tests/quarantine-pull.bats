@@ -42,7 +42,7 @@ _guard() {
     echo PROCEED' _ "$@"
 }
 
-@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, events, state-exists, events, issue-fields, events, events, comment-records, transition, events" {
+@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, events, state-exists, events, state-exists, issue-fields, events, events, comment-records, transition, events" {
   qf_policy separate 'test_seams = true'
   local st
   st="$(_sha "$STATE")"
@@ -50,7 +50,7 @@ _guard() {
   [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
   [ "$(_sha "$STATE")" = "$st" ]
-  [ "$(_seq)" = "whoami events state-exists events issue-fields events events comment-records transition events " ]
+  [ "$(_seq)" = "whoami events state-exists events state-exists issue-fields events events comment-records transition events " ]
   [ "$(sed -n 2,4p "$DEVDOC/Issue-9/QUARANTINE")" = "key github:github.com/acme/widgets#9
 reason operator
 event 2026-11-02T10:00:00Z 1" ]
@@ -158,7 +158,7 @@ event 2026-11-02T10:00:00Z 1" ]
   rm -f "$QB_DIR/transition.silent"
   run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 1 ]
+  [ "$(grep -c '^transition .* quarantine ' "$QB_DIR/calls")" -eq 1 ]
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
 }
 
@@ -233,7 +233,7 @@ _label_check() {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
-  echo 4 > "$QB_DIR/transition.rc"
+  echo 4 > "$QB_DIR/transition.quarantine.rc"
   _guard
   [ "$status" -eq 11 ]
   # The approver quarantines again and then releases, all before a write lands.
@@ -242,7 +242,7 @@ _label_check() {
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
-  [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 1 ]
+  [ "$(grep -c '^transition .* quarantine ' "$QB_DIR/calls")" -eq 1 ]
 }
 
 @test "pull: a failed re-apply over an unconfirmed release never confirms it (#1048)" {
