@@ -129,9 +129,9 @@ active_resolve_project_try() {
 # dir no configured project has). rc 1 and no output otherwise: no `.git` above
 # $PWD, the nearest one is a directory (an ordinary checkout, which the
 # source_dir path walk already decides), or git refused or failed.
-# The walk spawns nothing, so a call from outside any worktree costs no process.
+# The walk starts no program, so a call from outside any worktree costs its callers' one subshell.
 _active_pwd_worktree_common() {
-  local d="$PWD"
+  local d="${PWD%/}"   # "" at the root: "//.git" would be a network path on Windows
   until [ -e "$d/.git" ]; do
     case "$d" in
       */?*) d="${d%/*}" ;;
@@ -139,7 +139,7 @@ _active_pwd_worktree_common() {
     esac
   done
   [ -f "$d/.git" ] || return 1
-  _active_common_root "$d"
+  _active_common_root "${d:-/}"
 }
 
 # _active_src_has_common <source_dir> <common> (#658)
@@ -160,9 +160,10 @@ _active_src_has_common() {
 # The project the operator is DEMONSTRABLY working in, derived independently of
 # the resolver: the configured project whose source_dir is $PWD or an ancestor
 # of it, or (#658) whose repository the linked worktree around $PWD was made
-# from, at whatever path. The walk is innermost-first and tries the source_dirs
-# before the repository at each level, so a worktree placed inside another
-# project's tree belongs to its own project.
+# from, at whatever path. The walk is innermost-first, so a worktree placed inside
+# another project's tree belongs to its own project. At each level the source_dirs
+# are tried before the repository, so a source_dir that is itself a linked worktree
+# is named as its own project, not as another one that shares its repository.
 # <common> is _active_pwd_worktree_common's answer, which the guard already has;
 # without the argument it is derived here, and an empty one means "no worktree".
 # Identity is `[ a -ef b ]` (device+inode), NEVER string equality —
@@ -634,25 +635,29 @@ _active_origin_is() {
   ( cd "$1" 2>/dev/null && [ "$p" -ef "$3" ] )
 }
 
+# _active_git_env_clear: unsets the inherited git variables (the list worktree_git
+# uses). Call it in a subshell only. An exported GIT_DIR or GIT_COMMON_DIR answers for
+# its own repository, whatever directory git runs in: the scope guard would take one
+# project's worktree for another's, and the tree guard would judge the wrong checkout
+# (#658). _active_git <git args...> is git without them.
+_active_git_env_clear() { unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES; }
+_active_git() ( _active_git_env_clear; "${DEVAGENT_GIT:-git}" "$@" )
+
 # _active_common_root <dir>: canonical (pwd -P) path of <dir>'s repo COMMON dir.
 # --git-common-dir is RELATIVE (".git") from a main worktree and ABSOLUTE from a
 # linked one, so it must be resolved from inside <dir> and then canonicalized
 # (measured on a scratch repo before this was written, #33; re-run in WSL
 # 2026-08-07 — Issue-571's analysis/2026-08-07-probes.txt). Nonzero rc on failure.
 # Two kinds of caller: the tree guard below, and the scope guard above (#658).
-# Inherited git variables are unset (the list worktree_git uses): an exported
-# GIT_DIR or GIT_COMMON_DIR would otherwise answer for its own repository, and the
-# scope guard would take one project's worktree for another's. CDPATH is emptied,
-# not unset: unsetting a caller's `local CDPATH` uncovers the exported value. Only
-# this function's read is scrubbed; active_guard_tree's --show-toplevel and origin
-# reads are not.
+# CDPATH is emptied, not unset: unsetting a caller's `local CDPATH` uncovers the
+# exported value.
 _active_common_root() {
   # The common-dir is captured and tested non-empty BEFORE the cd: bash's
   # `cd ""` succeeds in place, so piping an empty rev-parse result straight
   # into cd silently yields the INPUT dir instead of failing — which routed
   # a not-a-repo tree past the warn branch into the clone clause's silent
   # fail-open (caught by the warn-branch test on its first WSL run).
-  ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
+  ( _active_git_env_clear
     CDPATH=""
     cd "$1" 2>/dev/null || exit 1
     _c="$("${DEVAGENT_GIT:-git}" rev-parse --git-common-dir 2>/dev/null)" || exit 1
@@ -662,7 +667,7 @@ _active_common_root() {
 }
 
 active_guard_tree() {
-  local label="${1:-devagent}" git="${DEVAGENT_GIT:-git}"
+  local label="${1:-devagent}"
   # Guard-before-resolve is programmer error, not a topology blind spot: an
   # unset ACTIVE_TREE_DIR must DIE, never silently no-op — a future caller
   # (e.g. the recorded commit/ship migration) that forgets the resolve call
@@ -675,7 +680,7 @@ active_guard_tree() {
     *)             return 0 ;;
   esac
   local top c_cwd c_tree o_cwd o_tree u_cwd u_tree why remedy
-  top="$("$git" rev-parse --show-toplevel 2>/dev/null || true)"
+  top="$(_active_git rev-parse --show-toplevel 2>/dev/null || true)"
   [ -n "$top" ] || return 0
   # identity by device+inode, NEVER string equality: `pwd` yields /c/src/...
   # where git yields C:/src/... (the #553 correction, active_context_project).
@@ -693,8 +698,8 @@ active_guard_tree() {
     # Clause 2 — separate clone of the same project (2a then 2b, per the contract
     # above). In the URL leg, empty on either side means "cannot decide" and
     # PROCEEDS: the documented fail-open.
-    o_cwd="$("$git" -C "$top" remote get-url origin 2>/dev/null || true)"
-    o_tree="$("$git" -C "$ACTIVE_TREE_DIR" remote get-url origin 2>/dev/null || true)"
+    o_cwd="$(_active_git -C "$top" remote get-url origin 2>/dev/null || true)"
+    o_tree="$(_active_git -C "$ACTIVE_TREE_DIR" remote get-url origin 2>/dev/null || true)"
     if _active_origin_is "$top" "$o_cwd" "$ACTIVE_TREE_DIR"; then
       why="a separate clone of the same project (its origin '$o_cwd' is the tree it would measure)"
     elif _active_origin_is "$ACTIVE_TREE_DIR" "$o_tree" "$top"; then

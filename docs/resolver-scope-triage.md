@@ -96,6 +96,12 @@ What the worktree test cannot decide:
   any other resolved project is refused in the name of the first in config order.
   Nothing detects such a config; the fast path's header says to drop the test if
   one ever exists.
+- **Nested `source_dir`s, seen from a worktree.** With one project at a repository's
+  root and another in a subdirectory of it, a linked worktree belongs to the root's
+  project: the same subdirectory in the worktree is refused when the inner project is
+  the resolved one. In the main checkout it is allowed. And a `source_dir` that is a
+  subdirectory of another project's linked worktree passes silently for that other
+  project. No configured projects nest today.
 - **Still warned and allowed:** a worktree whose git cannot answer (its main
   repository is gone, a `safe.directory` refusal, no git); a worktree of a
   repository no project configures; a worktree of a project whose `source_dir` is a

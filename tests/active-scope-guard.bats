@@ -606,6 +606,10 @@ _warned_once() {
   # so a refusal naming projC would be right. See docs/resolver-scope-triage.md.
   _guard_from "$DEVAGENT_TMP/src/projC" "$TEST_PROJECT" env
   _silent
+  # a source_dir is tried before the repository at the same level, so the refusal
+  # names projC, not the first project in config order that shares the repository
+  _guard_from "$DEVAGENT_TMP/src/projC" projB env
+  _died_naming projC
 }
 
 @test "common root: an exported CDPATH does not add a line to the answer (#658)" {
