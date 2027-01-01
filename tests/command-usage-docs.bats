@@ -1178,3 +1178,26 @@ _mta_ci() { sed -n '/^## Requires green CI/,/^## If the permission gate/p' "$C/m
   [ "$(grep -cE '^- \*\*(Changed|Fixed): .*\(#1086\)\.\*\*' <<< "$cl")" -eq 3 ]
   grep -E '^- \*\*Changed: .*\(#1086\)\.\*\*' <<< "$cl" | grep -qF '`ci-hold` ('"$code)"
 }
+
+# --- #928: crrf's follow-up mode ----------------------------------------------
+@test "#928 the spec states crrf-run.sh's forms, lines, results and exits, and where the mode stands" {
+  local src="$REPO/scripts/capture/crrf-run.sh" spec="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md"
+  local s65 s76 w n=0
+  s65="$(sed -n '/^### 6\.5 /,/^## 7\./p' "$spec" | _flat)"
+  s76="$(sed -n '/^### 7\.6 /,/^## 8\. /p' "$spec" | _flat)"
+  for w in $(sed -nE 's/^# {3}(crrf-run\.sh <project> ([a-z]+) --capture <slug>)$/\2/p' "$src"); do
+    grep -qF "crrf-run.sh <project> $w --capture <slug>" <<< "$s65" || { echo "form $w" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 3 ]
+  for w in $(sed -nE 's/^# {3}([a-z]+=) .*/\1/p' "$src" | sort -u); do
+    grep -qF "\`$w\`" <<< "$s65" || { echo "line $w" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 20 ]
+  for w in 0 2 3 5 6 9; do grep -qE "\`$w\`" <<< "$s65" || { echo "exit $w" >&2; return 1; }; done
+  grep -qF '**Follow-ups (#928, operator ruling of 2026-11-08).**' <<< "$s76"
+  grep -qF '[grant: crrf +1]' <<< "$s76"
+  [ "$(grep -cF '(#928).**' <<< "$(changelog_text "$REPO")")" -eq 1 ]
+  grep -qF '`/devagent:crrf --follow-up <slug>' "$spec"
+}

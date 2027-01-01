@@ -195,7 +195,7 @@ All commands live under the `/devagent:` namespace.
 | `redissue` | Run the issue red-team prompt against a capture draft |
 | `scaffold` | Bin an epic capture into child issue drafts |
 | `file` | File a capture draft as a tracker issue (origin or fork) |
-| `crrf` | Autonomous capture → red-team → revise → file for one discussed topic |
+| `crrf` | Autonomous capture → red-team → revise → file for one discussed topic; with `--follow-up <slug>`, red-team → revise → file for one recorded draft, with at most three red-team runs |
 | `reap` | Harvest follow-up candidates from completed work into a capture draft |
 
 ### WBS & reporting

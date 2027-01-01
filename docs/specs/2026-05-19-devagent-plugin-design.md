@@ -162,7 +162,8 @@ devAgent/
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
 │   │                        #     denylist-status, denylist-paths (§9.1 "Leak gate"))
 │   ├── capture/             # capture.sh, reap.sh, file.sh, stamp-review.sh (#968); deps.sh — #1105
-│   │                        #   `check --slug <slug>`: file.sh's block check without the filing, for the capture skill and the red-team
+│   │                        #   `check --slug <slug>`: file.sh's block check without the filing, for the capture skill and the red-team;
+│   │                        #   crrf-run.sh — #928 what crrf's follow-up mode reads from disk, its run count and its one filing call (§6.5)
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
@@ -1152,6 +1153,7 @@ Captures/2026-05-19-corn-planting/
 ├── draft.md                             # the captured issue or epic
 ├── redteam.md                           # populated by /devagent:redissue; its Reviewed-sha256: line by stamp-review.sh (#968)
 ├── .review-hash                         # #968: from a redissue run's start to its stamp (a filing removes a leftover): the hashes of the draft and of the redteam.md found there
+├── revisions/r<N>/redteam.md            # the report of red-team run N: crrf's copies, in its follow-up mode made by crrf-run.sh alone (#928)
 ├── gate.log                             # #968: the leak gate's verdicts, and each --yes override, one line each, per filing run
 ├── filed.toml                           # populated by /devagent:file: issue_num, url; [blocked_by]: one `"<N>" = "<state>"` line per native link (#1390)
 ├── tiers.toml                           # #1101 model-tier proposal (thinking/checking); /devagent:file labels departures
@@ -2416,6 +2418,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968); on every tier it checks the draft's Dependencies block, and from Standard up each `Blocked by` entry on its tracker (#1105) |
 | `/devagent:file <capture-slug> [origin\|fork]`, `/devagent:file --links-only <capture-slug>` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), whose Dependencies block cannot be filed (#1105, §6.5), or that the leak gate holds (#968, §6.5) |
 | `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
+| `/devagent:crrf --follow-up <slug> [--id <item id>] [--no-drop] [topic hint]` | alias | The follow-up mode (#928, §7.6): takes one recorded draft through red-team, revise and file with no prompt, or holds it with one question. `capture/crrf-run.sh` decides from disk what comes next (§6.5) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
 ### 6.3 Family B — Workflow (22 mandatory steps + the optional research, spike, and mergetoall steps)
@@ -2820,6 +2823,34 @@ says nothing the gate has not read.
 
 An edit made to `draft.md` between the checks and the `create` call is not seen
 (accepted).
+
+**The follow-up mode's script (#928).** `/devagent:crrf --follow-up <slug>` keeps
+no count and no decision in a session: one script reads them from the capture's
+directory. Its forms are
+
+    crrf-run.sh <project> status --capture <slug>
+    crrf-run.sh <project> save --capture <slug>
+    crrf-run.sh <project> file --capture <slug>
+
+`status` writes nothing and makes no trust entry check. It prints, always all and
+in this order, `dir=`, `runs=`, `allowed=`, `verdict=`, `reviewed=`, `answer=`,
+`settled=`, `target=`, `number=`, `record=`, `cause=`, `case=`, `state=` (`filed`,
+`dropped`, `held` or `due`, for a caller) and `next=`, the mode's next act. The
+table that gives `next=` and `case=` is the script's header, its one home. `save`
+copies a finished, stamped report to the next `revisions/r<N>/redteam.md` and
+prints `r<N>`; called again it writes nothing, and it counts a report only when
+`next=` is `save`: not past `allowed=`, and not while a question waits. `file` works `next=` out again,
+marks the newest answer as acted on, calls `file.sh` once and never with `--yes`,
+and prints `result=` (`filed`, `refused`, or `unknown` when the issue may exist),
+`number=`, `exit=` (`file.sh`'s) and `causes=` (the leak gate's). It sets the
+backend, the repo and the `push_mr` gate from the project's config, not from what the
+session exports (`DEVAGENT_ISSUE_BACKEND_DIR` and `DEVAGENT_JIRA_PROJECT_KEY` still
+count, as for `file.sh`); a trust policy's own `file` gate still decides under a policy.
+
+Exits: `0` done, for `file` filed; `2` usage; `3` something that decides cannot be
+read, or a write failed, with the reason on stderr and nothing on stdout; `5`
+`save` with no run to count now, `file` when the draft is not to be filed now; `6`
+`file` did not file; `9` and `10` the trust entry check of `save` and `file`.
 
 **Retrying links (#1390).** `file.sh --links-only --slug <slug> [--yes]` writes
 the links that `filed.toml` holds as `pending` or `failed`, in this order: usage
@@ -4562,13 +4593,16 @@ or network call. The guard is tri-state:
   class: an inherited `DEVAGENT_ACTIVE_PROJECT` is contamination, not an
   assertion (#458), and is guarded exactly like the pointer.
 - `$PWD` inside the RESOLVED project's `source_dir` (identity by `-ef`, never
-  string comparison — drive-form and case differences are real, #553) →
-  allow silently.
-- `$PWD` demonstrably inside a DIFFERENT configured project → **die**, naming
+  string comparison — drive-form and case differences are real, #553), or in a
+  linked git worktree of its repository, at any path (#658: one `git rev-parse
+  --git-common-dir`, before any project enumeration) → allow silently.
+- `$PWD` demonstrably inside a DIFFERENT configured project, or in a linked
+  worktree of its repository → **die**, naming
   both projects, both active issues, the resolution source, and the literal
   `SCOPE MISMATCH` tag.
-- Undecidable (`$PWD` under no configured `source_dir`, or the project
-  enumeration itself failed — the two causes are distinguished) → allow with
+- Undecidable (`$PWD` under no configured `source_dir` and in no worktree git can
+  tie to one, or the project enumeration itself failed — the two causes are
+  distinguished; the worktree blind spots are in the triage doc) → allow with
   ONE stderr warning that names the resolved project and its resolution
   source; that warning is a contract, not diagnostics. (Since #664, a config
   `get-each` cannot frame, such as a project name holding a TAB, adds one
@@ -5787,6 +5821,21 @@ or scope change, one that overturns the approach, and a redmr finding the
 checker tagged `[UNCLASSIFIED]` are asked about at once, never fixed or classed
 silently. The loop, its questions and their answers are
 `docs/fix-recheck-rounds.md`.
+
+**Follow-ups (#928, operator ruling of 2026-11-08).** A follow-up that a step or a
+harvest recorded as a capture draft is filed without asking: the ruling counts as
+the invocation of `/devagent:crrf` for that draft. The draft gets at most three
+red-team runs plus the operator's grants, and only the very text that the last
+run gave `Verdict: ship` is filed, to the project's own tracker. Where forks come
+first (`fork_first`, `fork_only`, with a code host that is not `local`) that is the
+fork's tracker or none, never upstream (ruling of 2026-12-31). The limit is one question about the draft,
+`hold.sh --capture`, asked when no run is left and when only the operator can
+settle what stands in the way; an answer can grant one more run
+(`[grant: crrf +1]`). A denylist cause keeps its own question
+(§6.5). The issue that the follow-up came from is never held for it. The mode, its
+questions and what each answer does are in `commands/crrf.md`; what it reads is
+`scripts/capture/crrf-run.sh` (§6.5). No step calls the mode yet: the ledger is
+#1474, the steps are #1475.
 
 ## 8. Permission gates
 

@@ -79,6 +79,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [pothole-pages]="reader; reads issue.md and imPlan.md and writes only under <devagent home>/state or --dir (#1358)"
   [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"
   [capture/file]="captures, not issue dirs"
+  [capture/crrf-run]="captures, not issue dirs"
   [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there) and, with --due, the [efficiency_closed_here] table of the project's state file; no issue dir (#1168, #1169)"
   [curate-potholes]="writes only <devdoc>/PotholeCurations/ and the private pothole layer, never an issue dir (#1360)"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"

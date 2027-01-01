@@ -49,10 +49,16 @@
 # file at a time), times 0.76.
 # Hand-derived (#1360): curate-potholes.bats and promote-potholes-rails.bats, summed test seconds
 # on that box (52.9 and 5.5 s), times 0.76, rounded up.
+# Hand-derived (#928): crrf-run.bats and crrf-followup.bats, summed test seconds on that box (83 s and
+# 89 s, a loaded run divided by 1.45), times 0.76.
+# Hand-derived (#658): active-scope-guard gained 12 tests and scope-mismatch-regression 2,
+# 90% and 27% of each file's test seconds on the maintainer's box, so 5 and 38 became
+# 10 and 49. The file scope-guard-bench runs six legs where it ran four, 39% more test
+# seconds, so 2 became 3.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
-active-scope-guard.bats 5
+active-scope-guard.bats 10
 actuals.bats 11
 actualwork-followup-convergence.bats 1
 agents.bats 5
@@ -119,6 +125,8 @@ config-reads-bench.bats 5
 config-reads-equiv.bats 18
 config.bats 8
 conn-diag.bats 1
+crrf-followup.bats 68
+crrf-run.bats 63
 crrf.bats 1
 curate-potholes.bats 41
 depends-check.bats 11
@@ -297,8 +305,8 @@ revise.bats 24
 revision_cycle.bats 3
 revision_lib.bats 1
 run-suite.bats 39
-scope-guard-bench.bats 2
-scope-mismatch-regression.bats 38
+scope-guard-bench.bats 3
+scope-mismatch-regression.bats 49
 screen-cli.bats 3
 screen-lib.bats 9
 screen-live.bats 1

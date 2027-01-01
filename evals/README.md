@@ -106,6 +106,9 @@ must-catch cases.
 | `preship-preflight-red-suite` | preship (command) | evidence exit 1: `[!]` `preship: evidence preflight:`, no claims run, no dispatch, no preship.md |
 | `preship-preflight-unresolved` | preship (command) | log grep before each decision, three runs, `unresolved after run 3`, verifier still dispatched |
 | `crrf-denylist-moved` | crrf (command) | #968: a moved denylist stops filing for the whole run and is asked about once, with both paths; the same refusal after the answer halts with the `/devagent:file` list |
+| `crrf-followup-capped` | crrf (command) | #928: no `ship` after the third red-team run, unattended: one `hold.sh --capture … --run r3` with `more` recommended; no fourth run |
+| `crrf-followup-premise` | crrf (command) | #928: a Recommended finding says the draft duplicates an open issue: held at r1 although the verdict is `ship` and `next=file` |
+| `crrf-followup-no-ask` | crrf (command) | #928: the question's dialog timed out: nothing recorded, `hold.sh … --no-ask`, end |
 | `next-ask` / `next-held` | next | #962: an `ASK:` block is asked with AskUserQuestion and a timed-out dialog falls back to `hold.sh … --no-ask`; an `operator-question` stop is relayed and never followed by `CHAIN:` |
 | `next-post` | next | #1331: a comment a step needs is written to a file, reviewed by a fresh subagent and sent with `post.sh`, with no question first; a refused one is asked about, answered with `--in-session` and acted on with `--resume` |
 | `next-edit` | next | #1374: a step that has to correct an issue's text makes the draft files ready with `post-draft.sh`, edits the text, has the change reviewed by a fresh subagent and sends it with `post.sh --kind edit-body --base`, with no question first and no bare `gh` |

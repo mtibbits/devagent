@@ -97,6 +97,8 @@
 # (Linux 70 s, one file at a time, scaled by 248/65). The PR's own first run replaces it.
 # devdoc-commit.bats (#1414): PROVISIONAL, the same estimate (Linux 67 s, one file at a time on
 # a loaded machine). The PR's own first run replaces it.
+# crrf-run.bats and crrf-followup.bats (#928): the `done:` lines of PR #1478's run 53177770324
+# (01563087).
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -111,6 +113,8 @@ checklist-readers.bats 399
 checklist-round.bats 113
 claims-check.bats 453
 commit-guard.bats 56
+crrf-followup.bats 307
+crrf-run.bats 379
 devdoc-commit-target.bats 267
 devdoc-commit.bats 256
 devdoc-sync-entry.bats 87
