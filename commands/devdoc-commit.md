@@ -46,6 +46,8 @@ run in a terminal instead.
 
 With no choice among the last four options, `--slash` makes this call a listing. In a
 session marked as unattended it makes it an `--unattended` run, which commits.
+`--unattended`, `--item` and `--hold` from the operator act on this call, with no listing
+before it: `--hold` commits every other quiet item at once.
 
 Relay the report as it is. Then stop if its first line does not say `listing`, or if the
 operator gave `--list`.
@@ -77,6 +79,10 @@ Leave out `--hold` when you hold nothing back. Relay the report and say why you 
 each item. When the call fails because a held-back name matches no changed item, the
 devDoc changed meanwhile and nothing was committed: list again, once.
 
+An item you would hold back may be printed with a `?` in its name, and then perhaps
+cannot be named (below). If so, do not make this call without its `--hold`, which would
+commit it: commit nothing, and tell the operator which item it is.
+
 Then name what is left that only naming would commit: items that are not quiet, are too
 large, or were flagged for a key or a deletion. Use `--item` only for an item the operator
 names in this conversation, never on your own judgment.
@@ -102,3 +108,7 @@ The script needs no Claude session. Give the scheduler this line, with the plugi
 path in it:
 
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/devdoc-commit.sh" --here --unattended
+
+The path of an installed plugin ends in its version. After each upgrade, put the new path
+in the scheduled line: until then the job runs the old version, and it fails once that
+version's folder is removed.

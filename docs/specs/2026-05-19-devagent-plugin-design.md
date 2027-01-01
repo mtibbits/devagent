@@ -1003,8 +1003,12 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   `local`. The first `:` ends the machine. `--item` is refused in a session marked
   as unattended. The page passes `--slash` on its first call, which the usage
   leaves out: with none of the four it means `--list`, or in a marked session
-  `--unattended`, so that the script decides which. Everything that can be refused
-  is refused before the script above starts, so a refused run has committed
+  `--unattended`, so that the script decides which. With one of the four it changes
+  nothing, so an operator's own `--hold` or `--item` commits with no listing first.
+
+  Bad options, another machine's name and bad config values are refused before the
+  script above starts. That script refuses a missing config, and a `--hold` name that
+  matches no changed item, before its first commit. So a refused run has committed
   nothing.
 
   The report has one line per record, printed as the record arrives, under this
@@ -1013,7 +1017,8 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   and `in flight`. The last line is the result with its counts, or the reason of a
   failed run, and the exit status is the result's. Only an `end` or a `failed`
   record proves how a run ended: without one the run is `failed`, with a note, for
-  a commit run, that some items may have been committed. That each line is out
+  a commit run, that some items may have been committed. An interrupt, a
+  termination or a hangup ends a run that way too. That each line is out
   before the next commit starts is not enforced: the script above does not wait
   for its reader.
 
@@ -2565,7 +2570,7 @@ omits.
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:launch <project> <issue> [<host>]` | Start one background session for the issue on the one machine whose state has it (every machine is asked first, read-only; refused when two or more have it, or none does, #1155) or on the named machine (refused when another machine has it), pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
-| `/devagent:devdoc-commit [--here] [--quiet <minutes>] [--time-limit <seconds>] [--unattended \| --list \| --item <machine>:<item>... \| --hold <machine>:<item>...]` | Commit the devDoc items nobody is editing, on this machine, one commit each (§3.3, "Quiet items"). With the operator present it lists first, then commits the quiet ones, and Claude may hold one back, saying why; `--unattended` asks nothing. Never pushes (#1414) |
+| `/devagent:devdoc-commit [--here] [--quiet <minutes>] [--time-limit <seconds>] [--unattended \| --list \| --item <machine>:<item>... \| --hold <machine>:<item>...]` | Commit the devDoc items nobody is editing, on this machine, one commit each (§3.3, "Quiet items"). With the operator present and none of the last four options it lists first, then commits the quiet ones, and Claude may hold one back, saying why; `--unattended` asks nothing. Never pushes (#1414) |
 | `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues; refused (`quarantine-refused`) while the active issue it would displace is quarantined (#1280) |

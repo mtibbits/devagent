@@ -235,20 +235,33 @@ SH
 }
 
 @test "#1414 a run stopped by a signal ends failed" {
-    local pid rc=0
+    local pid rc sig
     if _git_bash; then skip "a signal sent to a waiting shell is not relied on under Git Bash"; fi
     _put a/Issue-1/plan.md '2 hours'
     printf '#!/bin/sh\ntouch "%s"; sleep 5\n' "$DEVAGENT_TMP/in" > "$R/.git/hooks/pre-commit"
     chmod +x "$R/.git/hooks/pre-commit"
-    # Its own session, as a terminal or a scheduler gives it: the signal reaches all of it.
-    python3 -c 'import os, sys; os.setsid(); os.execvp("bash", ["bash"] + sys.argv[1:])' "$S" \
-        > "$DEVAGENT_TMP/report" 2>/dev/null 3>&- &
-    pid=$!
-    wait_for test -e "$DEVAGENT_TMP/in"
-    kill -TERM -- "-$pid"
-    wait "$pid" || rc=$?
-    [ "$rc" -eq 1 ] || { echo "status $rc"; cat "$DEVAGENT_TMP/report"; return 1; }
-    [[ "$(tail -n 1 "$DEVAGENT_TMP/report")" == '  failed: '*'some items may have been committed' ]]
+    for sig in TERM HUP; do       # HUP: the terminal or the ssh session went away
+        rm -f "$DEVAGENT_TMP/in"; rc=0
+        # Its own session, as a terminal or a scheduler gives it: the signal reaches all of
+        # it. HUP is set back first, since a suite run under nohup hands it down as ignored.
+        python3 -c 'import os, signal, sys; os.setsid(); signal.signal(signal.SIGHUP, signal.SIG_DFL); os.execvp("bash", ["bash"] + sys.argv[1:])' "$S" \
+            > "$DEVAGENT_TMP/report" 2>/dev/null 3>&- &
+        pid=$!
+        wait_for test -e "$DEVAGENT_TMP/in"
+        kill "-$sig" -- "-$pid"
+        wait "$pid" || rc=$?
+        [ "$rc" -eq 1 ] || { echo "$sig: status $rc"; cat "$DEVAGENT_TMP/report"; return 1; }
+        [[ "$(tail -n 1 "$DEVAGENT_TMP/report")" == '  failed: '*'some items may have been committed' ]] \
+            || { echo "$sig:"; cat "$DEVAGENT_TMP/report"; return 1; }
+    done
+}
+
+@test "#1414 an exported CDPATH does not stop a run started by a relative path" {
+    cd "$DEVAGENT_ROOT"
+    S=scripts/devdoc-commit.sh
+    export CDPATH=.
+    _run --list
+    _is 0 'devdoc-commit listing (quiet for 90 min)' '  done: nothing to commit'
 }
 
 @test "#1414 a report nobody can read ends with status 1" {

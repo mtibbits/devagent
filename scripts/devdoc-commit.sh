@@ -15,10 +15,12 @@
 # later version can contact others (#1413).
 #
 # Exit status: 0 done, 3 incomplete, 1 failed. The last line of stdout says the same.
-# Everything that can be refused is refused before the target starts, so a refused run has
-# committed nothing.
+# Bad options, another machine's name and bad config values are refused before the target
+# starts. The target refuses a missing config, and a --hold name that matches no changed
+# item, before its first commit. So a refused run has committed nothing.
 set -uo pipefail
 exec </dev/null                 # no question is asked, and stdin may be closed
+unset CDPATH                    # with it, cd prints the folder it went to
 trap 'exit 1' PIPE              # a reader that went away: status 1, not death by signal
 
 readonly QUIET_MINUTES=90 LIMIT_SECONDS=300
@@ -133,7 +135,7 @@ mode=commit may="; some items may have been committed"
 [[ "$choice" != --list ]] || mode=list may=""
 # A signal to the whole run ends the target. The report then still gets its last line, so
 # this shell must outlive it. Not set earlier: until here a Ctrl-C just ends the run.
-trap : INT TERM
+trap : INT TERM HUP
 bash "$PLUGIN_ROOT/scripts/devdoc-commit-target.sh" v1 "$mode" "${quiet:-$QUIET_MINUTES}" "$limit" \
     ${targs[@]+"${targs[@]}"} \
   | python3 -I "$REPORT" records "$mode" "$machine"

@@ -811,9 +811,10 @@ tracker.
   one commit each. It leaves the rest as they are, reports each item with every
   reason it is held, and never pushes. {refines: SR-4}
 - FR-156: `/devagent:devdoc-commit` commits those items on this machine. With the
-  operator present it lists every item first; unattended it asks nothing and
-  commits only what nobody is editing. It reports each item, and ends done,
-  incomplete or failed with an exit status for each. {refines: SR-4}
+  operator present it lists every item first, unless the operator already names
+  what to commit or to hold back; unattended it asks nothing and commits only
+  what nobody is editing. It reports each item, and ends done, incomplete or
+  failed with an exit status for each. {refines: SR-4}
 
 ### Gates, trust and unattended callers
 

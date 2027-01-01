@@ -129,10 +129,11 @@ def records(mode, machine):
 
 
 def main(argv):
-    # A Ctrl-C reaches the whole pipeline. The script that commits ends on it, and this
-    # program then still has to say so.
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    # A Ctrl-C or a hangup reaches the whole pipeline. The script that commits ends on it,
+    # and this program then still has to say so. Windows has no SIGHUP.
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
     _rules._hosts.utf8_streams()
     if argv[0] == "refused":
         text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
