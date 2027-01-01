@@ -172,7 +172,7 @@ EOF
     [ -z "$(compgen -G "$OUT/*" || true)" ]
 }
 
-@test "start says when the draft could not be applied as things stand" {
+@test "start says when commit_devdoc is off, so the draft cannot be applied yet" {
     layer
     draft
     [[ "$output" != *commit_devdoc* ]]
@@ -399,7 +399,7 @@ EOF
         '' '## Odd [x]' '- theta: one; two (Issue-33; Issue-34).' >> "$PROJ_REG"
     devdoc_commit more
     draft
-    local A B G D T odd="stands under '## Odd [x]', and no dropped line can name a section that holds ']'; rename it in the layer first"
+    local A B G D T odd="stands under '## Odd [x]', and no dropped line can name a section that holds ']'; keep this lesson, or ask the operator to rename the heading in the layer and then start a new draft"
     A="$(eid 'alpha: check')" B="$(eid 'alpha again')" G="$(eid 'gamma:')" D="$(eid 'delta:')" T="$(eid 'theta:')"
     each_refused 22 'stopped: s;;' '' <<EOF
 ## 1 drop;;entry: $D;;reason: r;;## 2 drop;;entry: $D;;reason: r@proposal 2: $D is already in proposal 1
@@ -739,6 +739,9 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     # a project of another machine is not judged by this one's paths
     mv "$LAW" "$LAW.away"
     apply; applied
+    [[ "$output" == *"project lawFirm is not on this machine, and its pothole layers cannot be looked up: an operation staged there was not looked for"* ]]
+    [[ "$output" != *"must be an ABSOLUTE path"* ]]
+    [[ "$output" != *"lookup failed"* ]]
 }
 
 @test "an issue folder that cannot be entered stops the apply" {

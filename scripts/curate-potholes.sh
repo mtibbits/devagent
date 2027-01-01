@@ -355,7 +355,7 @@ _reason_rules() {
 # _recordable <place> — its section can stand in a dropped line, "- [<section>] ...".
 _recordable() {
     [[ "${E_SEC[$1]}" == *"]"* ]] || return 0
-    _bad "E$1.${E_BYTES[$1]} stands under '## ${E_SEC[$1]}', and no dropped line can name a section that holds ']'; rename it in the layer first"
+    _bad "E$1.${E_BYTES[$1]} stands under '## ${E_SEC[$1]}', and no dropped line can name a section that holds ']'; keep this lesson, or ask the operator to rename the heading in the layer and then start a new draft"
     return 1
 }
 # _gone_line <place> <words> <why> <tokens> — the line a dropped lesson leaves (D6).
@@ -613,9 +613,13 @@ _no_staged_ops() {
     while IFS= read -r pr; do
         pr="${pr%$'\r'}"; [ -n "$pr" ] || continue
         dd="$(project_devdoc_dir "$pr")" || die "cannot look up the devDoc of project $pr; repair [project.$pr] devdoc_dir in config.toml"
-        paths="$(potholes_workflow_path "$pr" && potholes_project_path "$pr")" \
-            || { [ -d "$dd" ] || continue                    # a project of another machine
-                 die "cannot look up the pothole layers of project $pr; repair potholes and potholes_workflow under [project.$pr.paths] or [paths] in config.toml"; }
+        if [ -d "$dd" ]; then
+            paths="$(potholes_workflow_path "$pr" && potholes_project_path "$pr")" \
+                || die "cannot look up the pothole layers of project $pr; repair potholes and potholes_workflow under [project.$pr.paths] or [paths] in config.toml"
+        else                                                 # a project of another machine
+            paths="$(potholes_workflow_path "$pr" 2>/dev/null && potholes_project_path "$pr" 2>/dev/null)" \
+                || { warn "project $pr is not on this machine, and its pothole layers cannot be looked up: an operation staged there was not looked for"; continue; }
+        fi
         for ly in workflow project; do
             if [ "$ly" = workflow ]; then f="${paths%%$'\n'*}"; else f="${paths#*$'\n'}"; fi
             [ -n "$f" ] && [ "$f" -ef "$LAYER_FILE" ] || continue
