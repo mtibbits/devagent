@@ -17,6 +17,8 @@
 #   - scripts/lib/template_resolve.sh  (the canonical §12 resolver)
 #   - scripts/lib/artifact.sh          (the other full §12 resolver, artifact_resolve_or)
 #   - scripts/lib/checklist.sh         (no-project plugin-default checklist fallback, :25)
+#   - scripts/lib/devdoc_commit.py     (its REGISTER line only: the devDoc register as an
+#                                       item to commit, #1388; it looks up no template)
 # init.sh's `templates/config.toml.skel` is non-.md and excluded by the `.md` anchor.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
@@ -26,7 +28,7 @@ REPO="${BATS_TEST_DIRNAME}/.."
 # The one shared FLAG regex + allowlist filter, so the HEAD-green test and the
 # planted-violation self-test exercise the SAME logic.
 FLAG_RE='templates/[^"]*\.md"'
-ALLOWLIST_RE='/(template_resolve|potholes|artifact|checklist)\.sh:'   # potholes.sh (#611) is resolver code beside template_resolve.sh
+ALLOWLIST_RE='/(template_resolve|potholes|artifact|checklist)\.sh:|/devdoc_commit\.py:[0-9]+:REGISTER = '   # potholes.sh (#611) is resolver code beside template_resolve.sh
 
 @test "no templates/<key>.md concatenation outside the resolver/fallback allowlist (#425)" {
   run grep -rnE "$FLAG_RE" "$REPO/scripts" "$REPO/libexec"   # #932: libexec is a code root too

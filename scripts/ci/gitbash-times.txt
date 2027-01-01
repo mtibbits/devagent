@@ -93,6 +93,8 @@
 # 19s; divided by 2.65 as watchdog-fire.bats's row is, and rounded up; its #1360 case is added
 # as an estimate on #1244's rule (Linux 1.4 s, scaled by 248/65). The PR's own first run
 # replaces it.
+# devdoc-commit-target.bats (#1388): PROVISIONAL, an estimate on the lib_answer.bats rule
+# (Linux 70 s, one file at a time, scaled by 248/65). The PR's own first run replaces it.
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -107,6 +109,7 @@ checklist-readers.bats 399
 checklist-round.bats 113
 claims-check.bats 453
 commit-guard.bats 56
+devdoc-commit-target.bats 267
 devdoc-sync-entry.bats 87
 devdoc-sync.bats 324
 evidence-stamp.bats 302
