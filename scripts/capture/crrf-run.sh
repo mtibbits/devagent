@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# scripts/capture/crrf-run.sh — what crrf's follow-up mode (#928) reads from
+# disk, so that nothing it decides rests on a session's memory.
+#
+#   crrf-run.sh <project> status --capture <slug>
+#   crrf-run.sh <project> save --capture <slug>
+#
+# `status` reads only. It prints these lines, always all, in this order, `-`
+# for none; of a filed capture only dir, number, state and next are read:
+#   dir=       the capture's directory
+#   runs=      N of the last revisions/r<N>/redteam.md
+#   allowed=   3 + the operator's grants (grants.log)
+#   verdict=   ship | revise | split | none, of the last saved run
+#   reviewed=  current | stale: that run read this draft, or an earlier text
+#   answer=    <NN> <option> r<run> new|acted, the newest done answer; the
+#              option is (none) for a text, the run `-` for a question with none
+#   settled=   yes when that answer is go-on, more or fixed, given at that run
+#   target=    origin | fork | none
+#   number=    issue_num of filed.toml
+#   record=    the waiting question's path, else the newest answer's
+#   cause=     the denylist-* cause that the waiting question names
+#   case=      with next=hold, why
+#   state=     filed | dropped | held | due, for the caller
+#   next=      the first of these rows that applies:
+#     filed      filed.toml has a number
+#     (exit 3)   something that decides cannot be read, or a run is missing
+#     wait       a question is open or unfinished
+#     dropped    the newest answer is `drop`, acted on or not
+#     by-hand    the newest answer is `by-hand`, acted on or not
+#     stop       the newest answer is `stop`, not acted on
+#     save       redteam.md is stamped and is not the last saved run
+#     hold       filing-unknown: .pending and no filed.toml
+#     hold       no-target: no tracker to file to
+#     hold       no-option: an answer in words, or an option not the mode's
+#     hold       epic: the draft's title starts `Epic: `
+#     write      no run yet, and the template's Blocked by: line is still there
+#     review     no run yet; or the draft changed since the last run, or that
+#                run has no readable verdict, and a run is left
+#     revise     the verdict is revise, a run is left; or split, settled by
+#                go-on or more; or ship, answered by `more`
+#     hold       split-verdict: split, not settled or no run left
+#     hold       no-ship-verdict: anything but ship on this text, no run left
+#     file       ship, on this very text
+#
+# `save` copies a finished run to the next revisions/r<N>/redteam.md, marks a
+# go-on, more or fixed not acted on yet as acted (it led to this run), and
+# prints r<N>. Called again it prints the same r<N> and writes nothing.
+#
+# Exits: 0 done · 2 usage · 3 cannot tell, or cannot write (the reason on
+# stderr, nothing on stdout) · 5 `save`: no run to save · 9, 10 the trust entry
+# check of `save`. `status` makes no such check. Two runs on one capture at a
+# time are the caller's to prevent.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# post-gate.sh brings paths, io, config, trust and permission with it, and the
+# hash and the report reader that the leak gate itself uses.
+# shellcheck source=scripts/lib/post-gate.sh
+source "${SCRIPT_DIR}/../lib/post-gate.sh"
+# shellcheck source=scripts/lib/issue-source.sh
+source "${SCRIPT_DIR}/../lib/issue-source.sh"
+# shellcheck source=scripts/lib/checklist.sh
+source "${SCRIPT_DIR}/../lib/checklist.sh"
+# shellcheck source=scripts/lib/question-actions.sh
+source "${SCRIPT_DIR}/../lib/question-actions.sh"
+# shellcheck source=scripts/capture/lib/draft.sh
+source "${SCRIPT_DIR}/lib/draft.sh"
+
+RUN_CAP=3
+
+usage() {
+  echo 'usage: crrf-run.sh <project> <status|save|file> --capture <slug>' >&2
+  exit 2
+}
+# stop <reason>: cannot tell, or cannot write.
+stop() { printf 'crrf-run.sh: %s\n' "$1" >&2; exit 3; }
+
+# Every function below sets globals: call it bare, never inside $( … ).
+
+# read_filed: NUMBER, or empty when nothing is filed.
+read_filed() {
+  NUMBER=""
+  [[ -e "${dir}/filed.toml" || -L "${dir}/filed.toml" ]] || return 0
+  NUMBER="$(_config_toml get "${dir}/filed.toml" issue_num 2>/dev/null)" || NUMBER=""
+  NUMBER="${NUMBER//$'\r'/}"
+  [[ -n "${NUMBER}" ]] || stop "no issue_num can be read from ${dir}/filed.toml"
+}
+
+# read_questions: WAITING, the record that waits on the operator, with CAUSE;
+# and the newest done answer, ANS_NN ("" when none), ANS_OPT, ANS_RUN (r<N> or
+# -), ANS_ACTED (new|acted) and ANS_PATH.
+read_questions() {
+  local report list row reason re='^leak gate: (denylist-[a-z-]+)$'
+  WAITING="" CAUSE="" ANS_NN="" ANS_OPT="" ANS_RUN="-" ANS_ACTED="" ANS_PATH=""
+  question_present "${dir}" || return 0
+  report="$(question_report_capture "${project}" "${slug}" "${dir}" "")" \
+    || stop "cannot list the questions of ${dir}"
+  # A record that cannot be read, or a STUCK that is no question, is never
+  # "waiting": no answer would clear it.
+  while IFS= read -r row; do
+    [[ "${row}" != "unreadable question:"* ]] || stop "${row}"
+  done <<<"${report}"
+  list="$(question_list "${dir}")" || stop "cannot list the questions of ${dir}"
+  while IFS= read -r row; do
+    [[ -n "${row}" ]] || continue
+    _question_row_in "${row}"
+    if [[ "${_QF_ROW[0]}" != "done" ]]; then
+      [[ -n "${WAITING}" ]] || WAITING="${_QF_ROW[4]}"
+    elif [[ "${_QF_ROW[2]}" == crrf && "${_QF_ROW[4]##*/}" != STUCK ]]; then
+      ANS_NN="${_QF_ROW[1]}" ANS_PATH="${_QF_ROW[4]}"
+    fi
+  done <<<"${list}"
+  if [[ -n "${WAITING}" ]]; then
+    reason="$(question_reason "${WAITING}")"
+    [[ ! "${reason}" =~ ${re} ]] || CAUSE="${BASH_REMATCH[1]}"
+  fi
+  [[ -n "${ANS_NN}" ]] || return 0
+  ANS_OPT="$(question_answer_value "${ANS_PATH}" Option)"
+  ANS_OPT="${ANS_OPT:-(none)}"
+  [[ "${ANS_OPT}" == "(none)" || "${ANS_OPT}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] \
+    || stop "the answer in ${ANS_PATH} names no option id"
+  row="$(question_step_row "${ANS_PATH}")" || row=""
+  [[ ! "${row}" =~ [[:space:]](r[0-9]+)$ ]] || ANS_RUN="${BASH_REMATCH[1]}"
+  ANS_ACTED=new
+  [[ -z "$(question_answer_value "${ANS_PATH}" Acted)" ]] || ANS_ACTED=acted
+}
+
+# read_verdict <report>: VERDICT. `none` is every report that gives no single
+# one: no such line, two that differ, no one plain Blocking count, or ship
+# beside a count that is not 0. The word ends at anything but a letter or the
+# template's own ` | `.
+read_verdict() {
+  local LC_ALL=C line seen="" re='^(\*\*)?Verdict:(\*\*)? *(ship|revise|split)($|[^[:alpha:]])(.*)$'
+  VERDICT=none
+  _pg_review_read "$1" || return 0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ${re} ]] || continue
+    [[ "${BASH_REMATCH[4]}${BASH_REMATCH[5]}" != " |"* ]] || return 0
+    [[ -z "${seen}" || "${seen}" == "${BASH_REMATCH[3]}" ]] || return 0
+    seen="${BASH_REMATCH[3]}"
+  done < "$1"
+  [[ "${seen}" != ship || "${PG_REVIEW_N}" == 0 ]] || return 0
+  VERDICT="${seen:-none}"
+}
+
+# read_runs: RUNS, LAST (the last saved report), VERDICT, REVIEWED and
+# UNSAVED=1 when redteam.md is a finished run that is not saved.
+read_runs() {
+  local f n count=0 root="${dir}/redteam.md" hash
+  RUNS=0 LAST="" VERDICT="-" REVIEWED="-" UNSAVED=0
+  for f in "${dir}/revisions"/r*/redteam.md; do
+    [[ -e "${f}" || -L "${f}" ]] || continue
+    n="${f%/redteam.md}" n="${n##*/r}"
+    [[ "${n}" =~ ^[1-9][0-9]{0,8}$ ]] || continue
+    [[ -f "${f}" && -r "${f}" ]] || stop "cannot read ${f}"
+    count=$((count + 1))
+    if (( n > RUNS )); then RUNS="${n}" LAST="${f}"; fi
+  done
+  (( count == RUNS )) || stop "${dir}/revisions has a run missing: ${count} saved, the last is r${RUNS}"
+  if [[ -e "${root}" || -L "${root}" ]]; then
+    [[ -f "${root}" && -r "${root}" ]] || stop "cannot read ${root}"
+    if _pg_review_read "${root}" && ! { [[ -n "${LAST}" ]] && cmp -s -- "${root}" "${LAST}"; }; then UNSAVED=1; fi
+  fi
+  [[ -n "${LAST}" ]] || return 0
+  hash="$(post_gate_hash --draft "${dir}/draft.md")" || stop "cannot read ${dir}/draft.md"
+  read_verdict "${LAST}"
+  REVIEWED=stale
+  [[ "${PG_REVIEW_SHA}" != "${hash}" ]] || REVIEWED=current
+}
+
+# read_target: TARGET. A fork project files to its fork or nowhere; any other
+# by #1099's rule, to a tracker that is configured.
+read_target() {
+  local fork_first rc=0
+  TARGET=none
+  # In a subshell: a fork_only project with no code fork ends it.
+  fork_first="$(config_code_target_repo "${project}" && printf '%s' "${CODE_FORK_FIRST}")" \
+    || stop "cannot tell where ${project} files"
+  if [[ "${fork_first}" == true ]]; then
+    ISRC_DEFAULT=fork
+  else
+    issue_source_default "${project}" || rc=$?
+    if (( rc )); then
+      (( rc == 1 )) || stop "${ISRC_ERR}"
+      printf 'crrf-run.sh: %s\n' "${ISRC_ERR}" >&2
+      return 0
+    fi
+  fi
+  issue_source_configured "${project}" "${ISRC_DEFAULT}" || rc=$?
+  (( rc <= 1 )) || stop "cannot read the trackers of ${project} in config.toml"
+  (( rc )) || TARGET="${ISRC_DEFAULT}"
+}
+
+# decide: NEXT and CASE, by the rows of the header.
+decide() {
+  local grants here="" left=0
+  NEXT="" CASE="-" SETTLED=no ALLOWED="-" TARGET="-"
+  read_filed
+  if [[ -n "${NUMBER}" ]]; then
+    RUNS="-" VERDICT="-" REVIEWED="-" WAITING="" CAUSE="" ANS_NN="" ANS_PATH="" NEXT=filed
+    return 0
+  fi
+  read_questions
+  read_runs
+  grants="$(question_grant_total "${dir}" crrf)" || stop "cannot read ${dir}/grants.log"
+  ALLOWED=$((RUN_CAP + grants))
+  (( RUNS >= ALLOWED )) || left=1
+  read_target
+  if [[ -n "${ANS_NN}" && "${ANS_RUN}" == "r${RUNS}" ]]; then
+    here="${ANS_OPT}"
+    case "${here}" in go-on | more | fixed) SETTLED=yes ;; esac
+  fi
+
+  if [[ -n "${WAITING}" ]]; then NEXT="wait"
+  elif [[ "${ANS_OPT}" == drop ]]; then NEXT=dropped
+  elif [[ "${ANS_OPT}" == by-hand ]]; then NEXT=by-hand
+  elif [[ "${ANS_OPT} ${ANS_ACTED}" == "stop new" ]]; then NEXT=stop
+  elif (( UNSAVED )); then NEXT=save
+  elif [[ -e "${dir}/.pending" ]]; then NEXT=hold CASE=filing-unknown
+  elif [[ "${TARGET}" == none ]]; then NEXT=hold CASE=no-target
+  elif [[ "${ANS_ACTED}" == new && ! "${ANS_OPT}" =~ ^(go-on|more|fixed)$ ]]; then NEXT=hold CASE=no-option
+  elif [[ "$(devagent_draft_h1 "${dir}/draft.md")" == "Epic: "* ]]; then NEXT=hold CASE=epic
+  elif (( RUNS == 0 )); then
+    NEXT=review
+    ! LC_ALL=C grep -q '^Blocked by: <none, or a list' "${dir}/draft.md" || NEXT="write"
+  elif [[ "${REVIEWED} ${VERDICT}" == "current ship" ]]; then
+    NEXT="file"
+    [[ "${here}" != more ]] || NEXT=revise
+  elif [[ "${REVIEWED} ${VERDICT}" == "current split" ]]; then
+    if (( left )) && [[ "${here}" == go-on || "${here}" == more ]]; then NEXT=revise; else NEXT=hold CASE=split-verdict; fi
+  elif (( ! left )); then NEXT=hold CASE=no-ship-verdict
+  elif [[ "${REVIEWED} ${VERDICT}" == "current revise" ]]; then NEXT=revise
+  else NEXT=review
+  fi
+}
+
+print_status() {
+  local answer="-" state=due
+  [[ -z "${ANS_NN}" ]] || answer="${ANS_NN} ${ANS_OPT} ${ANS_RUN} ${ANS_ACTED}"
+  case "${NEXT}" in
+    filed | dropped) state="${NEXT}" ;;
+    wait | by-hand | stop) state=held ;;
+  esac
+  printf '%s\n' "dir=${dir}" "runs=${RUNS}" "allowed=${ALLOWED}" "verdict=${VERDICT}" "reviewed=${REVIEWED}" \
+    "answer=${answer}" "settled=${SETTLED}" "target=${TARGET}" "number=${NUMBER:--}" \
+    "record=${WAITING:-${ANS_PATH:--}}" "cause=${CAUSE:--}" "case=${CASE}" "state=${state}" "next=${NEXT}"
+}
+
+# mark_acted: the newest answer is acted on, unless it already is.
+mark_acted() {
+  [[ "${ANS_ACTED}" == new ]] || return 0
+  answer_acted --capture "${dir}" "${ANS_NN}" || stop "cannot record that question ${ANS_NN} was acted on: ${ANS_PATH}"
+}
+
+# save_run: RUNS grows by one. The answer is marked first: a run that ends
+# between the two still finds the report unsaved.
+save_run() {
+  local to="${dir}/revisions/r$((RUNS + 1))"
+  case "${ANS_OPT}" in go-on | more | fixed) mark_acted ;; esac
+  mkdir -p -- "${to}" || stop "cannot write ${to}"
+  pg_tmp "${to}/redteam.md.XXXXXX" || stop "cannot write ${to}"
+  cp -- "${dir}/redteam.md" "${PG_TMP}" || stop "cannot write ${to}"
+  mv -f -- "${PG_TMP}" "${to}/redteam.md" || stop "cannot write ${to}/redteam.md"
+  RUNS=$((RUNS + 1))
+}
+
+# ---- argv --------------------------------------------------------------------
+[[ $# -eq 4 && "$3" == --capture ]] || usage
+project="$1" verb="$2" slug="$4"
+case "${verb}" in status | save | file) ;; *) usage ;; esac
+if ! config_is_project "${project}"; then
+  cfg="$(config_path)"
+  [[ ! -e "${cfg}" ]] || _config_toml validate "${cfg}" >/dev/null 2>&1 || stop "cannot read ${cfg}; run /devagent:doctor"
+  usage
+fi
+rc=0
+dir="$(question_capture_dir "${project}" "${slug}")" || rc=$?
+(( rc != 2 )) || usage
+(( rc == 0 )) || stop "cannot resolve the devDoc of ${project}"
+
+if [[ "${verb}" == status ]]; then
+  decide
+  print_status
+  exit 0
+fi
+
+trust_entry_check "capture/crrf-run" "${project}"
+trap pg_cleanup EXIT
+decide
+
+if [[ "${verb}" == save ]]; then
+  if [[ "${NEXT}" != filed ]] && (( UNSAVED )); then save_run; fi
+  if [[ "${NEXT}" == filed ]] || (( RUNS == 0 )); then
+    echo "crrf-run.sh: no finished red-team run to save in ${dir}" >&2
+    exit 5
+  fi
+  echo "r${RUNS}"
+  exit 0
+fi

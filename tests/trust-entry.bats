@@ -108,6 +108,7 @@ _argv_for() {
     next|ship|cleanup|mergetoall|mergemr|comments|sync|transition-draft-start|park|unstuck|commit|branch|wbs-update|statusreport|doctor|quarantine-check|milestones|efficiency)
                                  ARGS=(wid) ;;
     capture/file)                ARGS=(--slug idea --target origin) ;;
+    capture/crrf-run)            ARGS=(wid file --capture idea) ;;
     resume|switch)               ARGS=(wid Issue-8) ;;
     hold)                        ARGS=(wid Issue-7 --step draft --reason r --question-file "$BATS_TEST_TMPDIR/q.md") ;;
     answer)                      ARGS=(wid Issue-7 01 a) ;;
