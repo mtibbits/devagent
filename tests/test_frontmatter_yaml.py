@@ -166,8 +166,8 @@ def test_bash_grant_is_the_canonical_pair(path):
 
 def test_canonical_pair_canary_is_not_vacuous():
     # The canary above returns early on grant-less files; prove the subject
-    # set is the full 79 Bash-grant carriers (63 commands, mergemr #885,
-    # portfolio #726, milestones #734, actuals #735, launch #1152, answer #964, efficiency #1168, questions #1334 and redissue #968 included, + 3 user-invocable skills + the 13 call-bearing
+    # set is the full 80 Bash-grant carriers (64 commands, mergemr #885,
+    # portfolio #726, milestones #734, actuals #735, launch #1152, answer #964, efficiency #1168, questions #1334, devdoc-commit #1414 and redissue #968 included, + 3 user-invocable skills + the 13 call-bearing
     # core-* skills, #584; core-capture and core-scaffold #1097, core-redissue #968), so a glob/layout
     # change cannot silently empty it (#439). DELIBERATE EQUALITY PIN, not a
     # floor — update the count when adding/removing a grant carrier.
@@ -180,8 +180,8 @@ def test_canonical_pair_canary_is_not_vacuous():
         fm = yaml.safe_load(text.split("---", 2)[1]) or {}
         if "Bash" in str(fm.get("allowed-tools") or ""):
             n += 1
-    assert n == 79, (
-        f"expected 79 Bash-grant carriers, found {n} — deliberate pin: if you "
+    assert n == 80, (
+        f"expected 80 Bash-grant carriers, found {n} — deliberate pin: if you "
         f"added/removed a grant-carrying command or skill on purpose, update "
         f"this count (see #548)"
     )

@@ -44,6 +44,7 @@
 # Hand-derived (#828): lib_depends.bats, summed test seconds on that box (7 s, one file at
 # a time), times 0.76; ship.bats gained three tests (5.4 s there), so 70 became 75.
 # Hand-derived (#1388): devdoc-commit-target.bats, the same way (70 s, one file at a time).
+# Hand-derived (#1414): devdoc-commit.bats, the same way (67 s, one file at a time).
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
 # Hand-derived (#928): crrf-run.bats and crrf-followup.bats, summed test seconds on that box (83 s and
@@ -125,6 +126,7 @@ depends-check.bats 11
 depends.bats 1
 devdoc-commit-dir.bats 2
 devdoc-commit-target.bats 53
+devdoc-commit.bats 51
 devdoc-lock.bats 5
 devdoc-sync-nopush.bats 3
 devdoc-sync.bats 28

@@ -97,6 +97,8 @@
 # crrf-run.bats and crrf-followup.bats (#928): estimates, no CI time yet. Summed test seconds on a
 # loaded box (120 s, 129 s), divided by 1.45 (hold-capture.bats there, 41.7 s, to its quiet 28.7 s),
 # then scaled by 248/65 as #1244's rows are. The PR's own first run replaces them.
+# devdoc-commit.bats (#1414): PROVISIONAL, the same estimate (Linux 67 s, one file at a time on
+# a loaded machine). The PR's own first run replaces it.
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -114,6 +116,7 @@ commit-guard.bats 56
 crrf-followup.bats 339
 crrf-run.bats 316
 devdoc-commit-target.bats 267
+devdoc-commit.bats 256
 devdoc-sync-entry.bats 87
 devdoc-sync.bats 324
 evidence-stamp.bats 302
