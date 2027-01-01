@@ -157,6 +157,7 @@ devAgent/
 │   │                        #   sow.sh — #953 pull's post-fetch reads, the human PASS and the sow_hash baseline (the in-work release),
 │   │                        #   provenance.py — #716 the provenance fold: the effective approval, its five rules and the one record line, from the staged reads alone,
 │   │                        #   provenance.sh — #716 the fold's caller: its parameters from the policy and the read, the actors `trust_grants` grants, the record line's grammar check and the quarantine detail,
+│   │                        #   claim.sh — #719 the claim at pull: the holder fold, the pre-fetch guard, and the claim write with its read-back,
 │   │                        #   screen.sh + screen_parse.py + screen_rubric.txt — #717 the screen: the one `claude -p` call (env -i, fresh cwd, measured flags), its stdin, the strict reply grammar, the record, and the pinned rubric (not a §12 template)
 │   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
@@ -550,6 +551,9 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 "Issue-676" = true
 "Issue-203" = true
 
+[claims]                                  # #719: who holds each pulled issue's claim
+"Issue-676" = "github:1001"
+
 [efficiency_closed_here]                  # #1169: issues cleanup closed on this host
 "Issue-670" = true
 ```
@@ -557,9 +561,15 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 `[pulled]` (#1155) holds boolean-true keys like `[parked]`: every issue pulled on this
 machine, pinned or not. `pull.sh` adds the key after its promote (`state_add_pulled`,
 creating the file if needed); cleanup removes it with the issue's `[context.<issue>]`,
-`[displaced]` and `[parked]` entries in one transaction (`state_issue_forget`). Nothing
+`[displaced]`, `[parked]` and `[claims]` entries in one transaction (`state_issue_forget`). Nothing
 else writes it; `/devagent:launch`'s ask reads it, and an issue dir it names counts as in
 flight for cleanup's unowned report.
+
+`[claims]` (#719) holds one string per issue, `<backend>:<account id>`: the account
+that held the issue's claim when this machine last pulled it. `pull.sh` writes it
+(`state_claim_set`) after `[pulled]`, only under a trust policy in scope, whether the pull
+made the claim or found it its own. It is a record: the tracker decides who holds an
+issue (§8.2, "The claim at pull"). A state file with no claim has no such table.
 
 `[efficiency_closed_here]` holds boolean-true keys like `[parked]`: the
 issues this host's cleanup closed, which an efficiency review has not
@@ -1350,11 +1360,20 @@ trust. A per-scope form of `approval` is future work.
 
 Pull's provenance decision (§8.2) reads these keys on every pull.
 `revoking` lists the statuses that withdraw an approval when an issue is
-moved into one; the status the worker's claim moves an issue into must not
+moved into one; the status `on_draft_start` moves an issue into must not
 be among them. `provenance` says what a history that cannot be judged
 costs: `"required"` quarantines it, and `"optional"` falls back to the
 reporter rule. `approver_not_author` and `require_trusted_reporter` turn
 the independence and reporter rules on and off.
+
+**`claim` and `later_stages` (#719).** `claim` is the label a worker puts on an
+issue to hold it (§8.2, "The claim at pull"). It is optional to the loader, but a
+pull in scope refuses without it (exit 9), and the label must already exist on the
+tracker. It must be the claim's alone: the loader refuses a `claim` that equals
+`quarantine`, `in_progress` or a member of `later_stages`, compared under an ASCII
+case fold, and one that holds a comma. `later_stages` lists the labels and status
+names that put an issue past the point where a new worker may claim it. No pull
+step reads `in_progress` (#1412).
 
 `revoking` defaults to `[]`, `provenance` to `"required"`,
 `approver_not_author` to `true` and `require_trusted_reporter` to `false`. The
@@ -1393,7 +1412,8 @@ doctor lists `separate_identity`, `signatures` and `system_policy
 
 **Exit codes.** 9 is a host-level refusal (stop and fix the host; never retry
 or work around it), 10 asks for a retry; 6, 7 and 11 are emitted by #714's
-quarantine, 8 is reserved for #719, and `operator-question` (#962) is
+quarantine, 8 is the claim's (#719: the issue is held elsewhere, skip it), and
+`operator-question` (#962) is
 `/devagent:next`'s exit while the issue is held on an operator question, and
 (#963) the exit of the commands that would undo the hold (§5.3 "Guards"). One
 `operator-question` exit holds nothing (#1244): an unattended `/devagent:next`
@@ -2380,7 +2400,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 
 | # | Command | Type | Implementation |
 |---|---|---|---|
-| 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716). Last, the screen (#717): one isolated, tool-less `claude -p` call on the policy's `screen_model`, which can only add a quarantine (`screen`, `screen-failed`) and leaves `screen.md` |
+| 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, refuses an issue another worker holds before the fetch and claims a free one before `issue.md` is written (#719, §8.2), decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716). Last, the screen (#717): one isolated, tool-less `claude -p` call on the policy's `screen_model`, which can only add a quarantine (`screen`, `screen-failed`) and leaves `screen.md` |
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; the entries of the pothole register that fit come from `devagent:pothole-matcher` (#1358, §5.2); writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541); the rederive prober's base fetch is bounded by `DEVAGENT_FETCH_TIMEOUT` (#843) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). The baseline fetch is row 8's: same bound, refusal and warning (#843). |
@@ -5780,7 +5800,7 @@ Gate set:
 | `merge_mr` | `mergemr.sh` (#885; read directly, see above) |
 | `merge_to_all_prs` | `mergetoall.sh` (#885 retired its `merge_mr` fallback) |
 | `commit_devdoc` | `cleanup.sh`, `statusreport.sh`, `efficiency.sh` (#1168, `--close`), `ship.sh` (#1055), `capture/file.sh` (#1055), `wbs-update.sh`, `status.sh`, `promote-potholes.sh`, `devdoc-commit-target.sh` (#1388) |
-| `transition_issue` | every tracker transition: `on_draft_start` (`transition-draft-start.sh`, #325), `on_ship` (`ship.sh`, #710) and `on_merge` (`sync.sh`, #219; `mergemr.sh`, #885, through the shared `lib/merge-marker.sh`). |
+| `transition_issue` | every tracker transition: `on_draft_start` (`transition-draft-start.sh`, #325; `pull.sh` under a trust policy, #719), `on_ship` (`ship.sh`, #710) and `on_merge` (`sync.sh`, #219; `mergemr.sh`, #885, through the shared `lib/merge-marker.sh`). |
 | `cleanup_on_merge` | `sync.sh` (opt-in to auto-cleanup post-merge) |
 
 ### 8.1 Hooks surface (PreToolUse / SessionStart) — #453 scaffold
@@ -6414,10 +6434,12 @@ whose actor is `?` is never a candidate.
   counts. A bot, app or customer account passes only when it is listed,
   and listing an automation account hands approval to whatever triggers
   it.
-- **The claim.** Only a move into a `revoking` status revokes. The
-  worker's own move out of the approval status (the claim, #719) revokes
-  nothing. So the claim's status must not be listed in `revoking`: listed
-  there, it would turn every claimed issue into `fail approval`.
+- **The worker's status move.** Only a move into a `revoking` status
+  revokes. The worker's own move out of the approval status
+  (`on_draft_start`, which pull fires with its claim) revokes nothing. So
+  the status `on_draft_start` moves an issue into must not be listed in
+  `revoking`: listed there, it would turn every claimed issue into `fail
+  approval`. The claim label (below) is no status and revokes nothing.
 
 **The rules.** Every rule is judged and named in the record, in this
 order:
@@ -6595,6 +6617,78 @@ must change first.
   The status approval, `revoking` and the JIRA-shaped kinds are exercised
   against stubs until #900.
 
+#### The claim at pull (#719)
+
+Two workers on one queue can pull the same issue at the same time. Under a trust
+policy in scope, `pull` therefore claims the issue on the tracker and goes on only when
+the tracker's own history names this worker as the holder. `scripts/lib/claim.sh`
+holds the rules. With no policy, or out of scope, none of this runs.
+
+**The holder.** The claim is the policy's `claim` label. The holder is read from the
+`labeled` and `unlabeled` records of that label (§9.3.1), ordered by time, then by
+numeric seq:
+
+- The first `labeled` record by an account in `worker_identities` makes that
+  account the holder. Any later one, and one by anyone else, changes nothing.
+- An `unlabeled` record ends the hold when its actor is the holder, or passes
+  `trust_grants` for `trusted_approvers`. A removal by another worker or by an outsider
+  changes nothing.
+- Records of one second that no seq orders (a `?`, or two equal seqs) are judged as
+  one group. When every order of the group gives the same holder, that is the holder;
+  otherwise the claim is `ambiguous` and refuses every worker, until an approver
+  removes the label in a later second.
+- No holder while the label is on the issue is `unowned`: a person put it there, or a
+  worker that the policy no longer lists. It refuses too. GitHub writes no second
+  `labeled` record for a label an issue already carries, so no worker could ever
+  become its holder. A person frees the issue by removing the label.
+
+**Before the fetch.** `claim_pull_guard` runs right after the quarantine guard, on the
+same `events` read. It exits `held` (8) with the fixed message and writes nothing when
+the issue is closed, held by another worker, `ambiguous` or `unowned`; and, unless this
+worker is already the holder, when the issue is in one of the policy's `later_stages`
+or is assigned to another account in `worker_identities`. An assignment to a person does
+not hold an issue, and assignments count only where `events --kinds` declares `assigned`
+and `unassigned` both `full`. Before a claim is written, the label is looked up on the
+tracker.
+
+**The claim.** `claim_take` runs after the verdict and before `issue.md` is written.
+An issue this worker already holds is kept, with no write. Otherwise it writes the
+reserved stage `claim` (§9.1), then fires `on_draft_start` as a courtesy to people who
+read the board, then reads `events` up to `CLAIM_VERIFY_READS` (6) times,
+`CLAIM_VERIFY_WAIT` (2) seconds apart, until this worker shows as the holder. A read
+that shows another holder, or `ambiguous`, exits 8 at once. The loser's label write is
+left alone: it changes nothing, and a removal by a loser would not count. Both workers
+read one history, so they agree on the holder, and a later pull by either gives the same
+answer.
+
+`fork_only` skips only the courtesy, where it would touch the upstream tracker. It does
+not stop the claim label: without it two workers would not see each other.
+
+**Exits.** 8: held elsewhere. 9, always before the fetch: the policy names no `claim`,
+the label is not on the tracker, or the backend cannot look a label up. 10: the claim
+could not be written, the history could not be read, or the record did not show in any
+read. An exit 10 can leave the claim on the issue; the next pull finds it and keeps it.
+
+**The record.** A pull that passes prints and logs
+`trust: claim <key> holder=<backend>:<id> seq=<seq> <written|kept>` and sets the issue's
+`[claims]` entry (§3.3).
+
+**Limits.**
+
+- The label is matched by name. GitHub's older records keep the name the label had when
+  they were written, so renaming the claim label, or giving the policy another one,
+  hides every claim made before it. Change it only when no issue is claimed.
+- "Closed" is read from records shaped like GitHub's (`transitioned … closed`). On a
+  tracker with statuses, list the closing ones in `later_stages`.
+- The read-back is a number of reads, not a promise about time. A tracker that shows the
+  worker's own record later than that costs a retry.
+- The rule needs the tracker to show an earlier record no later than a later one. That
+  was measured on GitHub (ten races between two writes by one account in one repository),
+  and GitHub does not promise it.
+- An issue pulled from a source outside the policy's `scopes`, on a project whose other
+  source is in scope, is claimed on its own tracker, as it is quarantined there.
+- Account ids belong to one host. Two GitHub hosts do not share them.
+
 ## 9. Backend abstraction
 
 Two separate backend dimensions per project:
@@ -6732,7 +6826,13 @@ with exit 2. Each writes natively, reading the issue first:
   `on_merge: closed`), and an unmapped `on_merge` is recorded as landed,
   so the merge marker is written once. An issue with the mapped status,
   `state: closed` for `on_merge`, and an entry for the stage is at its
-  target and is not written. `quarantine` exits 2.
+  target and is not written. `quarantine` and `claim` exit 2.
+
+Two stages are reserved, `quarantine` (#714) and `claim` (#719). Each adds the
+label the trust policy names and nothing else: no label is removed, and no stage
+map, `--project` field or `DEVAGENT_*` variable is read, so a session cannot point
+the write at another label. They exit `2` with no policy or no such key in it. Only
+GitHub implements them; #900 adds them for GitLab and JIRA.
 
 An issue already in the target state is success with no write, and an
 absent stage label is never named for removal. devagent never creates a
@@ -6753,8 +6853,9 @@ code and continue (§11).
 not, `2` usage; any other exit is undetermined, never "absent". The GitHub
 and GitLab transition pre-check and `doctor`'s warn-only tracker check share
 it; a backend without it makes `doctor` skip that tracker. Under a trust
-policy `pull` checks the quarantine label with it before the fetch: `4`, `2`
-and `78` refuse (exit 9), any other failure exits 10 (#1048).
+policy `pull` checks the quarantine label with it before the fetch, and the
+claim label when it is going to claim: `4`, `2` and `78` refuse (exit 9), any
+other failure exits 10 (#1048, #719).
 
 `fetch`, `create`, `transition`, `state` and `comment-list` MUST be
 implemented; `state-list` MAY be (#703). It
@@ -6894,7 +6995,7 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 |---|---|---|---|---|---|
 | `fetch`, `state`, `comment-list` | ok | folder fault | wrong arguments | no `<N>.md` | the file fails the format check |
 | `create` | ok | folder fault, or out of numbers | wrong arguments, missing body file, or a prompt the format refuses | | |
-| `transition` | ok, or already there | folder fault | wrong arguments, or the `quarantine` stage | no `<N>.md` | the file fails the format check, and it is not rewritten |
+| `transition` | ok, or already there | folder fault | wrong arguments, or the `quarantine` or `claim` stage | no `<N>.md` | the file fails the format check, and it is not rewritten |
 | `state-list`, `issue-list` | ok | folder fault, or no folder argument | never | | a file fails the format check |
 | `state-class` | ok | folder fault, or wrong arguments | never | no `<N>.md` | the file fails the format check |
 | `state-exists` | the status exists | folder fault | wrong arguments | never | |
@@ -8328,6 +8429,11 @@ tracker, JIRA disallows the transition from current state), the
 backend exits non-zero — any non-zero exit means the write did not land
 (§9.1) — and the **step proceeds anyway**, warning with the exit code.
 Tracker-state failures do not block real work.
+
+Under a trust policy in scope, `pull` fires `on_draft_start` too, with its claim
+write (§8.2, "The claim at pull"), and `draft` fires it again: an issue already in
+that state is not written. "The step proceeds anyway" covers that move and not the
+claim label, whose failure stops the pull.
 
 A landed GitHub transition, caller and backend process together, makes three
 python3 starts, one config read per process (§7.5, Batched config reads, #1046).
