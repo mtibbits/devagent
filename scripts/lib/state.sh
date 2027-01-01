@@ -469,16 +469,26 @@ state_is_pulled() {
   _state_toml get "$(state_path "$project")" "pulled.${issue}" >/dev/null 2>&1
 }
 
+# state_claim_set <project> <issue> <backend:id> — #719: record in [claims] the
+# account that holds the issue's claim on the tracker. Pull writes it once the
+# claim is verified; the tracker stays the authority.
+state_claim_set() {
+  local project="$1" issue="$2"
+  _state_issue_id_ok "$issue" || die "state_claim_set: invalid issue id '$issue'"
+  state_init "$project"
+  _state_toml set "$(state_path "$project")" "claims.${issue}" "$3"
+}
+
 # state_issue_forget <project> <issue> — #1155: cleanup's GC of one issue's
-# context, displaced, parked and pulled entries, in ONE transaction (all four
-# or none). No state file: rc 0, nothing created.
+# context, displaced, parked, pulled and claims entries, in ONE transaction
+# (all five or none). No state file: rc 0, nothing created.
 state_issue_forget() {
   local project="$1" issue="$2"
   _state_issue_id_ok "$issue" || die "state_issue_forget: invalid issue id '$issue'"
   state_exists "$project" || return 0
   _state_toml transact "$(state_path "$project")" \
       --set str updated_at "$(_state_now)" \
-      --unset "context.${issue}" "displaced.${issue}" "parked.${issue}" "pulled.${issue}"
+      --unset "context.${issue}" "displaced.${issue}" "parked.${issue}" "pulled.${issue}" "claims.${issue}"
 }
 
 # (#330: state_active_project deleted — zero production callers; project
