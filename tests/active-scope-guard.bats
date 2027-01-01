@@ -378,3 +378,155 @@ _mark
 config_get_project_field nosrc source_dir; echo \"rc=\$?\""
   _read_spawned "rc=1"
 }
+
+# ---- #658: linked worktrees ---------------------------------------------------
+# A linked worktree belongs to the project whose repository it was made from, at
+# any path. The fixtures use real `git worktree add` at ad hoc paths (never
+# `<source_dir>-wt`), so a guard that matched a path pattern would fail here.
+
+# _commit_repo <dir> — make <dir> a one-commit repository
+_commit_repo() {
+  mkdir -p "$1"
+  git -C "$1" -c init.defaultBranch=main init -q
+  git -C "$1" -c user.email=t@example.com -c user.name=T -c commit.gpgsign=false \
+    commit -q --allow-empty -m init
+}
+_wt_add() { git -C "$1" worktree add -q --detach "$2"; }
+
+# _wt_setup — WT_A, a worktree of $TEST_PROJECT; WT_B, one of projB
+_wt_setup() {
+  _commit_repo "$SRC_B"
+  WT_A="$DEVAGENT_TMP/ad hoc/tree-one"
+  WT_B="$DEVAGENT_TMP/ad hoc/tree-two"
+  _wt_add "$SOURCE_DIR" "$WT_A"
+  _wt_add "$SRC_B" "$WT_B"
+  # the fixture itself: linked worktrees, at paths no naming convention covers
+  [ -f "$WT_A/.git" ] && [ -f "$WT_B/.git" ] || { echo "fixture: not linked worktrees"; return 1; }
+  case "$WT_A" in "$SOURCE_DIR"*) echo "fixture: WT_A is under the convention"; return 1 ;; esac
+  case "$WT_B" in "$SRC_B"*) echo "fixture: WT_B is under the convention"; return 1 ;; esac
+}
+
+# _add_project <name> <source_dir>
+_add_project() {
+  printf '\n[project.%s]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' \
+    "$1" "$2" "$DEVAGENT_TMP/devdoc/$1" >> "$HOME/.claude/devagent/config.toml"
+}
+
+# _guard_from <cwd> <resolved> <env|pointer> [VAR=value] — run the guard from
+# <cwd> under the shell options its callers use, with <resolved> coming from that
+# source. GIT_CALLS is the number of git calls made; it is empty when the VAR
+# replaces DEVAGENT_GIT, since the logging wrapper is then not in use.
+_guard_from() {
+  local cwd="$1" resolved="$2" from="$3" log="$BATS_TEST_TMPDIR/git.log" shim="$BATS_TEST_TMPDIR/git-logged"
+  shift 3
+  local -a vars=("DEVAGENT_GIT=$shim")
+  if [ "$from" = env ]; then
+    vars+=("DEVAGENT_ACTIVE_PROJECT=$resolved")
+  else
+    printf 'active_project = "%s"\n' "$resolved" > "$HOME/.claude/devagent/state/_active.toml"
+  fi
+  printf '#!/bin/sh\necho call >> "%s"\nexec git "$@"\n' "$log" > "$shim"
+  chmod +x "$shim"
+  : > "$log"
+  run env "${vars[@]}" "$@" bash -c "cd \"\$1\" || exit 98
+$(_src)
+set -euo pipefail
+type active_guard_scope >/dev/null || exit 99
+active_resolve_project_try ''
+active_guard_scope demo" _ "$cwd"
+  GIT_CALLS="$(wc -l < "$log" | tr -d ' ')"
+  case "${1:-}" in DEVAGENT_GIT=*) GIT_CALLS="" ;; esac
+}
+_why() { echo "rc=$status git_calls=$GIT_CALLS output=[$output]"; return 1; }
+# _died_naming <ctx project> — the refusal, naming the project $PWD belongs to
+_died_naming() {
+  [ "$status" -ne 0 ] && [[ "$output" == *"SCOPE MISMATCH"* ]] \
+    && [[ "$output" == *"inside project '$1'"* ]] || _why
+}
+_silent() { [ "$status" -eq 0 ] && [ -z "$output" ] || _why; }
+
+@test "context: a linked worktree at an ad hoc path names its project (#658)" {
+  _wt_setup
+  mkdir -p "$WT_A/a/b"
+  run bash -c "cd '$WT_A'; $(_src); active_context_project"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_PROJECT" ]
+  run bash -c "cd '$WT_A/a/b'; $(_src); active_context_project"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_PROJECT" ]
+  # a config spelling only an identity comparison matches
+  sed -i "s|^source_dir       = .*|source_dir = \"$SOURCE_DIR/.\"|" "$HOME/.claude/devagent/config.toml"
+  grep -qF "source_dir = \"$SOURCE_DIR/.\"" "$HOME/.claude/devagent/config.toml"
+  run bash -c "cd '$WT_A'; $(_src); active_context_project"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_PROJECT" ]
+}
+
+@test "guard: from projA's worktree with projB resolved it dies SCOPE MISMATCH (#658 AC1)" {
+  _wt_setup
+  local from
+  for from in pointer env; do
+    _guard_from "$WT_A" projB "$from"
+    _died_naming "$TEST_PROJECT"
+    [[ "$output" == *"projB/Issue-9"* ]] || _why
+    [[ "$output" == *"$TEST_PROJECT/Issue-1"* ]] || _why
+    [[ "$output" == *"from $from"* ]] || _why
+    [ "$GIT_CALLS" -eq 1 ] || _why
+  done
+}
+
+@test "guard: from projB's worktree it passes silently on the fast path (#658 AC1)" {
+  _wt_setup
+  mkdir -p "$WT_B/deep/er"
+  _guard_from "$WT_B" projB pointer
+  _silent
+  [ "$GIT_CALLS" -eq 1 ] || _why
+  _guard_from "$WT_B/deep/er" projB env
+  _silent
+  # the fast path: one config read, no project enumeration
+  _hrun "$WT_B" "active_resolve_project_try ''
+_mark
+active_guard_scope demo"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(_spawns_after_mark)" -eq 1 ]
+}
+
+@test "guard: a worktree of projB inside projA's source_dir belongs to projB (#658)" {
+  _wt_setup
+  mkdir -p "$DEVAGENT_TMP/src/projC"
+  _add_project projC "$DEVAGENT_TMP/src/projC"
+  _wt_add "$SRC_B" "$SOURCE_DIR/nested/b"
+  _guard_from "$SOURCE_DIR/nested/b" projB env
+  _silent
+  _guard_from "$SOURCE_DIR/nested/b" projC env
+  _died_naming projB
+}
+
+@test "guard: a source_dir that is itself a linked worktree is recognised from a sibling (#658)" {
+  _wt_setup
+  git clone -q --bare "$SOURCE_DIR" "$DEVAGENT_TMP/src/layout.git"
+  _wt_add "$DEVAGENT_TMP/src/layout.git" "$DEVAGENT_TMP/src/layout-main"
+  _wt_add "$DEVAGENT_TMP/src/layout.git" "$DEVAGENT_TMP/ad hoc/layout-two"
+  _add_project layout "$DEVAGENT_TMP/src/layout-main"
+  _guard_from "$DEVAGENT_TMP/ad hoc/layout-two" layout env
+  _silent
+  _guard_from "$DEVAGENT_TMP/ad hoc/layout-two" projB env
+  _died_naming layout
+}
+
+@test "guard: an exported GIT_DIR or GIT_COMMON_DIR changes nothing (#658)" {
+  _wt_setup
+  _guard_from "$WT_A" projB env "GIT_DIR=$SRC_B/.git"
+  _died_naming "$TEST_PROJECT"
+  _guard_from "$WT_A" projB env "GIT_COMMON_DIR=$SRC_B/.git"
+  _died_naming "$TEST_PROJECT"
+  # Controls: these three die whether or not the guard unsets them, so they
+  # prove nothing about the unset list.
+  _guard_from "$WT_A" projB env "GIT_WORK_TREE=$SRC_B"
+  _died_naming "$TEST_PROJECT"
+  _guard_from "$WT_A" projB env "GIT_INDEX_FILE=$SRC_B/.git/index"
+  _died_naming "$TEST_PROJECT"
+  _guard_from "$WT_A" projB env "GIT_CEILING_DIRECTORIES=$DEVAGENT_TMP/ad hoc"
+  _died_naming "$TEST_PROJECT"
+}

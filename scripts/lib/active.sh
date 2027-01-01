@@ -123,26 +123,69 @@ active_resolve_project_try() {
   [ -n "$ACTIVE_RESOLVED_PROJECT" ] || { ACTIVE_RESOLVED_FROM=""; return 1; }
 }
 
-# active_context_project
+# _active_pwd_worktree_common (#658)
+# Prints the canonical common git dir of the checkout $PWD is in when that
+# checkout's `.git` is a FILE: a linked worktree (or a submodule, whose common
+# dir no configured project has). rc 1 and no output otherwise: no `.git` above
+# $PWD, the nearest one is a directory (an ordinary checkout, which the
+# source_dir path walk already decides), or git refused or failed.
+# The walk spawns nothing, so a call from outside any worktree costs no process.
+_active_pwd_worktree_common() {
+  local d="$PWD"
+  until [ -e "$d/.git" ]; do
+    case "$d" in
+      */?*) d="${d%/*}" ;;
+      *)    return 1 ;;
+    esac
+  done
+  [ -f "$d/.git" ] || return 1
+  _active_common_root "$d"
+}
+
+# _active_src_has_common <source_dir> <common> (#658)
+# rc 0 when <source_dir> is the root of a checkout of the repository whose common
+# dir is <common>. Never prints. An ordinary source_dir is compared without a
+# spawn; git is asked only when the source_dir's own `.git` is a file (it is a
+# linked worktree itself). So a missing dir, a non-repository and a subdirectory
+# of a repository are "no" at no cost. <source_dir> must not be empty.
+_active_src_has_common() {
+  [ "$1/.git" -ef "$2" ] && return 0
+  [ -f "$1/.git" ] || return 1
+  local c
+  c="$(_active_common_root "$1")" || return 1
+  [ "$c" -ef "$2" ]
+}
+
+# active_context_project [<common>]
 # The project the operator is DEMONSTRABLY working in, derived independently of
 # the resolver: the configured project whose source_dir is $PWD or an ancestor
-# of it. Identity is `[ a -ef b ]` (device+inode), NEVER string equality —
+# of it, or (#658) whose repository the linked worktree around $PWD was made
+# from, at whatever path. The walk is innermost-first and tries the source_dirs
+# before the repository at each level, so a worktree placed inside another
+# project's tree belongs to its own project.
+# <common> is _active_pwd_worktree_common's answer, which the guard already has;
+# without the argument it is derived here, and an empty one means "no worktree".
+# Identity is `[ a -ef b ]` (device+inode), NEVER string equality —
 # `pwd` yields /c/src/... where config.toml spells c:/src/..., and
 # devDoc tracks koopmanGNN/ where config spells KoopmanGNN (the #553
 # correction). -ef makes drive-form and case stop mattering.
 # The project→source_dir list is enumerated ONCE, before the ancestor walk
-# (register Issue-566: measure a guard's cost — the walk itself spawns no
-# further processes), and the enumeration's own failure is DISTINGUISHED from
+# (register Issue-566: measure a guard's cost — the walk itself spawns nothing
+# further, except one git call for a source_dir that is itself a linked worktree,
+# and only from inside a worktree, #658), and the enumeration's own failure is DISTINGUISHED from
 # "cwd under no project" (register Issue-314: `|| true` on a config-layer
 # failure must not read as an empty list). #664: the enumeration is ONE python3
 # spawn whatever the project count (config_get_project_field_each → _toml.py
 # get-each), falling back to the per-project reads (2+N spawns) when get-each
 # fails; tests/bench/scope-guard-bench.sh measures it.
 # Prints the project (rc 0); prints nothing and returns 1 when $PWD is under no
-# configured source_dir; warns and returns 2 when the config enumeration itself
-# failed. Both nonzero legs mean "CANNOT DECIDE" — never "no mismatch".
+# configured source_dir and no configured project could be shown to own a worktree
+# around it (git failing lands here); warns and returns 2 when the config
+# enumeration itself failed. Both nonzero legs mean "CANNOT DECIDE" — never
+# "no mismatch".
 active_context_project() {
-  local src dir parent i
+  local src dir parent i common
+  if [ "$#" -gt 0 ]; then common="$1"; else common="$(_active_pwd_worktree_common)" || common=""; fi
   # setter-globals, called bare: this function already runs inside the guard's
   # ctx="$( … )", and the arrays are consumed here, in that same subshell
   config_get_project_field_each source_dir || {
@@ -163,6 +206,12 @@ active_context_project() {
     for i in "${!_names[@]}"; do
       if [ "$dir" -ef "${_srcs[$i]}" ]; then printf '%s\n' "${_names[$i]}"; return 0; fi
     done
+    # the worktree's own root: the only level whose `.git` can share <common>
+    if [ -n "$common" ] && [ -e "$dir/.git" ]; then
+      for i in "${!_names[@]}"; do
+        if _active_src_has_common "${_srcs[$i]}" "$common"; then printf '%s\n' "${_names[$i]}"; return 0; fi
+      done
+    fi
     parent="$(dirname "$dir")"
     [ "$parent" = "$dir" ] && break
     dir="$parent"
@@ -184,6 +233,8 @@ active_context_project() {
 #                          contamination, not an assertion (#458, run-suite.sh).
 #   context == resolved -> allow, silently.
 #   context != resolved -> DIE, naming both projects, both issues, and the source.
+#                          "Context" is active_context_project's answer: a linked
+#                          git worktree counts as its project's tree (#658).
 #   context undecidable -> allow + ONE stderr WARNING that MUST name the resolved
 #                          project and its resolution source, so an
 #                          undecidable-but-wrong run still leaves wrong-scope
@@ -191,6 +242,9 @@ active_context_project() {
 #                          CONTRACT, not diagnostics: it is the only artifact
 #                          the undecidable branch produces. The
 #                          enumeration-failed sub-case (rc 2) names that cause.
+#                          Git failing to answer for a worktree (a deleted main
+#                          repository, a safe.directory refusal, no git) is
+#                          undecidable too, never a mismatch (#658).
 # <issue> is the issue the caller was given (#884): the message names it. Without
 # it the message names the slot's. It never changes the decision.
 #
@@ -227,7 +281,8 @@ active_guard_scope() {
   # configured source_dirs, cwd inside the inner project still satisfies this
   # ancestor walk for the OUTER resolved project and is allowed, where the
   # full innermost-first derivation would call it a mismatch. No configured
-  # projects nest today; if they ever do, drop this fast path.
+  # projects nest today; if they ever do, drop this fast path. A worktree of
+  # another project placed inside the resolved source_dir is the same blind spot.
   local res_src="" _dir _parent
   if res_src="$(config_get_project_field "$project" source_dir 2>/dev/null)"; then
     config_src_handoff_set "$project" "$res_src"
@@ -242,12 +297,25 @@ active_guard_scope() {
     done
   fi
 
+  # FAST PATH for a linked worktree of the resolved project (#658): one git call
+  # when $PWD is in a worktree, none otherwise, and no project enumeration.
+  # Blind spot: it cannot see that two configured projects are checkouts of ONE
+  # repository. $PWD in one project's source_dir, when that is a linked worktree,
+  # then passes for the other project, where the enumeration would refuse. Drop
+  # this test if two configured projects ever share a repository; nothing detects
+  # that config.
+  local common
+  common="$(_active_pwd_worktree_common)" || common=""
+  if [ -n "$common" ] && [ -n "$res_src" ] && _active_src_has_common "$res_src" "$common"; then
+    return 0
+  fi
+
   local ctx="" ctx_rc=0 res_issue="" ctx_issue="" cause
   res_issue="${2:-}"
   [ -n "$res_issue" ] || res_issue="$(state_get "$project" active_issue 2>/dev/null || true)"
   case "$res_issue" in null|'""') res_issue="" ;; esac
 
-  ctx="$(active_context_project)" || ctx_rc=$?
+  ctx="$(active_context_project "$common")" || ctx_rc=$?
   if [ "$ctx_rc" -ne 0 ]; then
     # Q2 CONTRACT: the resolved project + its resolution source are MANDATORY
     # tokens here; rc 2 additionally names the enumeration failure (its own
@@ -570,13 +638,21 @@ _active_origin_is() {
 # linked one, so it must be resolved from inside <dir> and then canonicalized
 # (measured on a scratch repo before this was written, #33; re-run in WSL
 # 2026-08-07 — Issue-571's analysis/2026-08-07-probes.txt). Nonzero rc on failure.
+# Two kinds of caller: the tree guard below, and the scope guard above (#658).
+# Inherited git variables are unset (the list worktree_git uses): an exported
+# GIT_DIR or GIT_COMMON_DIR would otherwise answer for its own repository, and the
+# scope guard would take one project's worktree for another's. CDPATH is NOT in the
+# list: round_subject_tree makes it an empty local, and unsetting that uncovers the
+# exported value. Only this function's read is scrubbed; active_guard_tree's
+# --show-toplevel and origin reads are not.
 _active_common_root() {
   # The common-dir is captured and tested non-empty BEFORE the cd: bash's
   # `cd ""` succeeds in place, so piping an empty rev-parse result straight
   # into cd silently yields the INPUT dir instead of failing — which routed
   # a not-a-repo tree past the warn branch into the clone clause's silent
   # fail-open (caught by the warn-branch test on its first WSL run).
-  ( cd "$1" 2>/dev/null || exit 1
+  ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
+    cd "$1" 2>/dev/null || exit 1
     _c="$("${DEVAGENT_GIT:-git}" rev-parse --git-common-dir 2>/dev/null)" || exit 1
     [ -n "$_c" ] || exit 1
     cd "$_c" 2>/dev/null || exit 1
