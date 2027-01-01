@@ -30,6 +30,12 @@
 #          and requires exactly ONE per-key read (the #664 hand-forward, end
 #          to end).
 #   Each leg is one pass: its token checks run over the outputs _run_at recorded.
+#
+# #658 legs (a linked worktree counts as its project's tree), over the same set,
+# from real worktrees at paths no naming convention covers:
+#   leg W  ($PWD in projA's worktree, pointer on B): every site refuses on scope.
+#   leg X  ($PWD in projB's worktree): every site passes silently, and its effects
+#          land in B as in leg 1.
 
 load 'helpers/common'
 . "$BATS_TEST_DIRNAME/lib/python3-spawn-log.bash"
@@ -461,6 +467,11 @@ _doc_protected() {
   [[ "$output" == *"SCOPE MISMATCH"* ]]
 }
 
+# _silent_run <i> — recorded run <i> printed neither a refusal nor the warning
+_silent_run() {
+  case "${RUN_OUTS[$1]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) return 1 ;; esac
+}
+
 # _runs_cover_doc — the runs this test recorded are exactly the doc's PROTECTED
 # set, one run each (no site ran twice, none was skipped)
 _runs_cover_doc() {
@@ -499,7 +510,7 @@ _runs_cover_doc() {
   _runs_cover_doc
   [ "${#RUN_READS[@]}" -eq "${#RUN_CMDS[@]}" ]
   for i in "${!RUN_OUTS[@]}"; do
-    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    _silent_run "$i" || bad+="not silent: ${RUN_CMDS[$i]}"$'\n'
     # at most one per-key get: every later in-process read came from the
     # hand-forward or the dump's memo. At most two dumps: one prime lost inside
     # $( … ) and retaken (12 sites today), never a prime per read. At least one
@@ -530,11 +541,45 @@ _runs_cover_doc() {
   # the shim was on the path: dumps were attempted and refused
   [ -s "$DEVAGENT_TMP/dump-refused.log" ]
   for i in "${!RUN_OUTS[@]}"; do
-    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    _silent_run "$i" || bad+="not silent: ${RUN_CMDS[$i]}"$'\n'
     # one read proves the guard ran its fast path; exactly one means every later
     # in-process read came from the hand-forward
     read -r g d <<< "${RUN_READS[$i]}"
     [ "$g" -eq 1 ] && [ "$d" -eq 0 ] || bad+="gets=$g dumps=$d: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
+  done
+  [ -z "$bad" ] || { printf '%s' "$bad"; false; }
+}
+
+@test "#658 leg W: from projA's linked worktree every PROTECTED site refuses on scope" {
+  local wt="$DEVAGENT_TMP/adhoc/a-wt" checked=0 cmd
+  git -C "$SOURCE_DIR" worktree add -q --detach "$wt"
+  [ -f "$wt/.git" ]
+  mkdir -p "$DOC_B/Issue-9x"
+  while IFS= read -r cmd; do
+    # the issue is pinned for #659's reason (leg 2): run-suite must reach the scope guard
+    DEVAGENT_ACTIVE_ISSUE=Issue-9 _run_at "$wt" guarded "$cmd"
+    [ "$status" -ne 0 ] || { echo "not refused: $cmd: $output"; false; }
+    [[ "$output" == *"SCOPE MISMATCH"* ]] || { echo "no mismatch: $cmd: $output"; false; }
+    [[ "$output" == *"inside project '$TEST_PROJECT'"* ]] || { echo "wrong project: $cmd: $output"; false; }
+    checked=$((checked + 1))
+  done < <(_protected_cmds)
+  [ "$checked" -eq "$(_doc_protected | grep -c .)" ]
+  devagent_refute_logged "issue/github"
+  devagent_refute_logged "code "
+}
+
+@test "#658 leg X: from projB's linked worktree every PROTECTED site passes silently" {
+  local wt="$DEVAGENT_TMP/adhoc/b-wt" i bad=""
+  git -C "$SRC_B" worktree add -q --detach "$wt"
+  [ -f "$wt/.git" ]
+  # The evidence scripts also ask which TREE they measure, and refuse from a
+  # worktree of it (#571). That is a different question from the scope.
+  export DEVAGENT_TREE_GUARD_OVERRIDE=1
+  _complete_all "$wt" guarded
+  _newcomers "$wt" guarded
+  _runs_cover_doc
+  for i in "${!RUN_OUTS[@]}"; do
+    _silent_run "$i" || bad+="not silent: ${RUN_CMDS[$i]}"$'\n'
   done
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }

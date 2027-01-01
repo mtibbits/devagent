@@ -165,6 +165,38 @@ _lit_clone() {
     [ "$status" -eq 0 ]
 }
 
+# _tree_guard <cwd> <GIT_DIR>: the guard alone, from <cwd>, with GIT_DIR exported.
+_tree_guard() {
+    cd "$1" || return
+    run env GIT_DIR="$2" bash -c ". '$DEVAGENT_ROOT/scripts/lib/paths.sh'; . '$DEVAGENT_ROOT/scripts/lib/io.sh'; . '$DEVAGENT_ROOT/scripts/lib/config.sh'; . '$DEVAGENT_ROOT/scripts/lib/state.sh'; . '$DEVAGENT_ROOT/scripts/lib/active.sh'; ACTIVE_TREE_DIR='$SOURCE_DIR'; ACTIVE_TREE_FROM=config; active_guard_tree probe"
+}
+
+@test "#658: an exported GIT_DIR does not change what the tree guard decides" {
+    local url=https://example.invalid/acme/testproj.git
+    devagent_fixture_projB 1                     # an unrelated repository, no origin
+    git -C "$SOURCE_DIR" remote add origin "$url"
+    git clone -q "$SOURCE_DIR" "$DEVAGENT_TMP/clone"
+    git -C "$DEVAGENT_TMP/clone" remote set-url origin "$url"
+    # a clone of the measured tree is refused, though GIT_DIR names a repository with no origin
+    _tree_guard "$DEVAGENT_TMP/clone" "$SRC_B/.git"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"TREE MISMATCH"*"$DEVAGENT_TMP/clone"*"separate clone"* ]]
+    # an unrelated repository is allowed, though GIT_DIR names the measured tree
+    _tree_guard "$SRC_B" "$SOURCE_DIR/.git"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -z "$output" ]
+    # a subdirectory of the measured tree is allowed, though GIT_DIR names another repository
+    mkdir -p "$SOURCE_DIR/sub"
+    _tree_guard "$SOURCE_DIR/sub" "$SRC_B/.git"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -z "$output" ]
+    # a linked worktree of the measured tree is refused, though GIT_DIR names nothing
+    git -C "$SOURCE_DIR" worktree add -q --detach "$DEVAGENT_TMP/linked"
+    _tree_guard "$DEVAGENT_TMP/linked" /nonexistent
+    [ "$status" -eq 1 ] || { echo "allowed: $output"; return 1; }
+    [[ "$output" == *"TREE MISMATCH"*"$DEVAGENT_TMP/linked"* ]]
+}
+
 @test "#656 leg A: cwd in a clone whose natural origin is the measured tree REFUSES, though the measured tree has no origin" {
     _clone "$SOURCE_DIR" "$DEVAGENT_TMP/clone"
     [ "$(git -C "$CLONE" remote get-url origin)" = "$SOURCE_DIR" ]     # the natural origin

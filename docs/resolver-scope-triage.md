@@ -71,17 +71,48 @@ carry both a read-only and a write-capable form behind one resolution site, so
 the table protects the site at its worst form. A future read-only subcommand
 added to a PROTECTED script inherits the guard; that is the safe direction.
 The guard itself cannot decide a scope when `$PWD` is under no configured
-`source_dir` — that branch allows with a warning naming the resolved project
-and its resolution source (see `active_guard_scope` in `scripts/lib/active.sh`).
+`source_dir` and in no worktree it can tie to one — that branch allows with a
+warning naming the resolved project and its resolution source (see `active_guard_scope` in `scripts/lib/active.sh`).
 Its fast path also cannot see NESTED configured source_dirs: cwd inside an
 inner project satisfies the resolved outer project's ancestor walk and is
 allowed. No configured projects nest today; the fast path's header says to
-drop it if they ever do. A git WORKTREE of a project (`branch.sh`'s
-`<source_dir>-wt` convention) is likewise outside every configured
-`source_dir`, so invocations from inside one land on the warned UNDECIDABLE
-branch — a known workflow-internal shape. The SCOPE question stays undecidable
-there (#572's domain, unchanged); the TREE question now has an answer:
-`active_guard_tree` (#571, `scripts/lib/active.sh`) refuses an evidence run
-invoked from a linked worktree — or an equal-`origin` clone — of the tree it
-would measure, via exactly the `git rev-parse --git-common-dir` derivation the
-earlier follow-up candidate here named.
+drop it if they ever do. A worktree of another project placed inside the
+resolved project's `source_dir` is allowed for the same reason.
+
+A linked git WORKTREE belongs to the project whose repository it was made from,
+at any path (#658). The guard finds the nearest `.git` above `$PWD`; when that is
+a file it asks git once for the common directory (`git rev-parse
+--git-common-dir`) and compares it, by device and inode, with each configured
+`source_dir`'s repository. From a worktree of another configured project the guard
+refuses; from a worktree of the resolved project it passes silently, before any
+project enumeration.
+
+What the worktree test cannot decide:
+
+- **Two configured projects that are checkouts of one repository.** When `$PWD` is
+  in one project's `source_dir`, that `source_dir` is a linked worktree, and the
+  other project is the resolved one, the call is allowed silently. Before #658 it
+  was refused. From a third worktree of that repository either project passes, and
+  any other resolved project is refused in the name of the first in config order.
+  Nothing detects such a config; the fast path's header says to drop the test if
+  one ever exists.
+- **Nested `source_dir`s, seen from a worktree.** With one project at a repository's
+  root and another in a subdirectory of it, a linked worktree belongs to the root's
+  project: the same subdirectory in the worktree is refused when the inner project is
+  the resolved one. In the main checkout it is allowed. And a `source_dir` that is a
+  subdirectory of another project's linked worktree passes silently for that other
+  project. No configured projects nest today.
+- **Still warned and allowed:** a worktree whose git cannot answer (its main
+  repository is gone, a `safe.directory` refusal, no git); a worktree of a
+  repository no project configures; a worktree of a project whose `source_dir` is a
+  subdirectory of its repository; the main checkout of a repository whose
+  configured `source_dir` is one of its linked worktrees; a submodule or a separate
+  clone nested inside a linked worktree; anything inside a bare repository, or a
+  `source_dir` that is one; and a `$PWD` spelled through a symlink to below the
+  worktree's root.
+- **A clone is not a worktree.** It shares no common directory with the configured
+  checkout, so an equal-`origin` clone stays undecidable here.
+
+The TREE question is separate: `active_guard_tree` (#571, `scripts/lib/active.sh`)
+refuses an evidence run invoked from a linked worktree, or an equal-`origin` clone,
+of the tree it would measure.

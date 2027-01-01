@@ -93,6 +93,7 @@ a different configured project than the resolved one — the die names both
 projects, both active issues, and the resolution source. An explicit scope
 (positional or `--project`) is never questioned; a cwd under no configured
 `source_dir` allows with a warning naming the resolved project and source.
+Since #658 a linked git worktree counts as its project's tree, at any path.
 Per-call escape: `DEVAGENT_SCOPE_GUARD_OVERRIDE=1` — truth-valued
 (empty/`0`/`false` do not disable), and not a substitute for passing the
 scope. `next.sh` guards BEFORE its pointer refresh, so a mismatched bare

@@ -45,7 +45,8 @@ one that resolved: the error names both projects, both active issues, and
 where the resolution came from. Passing the project explicitly (positionally
 or via `--project`) always satisfies the *scope* guard; running from a
 directory outside any configured project proceeds with a warning naming what
-was resolved. The per-call escape hatch is `DEVAGENT_SCOPE_GUARD_OVERRIDE=1`
+was resolved. A linked git worktree counts as its project's tree, wherever it is
+([#658](https://github.com/mtibbits/devagent/issues/658)). The per-call escape hatch is `DEVAGENT_SCOPE_GUARD_OVERRIDE=1`
 (an empty or `0` value does not disable it). The full PROTECTED/EXEMPT triage
 lives in `docs/resolver-scope-triage.md`. Separately, since
 [#571](https://github.com/mtibbits/devagent/issues/571) the two *evidence*
