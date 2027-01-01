@@ -94,6 +94,9 @@
 # replaces it.
 # devdoc-commit-target.bats (#1388): PROVISIONAL, an estimate on the lib_answer.bats rule
 # (Linux 70 s, one file at a time, scaled by 248/65). The PR's own first run replaces it.
+# crrf-run.bats and crrf-followup.bats (#928): estimates, no CI time yet. Summed test seconds on a
+# loaded box (120 s, 129 s), divided by 1.45 (hold-capture.bats there, 41.7 s, to its quiet 28.7 s),
+# then scaled by 248/65 as #1244's rows are. The PR's own first run replaces them.
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -108,6 +111,8 @@ checklist-readers.bats 399
 checklist-round.bats 113
 claims-check.bats 453
 commit-guard.bats 56
+crrf-followup.bats 339
+crrf-run.bats 316
 devdoc-commit-target.bats 267
 devdoc-sync-entry.bats 87
 devdoc-sync.bats 324

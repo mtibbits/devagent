@@ -46,6 +46,8 @@
 # Hand-derived (#1388): devdoc-commit-target.bats, the same way (70 s, one file at a time).
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
+# Hand-derived (#928): crrf-run.bats and crrf-followup.bats, summed test seconds on that box (83 s and
+# 89 s, a loaded run divided by 1.45), times 0.76.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -116,6 +118,8 @@ config-reads-bench.bats 5
 config-reads-equiv.bats 18
 config.bats 8
 conn-diag.bats 1
+crrf-followup.bats 68
+crrf-run.bats 63
 crrf.bats 1
 depends-check.bats 11
 depends.bats 1
