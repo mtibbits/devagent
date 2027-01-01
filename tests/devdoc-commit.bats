@@ -561,3 +561,23 @@ PAGE="$BATS_TEST_DIRNAME/../commands/devdoc-commit.md"
     grep -E '^\| `--time-limit' "$PAGE" | grep -qF "$limit"
     grep -qF '`0` **done**, `3` **incomplete**, `1` **failed**' "$PAGE"
 }
+
+# --- the documents ----------------------------------------------------------
+@test "#1414 the config docs, the skeleton and the script agree on the quiet time" {
+    local line='# devdoc_quiet_minutes = 90' f
+    grep -q '^readonly QUIET_MINUTES=90 ' "$S"
+    for f in docs/configuration.md templates/config.toml.skel; do
+        [ "$(grep -cE "^$line( |\$)" "$DEVAGENT_ROOT/$f")" -eq 1 ] || { echo "$f"; return 1; }
+    done
+    # The skeleton's own line, switched on, is one the script reads.
+    { echo '[defaults]'; grep -E "^$line" "$DEVAGENT_ROOT/templates/config.toml.skel" | sed 's/^# //; s/90/600/'; } >> "$CFG"
+    _run --list
+    _is 0 'devdoc-commit listing (quiet for 600 min)' '  done: nothing to commit'
+}
+
+@test "#1414 the Hosts section names this command as a reader" {
+    local hosts
+    hosts="$(awk '/^## /{on=($0 == "## Hosts")} on' "$DEVAGENT_ROOT/docs/configuration.md" | tr '\n' ' ')"
+    [[ "$hosts" == *'`/devagent:devdoc-commit` (#1414) reads the `[hosts]` tables for this machine'"'"'s name only'* ]]
+    [[ "$hosts" != *'No other command reads them'* ]]
+}
