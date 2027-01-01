@@ -35,10 +35,10 @@ says the draft is approved. These are guards against accidents, not a security b
 
 | Exit | Meaning | What to do |
 |---|---|---|
-| 0 | applied and committed | show the lines it printed |
+| 0 | applied and committed, even when a warning says that the draft's folder could not be finished | show the lines it printed, a warning too |
 | 1 | refused or failed; the layer is unchanged | show the message; it names what to strike, close or repair |
 | 2 | the arguments are wrong | show the usage line |
-| 3 | the layer cannot be written now: `commit_devdoc` is not true, a lock is held, the file is dirty or untracked, devDoc is mid-merge, or the path is a link or outside the devDoc repository | show the message; give the same command again once that is settled |
+| 3 | the layer cannot be written now: `commit_devdoc` is not true, a lock is held, the file is dirty or untracked or was changed while the command ran, devDoc is mid-merge, or the path is a link or outside the devDoc repository | show the message; give the same command again once that is settled |
 | 9, 10 | a trust refusal | show the message and stop |
 
 On any exit but 0, stop after the message: strike nothing and re-run nothing without the

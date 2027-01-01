@@ -35,8 +35,8 @@
 # unless devdoc-commit-target.sh (#1388) has committed it, which changes nothing here.
 #
 # Exit: 0 done | 1 refused or failed, the layer unchanged | 2 usage | 3 apply: the layer
-# cannot be written now (commit_devdoc not true, a lock held, the file dirty or untracked,
-# the repository mid-merge, the path outside the devDoc repository or a link).
+# cannot be written now (commit_devdoc not true, a lock held, the file dirty, untracked or
+# changed meanwhile, the repository mid-merge, the path outside the devDoc repository or a link).
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -581,7 +581,7 @@ cmd_check() {
 _still_there() {
     local rows class bytes text i ord bad=0
     local -A count=() seen=()
-    rows="$(_entries "$LAYER_FILE")" || die "cannot read the entries of $LAYER_FILE"
+    rows="$(_entries "$tmp/live.md")" || die "cannot read the entries of $LAYER_FILE"
     while IFS=$'\t' read -r class _ _ _ bytes text; do
         [ -n "$class" ] || continue
         count[$text]=$((${count[$text]:-0} + 1)); seen[$text]="$class $bytes"
@@ -618,9 +618,12 @@ _no_staged_ops() {
         for ly in workflow project; do
             if [ "$ly" = workflow ]; then f="${paths%%$'\n'*}"; else f="${paths#*$'\n'}"; fi
             [ -n "$f" ] && [ "$f" -ef "$LAYER_FILE" ] || continue
-            for f in "$dd"/*/potholes-promotion.md; do
+            [ -r "$dd" ] && [ -x "$dd" ] || die "cannot look for a staged operation of $pr in $dd; make that folder readable"
+            for dir in "$dd"/*/; do
+                dir="${dir%/}" f="${dir%/}/potholes-promotion.md"
+                [ -d "$dir" ] || continue                    # no folder at all: the pattern itself
+                [ -x "$dir" ] || die "cannot look for a staged operation of $pr in $dir; make that folder readable"
                 [ -e "$f" ] || continue
-                dir="$(dirname -- "$f")"
                 old="$(potholes_stage_targets "$f" "$ly")" \
                     || die "cannot read the staged operations of $pr ${dir##*/} in $f; repair or remove that file"
                 while IFS= read -r old; do
@@ -635,18 +638,21 @@ _no_staged_ops() {
     done <<< "$names"
     [ "$bad" -eq 0 ] || exit 1
 }
-# _commit_layer <draft-id> — SETTER: SHA. Writes $tmp/result.md over the layer and commits it.
-# HUP, INT and TERM are ignored over both, so this script outlives git and decides by what
-# HEAD then holds: the new text is a commit that stands; anything else puts the old text
-# back, because a dirty layer makes the next drain defer. Only a KILL here leaves one. The
-# caller restores the signals.
+# _commit_layer <draft-id> — SETTER: SHA. Writes $tmp/result.md over the layer and commits it,
+# unless the layer is no longer the $tmp/live.md that was judged. HUP, INT, TERM and PIPE are
+# ignored over both, so this script outlives git and decides by what HEAD then holds: the new
+# text is a commit that stands; anything else puts the old text back, because a dirty layer
+# makes the next drain defer. Only a KILL here leaves one. The caller restores the signals.
 _commit_layer() {
     local want
     want="$("$DEVAGENT_GIT" -C "$LAYER_REPO" hash-object --path="$LAYER_REL" -- "$tmp/result.md")" || die "git hash-object failed"
-    cat -- "$LAYER_FILE" > "$tmp/before.md"
-    trap '' HUP INT TERM
+    trap '' HUP INT TERM PIPE
+    if ! cmp -s -- "$tmp/live.md" "$LAYER_FILE"; then
+        warn "$LAYER_WHO: $LAYER_FILE was changed while this ran — $LAYER_KEPT; re-run $LAYER_RERUN once that edit is committed"
+        exit 3
+    fi
     if ! cat -- "$tmp/result.md" > "$LAYER_FILE"; then
-        cat -- "$tmp/before.md" > "$LAYER_FILE" || die "$LAYER_FILE could not be written and could not be restored; restore it with git checkout"
+        _put_back || die "$LAYER_FILE could not be written and could not be restored; restore it with git checkout"
         die "$LAYER_FILE could not be written and is restored; the draft can still be applied"
     fi
     if ! devdoc_commit_paths "$LAYER_REPO" --no-add -s -q -m "chore: curate the $layer pothole layer" \
@@ -654,15 +660,17 @@ _commit_layer() {
         if [ "$("$DEVAGENT_GIT" -C "$LAYER_REPO" rev-parse -q --verify "HEAD:$LAYER_REL" 2>/dev/null)" = "$want" ]; then
             devdoc_git_index -C "$LAYER_REPO" reset -q -- "$LAYER_REL" || true    # git was cut off before it wrote its index
         else
-            cat -- "$tmp/before.md" > "$LAYER_FILE" \
-                || die "the layer was not committed ($DEVDOC_COMMIT_WHY) and could not be restored; restore it with git checkout"
+            _put_back || die "the layer was not committed ($DEVDOC_COMMIT_WHY) and could not be restored; restore it with git checkout"
             die "the layer was not committed ($DEVDOC_COMMIT_WHY) and is restored; the draft can still be applied"
         fi
     fi
-    SHA="$("$DEVAGENT_GIT" -C "$LAYER_REPO" log -1 --format=%H -- "$LAYER_REL")"
+    SHA="$("$DEVAGENT_GIT" -C "$LAYER_REPO" log -1 --format=%H -- "$LAYER_REL")" || SHA=unknown
 }
+# _put_back — the old text, unless it still stands there: a file that could not be opened
+# was never touched.
+_put_back() { cmp -s -- "$tmp/live.md" "$LAYER_FILE" || cat -- "$tmp/live.md" > "$LAYER_FILE"; }
 cmd_apply() {
-    local id="${1:-}" digest="${2:-}" seal left
+    local id="${1:-}" digest="${2:-}" seal size
     [ -n "$id" ] && [ -n "$digest" ] || usage
     _strike_arg "${@:3}"
     ! devagent_unattended || die "only the operator approves a curation, and this session is unattended"
@@ -678,25 +686,27 @@ cmd_apply() {
 
     LAYER_WHO="curate-potholes" LAYER_KEPT="the draft stays as it is" LAYER_RERUN="/devagent:curate-apply"
     layer_write_open - "/devagent:curate-apply $project $id $digest${STRIKE:+ --strike $STRIKE}"
-    layer_rail "$layer" "$LAYER_FILE"
     tmp="$(mktemp -d)"
+    cat -- "$LAYER_FILE" > "$tmp/live.md"               # before the rail, which finds it clean
+    layer_rail "$layer" "$LAYER_FILE"
     _load "$DIR/base.md"
     _judge_proposals
     _still_there
     _no_staged_ops
-    _build_result "$LAYER_FILE" "$tmp/result.md"
-    _result_checks "$LAYER_FILE" "$tmp/result.md"
+    _build_result "$tmp/live.md" "$tmp/result.md"
+    _result_checks "$tmp/live.md" "$tmp/result.md"
     permission_gate "$project" commit_devdoc "curate-potholes plan: commit $LAYER_REL in $LAYER_REPO for draft $id"
     _commit_layer "$id"
-    printf 'commit: %s\nstruck: %s\n' "$SHA" "${STRIKE:-none}" > "$DIR/applied"
-    trap - HUP INT TERM
-    rm -f "$DIR/base.md" "$DIR"/entries-*.md
+    # The commit stands. Exit 1 says that the layer is unchanged, so nothing below may fail.
+    if ! printf 'commit: %s\nstruck: %s\n' "$SHA" "${STRIKE:-none}" > "$DIR/applied" || ! rm -f "$DIR/base.md" "$DIR"/entries-*.md; then
+        warn "the layer is committed as $SHA, but the record in $DIR could not be finished; delete that folder" || true
+    fi
+    trap - HUP INT TERM PIPE
     devdoc_commit_dir "$devdoc_dir" "$DIR" - "chore: record pothole curation $id" || true
-    _size "$LAYER_FILE"
-    potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B"
-    left=$((P_N - ${#STRUCK[@]}))
+    size="$(_size "$LAYER_FILE" && potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B" && printf '%s' "$POTHOLES_SIZE_TEXT")" \
+        || size="not measured"
     printf '%s %s applied to %s\ncommit: %s (not pushed; the sync of the next close pushes it)\nsize: %s\n' \
-        "$(_n "$left" proposal proposals)" "$(_kinds)" "$LAYER_FILE" "$SHA" "$POTHOLES_SIZE_TEXT"
+        "$(_n "$((P_N - ${#STRUCK[@]}))" proposal proposals)" "$(_kinds)" "$LAYER_FILE" "$SHA" "$size" || true
 }
 
 "cmd_$verb" "$@"

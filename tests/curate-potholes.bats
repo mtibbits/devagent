@@ -689,6 +689,27 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     PROJ_REG="$WF" stops 1 "cannot look up the pothole layers of project lawFirm; repair potholes and potholes_workflow under [project.lawFirm.paths] or [paths] in config.toml"
 }
 
+@test "an issue folder that cannot be entered stops the apply" {
+    [ "$(id -u)" -ne 0 ] || skip "root enters any folder"
+    ready
+    stage --amend --layer project "$BETA" '- beta: reworded (Issue-14; Issue-1).'
+    chmod 000 "$ID"
+    stops 1 "cannot look for a staged operation of testproj in $ID; make that folder readable" || { chmod 755 "$ID"; false; }
+    chmod 755 "$ID"
+    chmod 311 "$DEVDOC_DIR"
+    stops 1 "cannot look for a staged operation of testproj in $DEVDOC_DIR; make that folder readable" || { chmod 755 "$DEVDOC_DIR"; false; }
+    chmod 755 "$DEVDOC_DIR"
+}
+
+@test "a staged operation on the entry of a struck proposal does not stop the apply" {
+    ready
+    stage --amend --layer project "$BETA" '- beta: reworded (Issue-14; Issue-1).'
+    apply --strike 2; applied
+    run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    applied
+    grep -qxF -- '- beta: reworded (Issue-14; Issue-1).' "$PROJ_REG"
+}
+
 @test "potholes_stage_targets prints what real staged operations take away" {
     layer
     use_workflow
@@ -771,26 +792,89 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
 }
 
 @test "a signal during the commit leaves layer and HEAD equal" {
-    local hook="$DEVDOC_REPO/.git/hooks/pre-commit" mark="$BATS_TEST_TMPDIR/in-hook" who pid i
-    for who in script group; do
+    local hook="$DEVDOC_REPO/.git/hooks/pre-commit" mark="$BATS_TEST_TMPDIR/in-hook" who sig pid i
+    # A background job of a shell ignores INT from birth, so the launcher resets the signals.
+    local launch='import os, signal, sys
+for s in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM): signal.signal(s, signal.SIG_DFL)
+os.setsid(); os.execv(sys.argv[1], sys.argv[1:])'
+    while read -r who sig; do
         ready
         mkdir -p "${hook%/*}"
         printf '#!/bin/sh\n: > "%s"\nsleep 1\n' "$mark" > "$hook"; chmod +x "$hook"
         rm -f "$mark"
-        setsid "$CUR" apply "$TEST_PROJECT" "$DRAFT" "$DIG" > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- & pid=$!
+        python3 -c "$launch" "$CUR" apply "$TEST_PROJECT" "$DRAFT" "$DIG" > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- < /dev/null & pid=$!
         for i in $(seq 200); do [ ! -e "$mark" ] || break; sleep 0.05; done
         [ -e "$mark" ]
-        if [ "$who" = script ]; then kill -TERM "$pid"; else kill -TERM -- "-$pid"; fi
+        if [ "$who" = script ]; then kill "-$sig" "$pid"; else kill "-$sig" -- "-$pid"; fi
         i=0; wait "$pid" || i=$?
         sleep 1.2                                          # an orphaned hook ends
-        clean || { echo "$who: $(git -C "$DEVDOC_REPO" status --porcelain)"; return 1; }
+        clean || { echo "$who $sig: $(git -C "$DEVDOC_REPO" status --porcelain)"; return 1; }
         cmp "$PROJ_REG" <(git -C "$DEVDOC_REPO" show HEAD:testproj/templates/potholes.md)
         [ ! -e "$PROJ_REG.lock" ]
         if [ "$i" -eq 0 ]; then grep -q 'dropped by curation' "$PROJ_REG"; [ -e "$DIR/applied" ]
         else [ "$(grep -c 'dropped by curation' "$PROJ_REG")" -eq 0 ]; [ ! -e "$DIR/applied" ]; fi
         [ "$who" = group ] || [ "$i" -eq 0 ]              # git was not hit, so the commit stands
         rm -f "$hook"
-    done
+    done <<< $'script TERM\ngroup TERM\nscript HUP\ngroup INT'
+}
+
+@test "a reader that goes away during the commit leaves layer and HEAD equal" {
+    ready
+    : > "$DEVDOC_REPO/.git/index.lock"                     # the wait for it writes a line
+    DEVAGENT_DEVDOC_INDEX_WAIT_MS=300 "$CUR" apply "$TEST_PROJECT" "$DRAFT" "$DIG" 2>&1 | true
+    clean
+    [ ! -e "$DIR/applied" ]
+    rm "$DEVDOC_REPO/.git/index.lock"
+    apply; applied
+}
+
+@test "a layer that cannot be written is put back" {
+    ready
+    local bin="$BATS_TEST_TMPDIR/bin" real
+    real="$(command -v cat)"
+    mkdir "$bin"
+    # the disk is full half way through the new text
+    printf '%s\n' '#!/usr/bin/env bash' 'case "${!#}" in */result.md) head -c 200 -- "${!#}"; exit 1 ;; esac' "exec '$real' \"\$@\"" > "$bin/cat"
+    chmod +x "$bin/cat"
+    PATH="$bin:$PATH" stops 1 "$PROJ_REG could not be written and is restored; the draft can still be applied"
+    clean
+    [ "$(id -u)" -eq 0 ] || {
+        chmod 444 "$PROJ_REG"
+        stops 1 "$PROJ_REG could not be written and is restored; the draft can still be applied"
+        chmod 644 "$PROJ_REG"
+    }
+    apply; applied
+}
+
+@test "an edit made while the apply runs is kept, and stops it" {
+    ready
+    # the edit lands after every check, just before the write
+    printf '%s\n' '#!/usr/bin/env bash' \
+        "case \" \$* \" in *' hash-object '*) sed -i '/^- epsilon: /a - zeta: by hand (Issue-19).' '$PROJ_REG' ;; esac" \
+        'exec git "$@"' > "$BATS_TEST_TMPDIR/git-edit"
+    chmod +x "$BATS_TEST_TMPDIR/git-edit"
+    DEVAGENT_GIT="$BATS_TEST_TMPDIR/git-edit" apply
+    [ "$status" -eq 3 ] || { echo "$output"; false; }
+    [[ "$output" == *"$PROJ_REG was changed while this ran — the draft stays as it is; re-run /devagent:curate-apply once that edit is committed"* ]]
+    grep -qxF -- '- zeta: by hand (Issue-19).' "$PROJ_REG"
+    grep -qxF -- "$BETA" "$PROJ_REG"
+    [ ! -e "$DIR/applied" ]
+    devdoc_commit by-hand
+    apply; applied
+    grep -qxF -- '- zeta: by hand (Issue-19).' "$PROJ_REG"
+}
+
+@test "a record that cannot be written does not make the commit a failure" {
+    [ "$(id -u)" -ne 0 ] || skip "root writes any folder"
+    ready
+    chmod 555 "$DIR"
+    apply
+    chmod 755 "$DIR"
+    applied
+    clean
+    grep -q 'dropped by curation' "$PROJ_REG"
+    [[ "$output" == *"the layer is committed as $(git -C "$DEVDOC_REPO" log -1 --format=%H -- "$PROJ_REG"), but the record in $DIR could not be finished; delete that folder"* ]]
+    [[ "$output" == *"4 proposals "*" applied to $PROJ_REG"* ]]
 }
 
 @test "the next drain applies an add and an amend without deferring" {
@@ -818,6 +902,13 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     stops 1 "$DRAFT has changed since it was checked; run check again and read the new draft.md"
     recheck
     DIG="$old" stops 1 "$old is not the digest of this draft"
+    # the target and the copy of the layer are part of what was approved
+    sed -i 's/^max_bytes: .*/max_bytes: 99999/' "$DIR/meta"
+    stops 1 "$DRAFT has changed since it was checked"
+    recheck
+    printf '\n' >> "$DIR/base.md"
+    stops 1 "$DRAFT has changed since it was checked"
+    recheck
     sed -i 's/Reason: the same lesson/Reason: another lesson/' "$DIR/draft.md"
     stops 1 "$DRAFT has changed since it was checked"
     rm "$DIR/checked"
@@ -833,6 +924,13 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
 
 # block <file> <n> — the n-th ```text block of a command body.
 block() { awk -v want="$2" '/^```text$/ { n++; on = (n == want); next } /^```$/ { on = 0 } on' "$1"; }
+
+@test "curate.md has the lost lessons looked for before the check" {
+    local doc="$DEVAGENT_ROOT/commands/curate.md" look check
+    look="$(grep -n 'look for every trigger and every remedy' "$doc" | cut -d: -f1)"
+    check="$(grep -n 'curate-potholes.sh" check <project>' "$doc" | cut -d: -f1)"
+    [ -n "$look" ] && [ "$look" -lt "$check" ]
+}
 
 @test "the example in curate.md passes check" {
     local doc="$DEVAGENT_ROOT/commands/curate.md" page

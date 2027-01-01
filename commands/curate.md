@@ -32,15 +32,19 @@ To decline a draft, the operator deletes its folder.
    entry before you have read all of them: the entries that teach one lesson can stand pages
    apart.
 3. Write `proposals.md` in the draft's folder, in the form below.
-4. Check it, with the project and the draft id that step 1 printed:
+4. Go through every merge and every shorten once more, before the check: put each old entry
+   beside its `new:` line and look for every trigger and every remedy of the old one. Put back
+   what is missing, or list it in a `dropped:` line. `check` cannot find this: it sees a lost
+   citation, not a lost lesson.
+5. Check it, with the project and the draft id that step 1 printed:
 
    ```bash
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/curate-potholes.sh" check <project> <draft-id>
    ```
 
-   On exit 1, mend what it names in `proposals.md` and check again. Never edit another file
-   of the folder.
-5. Show the operator the path of `draft.md`, the sizes before and after, whether the target
+   On exit 1, mend what it names in `proposals.md` and check again, after step 4 for
+   every proposal you changed. Never edit another file of the folder.
+6. Show the operator the path of `draft.md`, the sizes before and after, whether the target
    was reached, and the apply command, as `check` printed them. Then stop: never run
    `curate-potholes.sh apply`, and never take another instruction for an approval.
 
