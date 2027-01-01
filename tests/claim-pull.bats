@@ -15,8 +15,11 @@ load 'lib/quarantine-fixture'
 CLAIM="devagent:claimed"
 KEY="github:github.com/acme/widgets#9"
 
+UNOWNED="carries the claim label, but no worker this policy lists holds it."
+
 setup() {
   qf_project
+  cp "$DA_HOME/state/wid.toml" "$BATS_TEST_TMPDIR/state.inwork"
   qf_empty_slot
   qf_sleep_stub
   STATE="$DA_HOME/state/wid.toml"
@@ -150,6 +153,22 @@ _reset() {
   done
 }
 
+@test "pull claim: hosts whose policies list different workers never both proceed" {
+  local first
+  for first in 1001 1003; do
+    _reset
+    QF_WORKERS='"github:1001"' qf_policy separate
+    if [ "$first" = 1001 ]; then _ev 0 2 1003 L > "$QB_DIR/claim.post.tsv"
+    else _ev 0 1 1003 L > "$QB_DIR/claim.pre.tsv"; echo 1 > "$QB_DIR/seq"; fi
+    _pull
+    if [ "$first" = 1001 ]; then _rc 0 "1001 first"
+    else _rc 8 "1001 second"; _elsewhere "$UNOWNED"; _nothing_written; fi
+    QF_WORKERS='"github:1003"' qf_policy separate
+    _pull 1003
+    if [ "$first" = 1003 ]; then _rc 0 "1003 first"; else _rc 8 "1003 second"; _elsewhere "$UNOWNED"; fi
+  done
+}
+
 @test "pull claim: a non-holder worker's removal does not reset the holder" {
   qf_policy separate
   { _ev 1 1 1003 L; _ev 2 2 1001 U; } > "$QB_DIR/events.tsv"
@@ -182,7 +201,7 @@ later|is in a later stage.
 closed|is closed.
 assigned|is assigned to another worker, github:1003.
 ambiguous|has same-second claims with no known order.
-unowned|carries the claim label, but no worker holds it.
+unowned|carries the claim label, but no worker this policy lists holds it.
 ROWS
 }
 
@@ -200,6 +219,80 @@ ROWS
   run ! grep -q '^transition' "$QB_DIR/calls"
   grep -qF "trust: claim $KEY holder=github:1001 seq=41 kept" "$DEVDOC/Issue-9/checklist.md"
   [ "$(qf_get claims.Issue-9)" = github:1001 ]
+}
+
+@test "pull claim: the holder in a later stage is not refused" {
+  qf_policy separate 'later_stages = ["In Review"]'
+  { _ev 1 41 1001 L; _ev 2 42 4004 L 'LA_r In Review'; } > "$QB_DIR/events.tsv"
+  _pull; _rc 0
+  [[ "$stderr" == *"holder=github:1001 seq=41 kept"* ]]
+  run ! grep -q '^transition' "$QB_DIR/calls"
+}
+
+@test "pull claim: a held ticket assigned to another worker refuses both" {
+  qf_policy separate
+  { _ev 1 41 1001 L; _ev 2 42 4004 assigned 1003; } > "$QB_DIR/events.tsv"
+  _pull; _rc 8 holder
+  _elsewhere "is assigned to another worker, github:1003."
+  _nothing_written
+  _pull 1003; _rc 8 assignee
+  _elsewhere "is held by github:1001."
+}
+
+@test "pull claim: a claim label that is also a stage label exits 9 before the fetch" {
+  local stage
+  for stage in on_draft_start on_ship on_merge; do
+    _reset
+    python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" "project.wid.issue_workflow.$stage" "DevAgent:Claimed"
+    qf_policy separate
+    _pull; _rc 9 "$stage"
+    [[ "$stderr" == *"the claim label $CLAIM is also the project's $stage label; a transition would remove the claim"* ]]
+    _nothing_written
+    run ! grep -qE '^(transition|\[issue\])' "$QB_DIR/calls"
+    python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/config.toml" "project.wid.issue_workflow.$stage"
+  done
+}
+
+# _released_in_work: Issue-7, quarantined in work on branch feat/7-widgets, and
+# released by the approver; its context is saved and the slot is empty.
+_released_in_work() {
+  _reset
+  rm -f "$DEVDOC/Issue-7/QUARANTINE"
+  cp "$BATS_TEST_TMPDIR/state.inwork" "$STATE"
+  qf_ev 2026-11-02T09:00:00Z 5 1001 user labeled
+  run bash -c '
+    set -euo pipefail
+    for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+    trust_entry_check next wid; quarantine_guard next wid'
+  [ "$status" -eq 11 ]
+  [ -e "$DEVDOC/Issue-7/QUARANTINE" ]
+  qf_ev 2026-11-02T09:30:00Z 9 2002 user unlabeled
+  echo 9 > "$QB_DIR/seq"
+}
+
+@test "pull claim: a refusal after a release keeps the marker, and the next pull restores the context" {
+  local row want
+  while read -r row want; do
+    qf_policy separate 'later_stages = ["In Review"]'
+    _released_in_work
+    case "$row" in
+      unmapped) TRUST_FIXTURE_NO_CLAIM=1 qf_policy separate ;;
+      flake) echo 1 > "$QB_DIR/label.claim.rc" ;;
+      later) _ev 1 41 4004 L 'LA_r In Review' >> "$QB_DIR/events.tsv" ;;
+      write) echo 1 > "$QB_DIR/transition.claim.rc" ;;
+      fetch) export GH_STUB_CASE=fail ;;
+    esac
+    run --separate-stderr "$PULL" wid origin 7; _rc "$want" "$row"
+    [ -e "$DEVDOC/Issue-7/QUARANTINE" ] || { echo "$row: marker gone" >&2; false; }
+    unset GH_STUB_CASE
+    rm -f "$QB_DIR/label.claim.rc" "$QB_DIR/transition.claim.rc"
+    [ "$row" != later ] || _ev 30 77 4004 U 'LA_r In Review' >> "$QB_DIR/events.tsv"
+    qf_policy separate 'later_stages = ["In Review"]'
+    run --separate-stderr "$PULL" wid origin 7; _rc 0 "$row, retry"
+    [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
+    [ "$(qf_get active_issue)" = Issue-7 ]
+    [ "$(qf_get branch)" = feat/7-widgets ] || { echo "$row: branch [$(qf_get branch)]" >&2; false; }
+  done <<< $'unmapped 9\nflake 10\nlater 8\nwrite 10\nfetch 1'
 }
 
 @test "pull claim: try-later table exits 10 and writes nothing" {

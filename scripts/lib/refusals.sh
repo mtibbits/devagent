@@ -81,6 +81,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [raw-body]='the raw body of %s is not read under a trust policy; pull stages and screens the ticket'
   [claim-unmapped]='the trust policy sets no claim label; a scope cannot run without one'
   [claim-label-missing]='the claim label %s is not on %s; devagent does not create labels'
+  [claim-stage-label]='the claim label %s is also the project'"'"'s %s label; a transition would remove the claim'
   [claim-write-failed]='the claim label could not be written on %s (exit %s)'
   [claim-unconfirmed]='the claim on %s is not in events after %s reads'
   [screen-host]='the screen cannot run on this host (%s): %s; nothing was written'
@@ -174,7 +175,7 @@ claim_message() {
   case "$1" in
     held)      why="is held by ${3:-?}." ;;
     ambiguous) why="has same-second claims with no known order." ;;
-    unowned)   why="carries the claim label, but no worker holds it." ;;
+    unowned)   why="carries the claim label, but no worker this policy lists holds it." ;;
     closed)    why="is closed." ;;
     later)     why="is in a later stage." ;;
     assigned)  why="is assigned to another worker, ${3:-?}." ;;

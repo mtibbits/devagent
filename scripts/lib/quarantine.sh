@@ -659,9 +659,10 @@ quarantine_guard_dir() {
 # a deleted or renamed label stops the queue; 2 and 78 refuse 9 too: with no
 # state-exists verb a renamed label would read `none`; any other failure asks
 # for a retry, naming state-exists, #1048). Then the decision in pull mode:
-# exit 7 while quarantined. On a release by a trusted approver it removes the
-# marker and leaves QUARANTINE_RELEASED=prework|inwork for the promotion block
-# and the parked row's flip.
+# exit 7 while quarantined. On a release by a trusted approver it leaves
+# QUARANTINE_RELEASED=prework|inwork for the promotion block and the parked row's
+# flip. The marker stays until pull has passed every check and written issue.md
+# (#719): it is what tells the next pull of a refused one to restore the context.
 quarantine_pull_guard() {
   local project="$1" id="$2" dir="$3" label rc=0
   if [ "${TRUST_IN_SCOPE:-0}" = 1 ]; then
@@ -679,7 +680,6 @@ quarantine_pull_guard() {
     fi
   fi
   _quarantine_decide "$dir" "$project" "$id" pull
-  if [ -n "$QUARANTINE_RELEASED" ]; then rm -f "$dir/QUARANTINE"; fi
 }
 
 # quarantine_verdict <project> <issue_dir> [<candidate>]: `PASS` or

@@ -166,7 +166,15 @@ _holder_rows() {
   _row "a worker's label" "$A 11" "1 11 $A L"
   _row "a person's label" "unowned -" "1 11 $P L"
   _row "a person's label, removed" "none -" "1 11 $P L" "2 12 $P U"
-  _row "a person's label, then a worker's" "$A 12" "1 11 $P L" "2 12 $A L"
+  _row "a person's label, then a worker's" "unowned -" "1 11 $P L" "2 12 $A L"
+  _row "a person's label, removed, then a worker's" "$A 13" "1 11 $P L" "2 12 $P U" "3 13 $A L"
+  _row "a label by nobody known, then a worker's" "unowned -" "1 11 ? L" "2 12 $A L"
+  _row "one second, a person first" "unowned -" "1 11 $P L" "1 12 $A L"
+  _row "one second, a worker, then a person" "$A 11" "1 11 $A L" "1 12 $P L"
+  _row "one second, a person and a worker, a seq ?" "ambiguous -" "1 ? $P L" "1 12 $A L"
+  _row "a person's label, then a worker's label and a removal unordered" "ambiguous -" "1 11 $P L" "2 ? $P U" "2 ? $A L"
+  _row "a person's label, then two workers' unordered" "unowned -" "1 11 $P L" "2 ? $A L" "2 ? $B L"
+  _row "a person's label unordered, then a worker's" "unowned -" "1 ? $P L" "1 ? $F L" "2 12 $A L"
   _row "a former worker's label" "unowned -" "1 11 $F L"
   _row "A, then B" "$A 11" "1 11 $A L" "2 12 $B L"
   _row "one second, A first" "$A 11" "1 11 $A L" "1 12 $B L"
@@ -325,7 +333,7 @@ _reads_then() {
   _rec 1 11 "$P" L | tee "$QB_DIR"/events.{2,3,4,5,6,7}.tsv >/dev/null
   run _seq "$A"
   [ "$status" -eq 8 ]
-  [ "${lines[-3]}" = "CLAIMED ELSEWHERE: $QK_KEY carries the claim label, but no worker holds it." ]
+  [ "${lines[-3]}" = "CLAIMED ELSEWHERE: $QK_KEY carries the claim label, but no worker this policy lists holds it." ]
 }
 
 @test "claim_pull_guard: the assignment rule and coverage (#719)" {
@@ -349,10 +357,18 @@ _reads_then() {
   echo 5 > "$QB_DIR/kinds.rc"
   quarantine_events_forget; run claim_pull_guard wid Issue-9
   [ "$status" -eq 10 ]
-  # The holder's own ticket is its own, whoever is assigned.
+  # A held ticket that a person assigns to another worker refuses its holder
+  # too, until a person resolves it; a partial coverage proves no assignee.
   _rec 2 12 "$A" L >> "$QB_DIR/events.tsv"
+  quarantine_events_forget; run claim_pull_guard wid Issue-9
+  [ "$status" -eq 10 ]
+  rm "$QB_DIR/kinds.rc"
   quarantine_events_forget; claim_pull_guard wid Issue-9
   [ "$CLAIM_TOOK" = kept ]
+  rm "$QB_DIR/kinds.tsv"
+  quarantine_events_forget; run claim_pull_guard wid Issue-9
+  [ "$status" -eq 8 ]
+  [ "${lines[0]}" = "CLAIMED ELSEWHERE: $QK_KEY is assigned to another worker, github:$B." ]
 }
 
 @test "claim_pull_guard: the claim label check (#719)" {

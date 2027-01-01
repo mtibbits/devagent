@@ -146,10 +146,10 @@ _codes_contiguous() {
             quarantine-label-missing events-unsupported events-unavailable disk-backend \
             local-backend fields-unsupported raw-body state-exists-unsupported \
             state-exists-unavailable links-under-policy claim-unmapped claim-label-missing \
-            claim-write-failed claim-unconfirmed; do
+            claim-write-failed claim-unconfirmed claim-stage-label; do
     [ -n "${TRUST_REFUSAL_DETAIL[$id]:-}" ] || { echo "no detail for $id" >&2; false; }
   done
-  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 29 ]
+  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 30 ]
   for id in "${!TRUST_REFUSAL_DETAIL[@]}"; do
     want=9
     case "$id" in whoami-unavailable|events-unavailable|state-exists-unavailable|claim-write-failed|claim-unconfirmed) want=10 ;; esac
@@ -202,7 +202,7 @@ A stale claim is released by a person on the tracker." ] || { echo "$v: $(claim_
   done <<'ROWS'
 held|is held by github:1003.
 ambiguous|has same-second claims with no known order.
-unowned|carries the claim label, but no worker holds it.
+unowned|carries the claim label, but no worker this policy lists holds it.
 closed|is closed.
 later|is in a later stage.
 assigned|is assigned to another worker, github:1003.

@@ -40,9 +40,11 @@ _claim_is_worker() {
 #   holder    none | unowned | ambiguous | <actor id>
 #   seq       the seq of the record that made the holder, else -
 #   assigned  none | an assigned worker identity that is not <whoami>
-# The holder is the first worker whose `labeled` record of <label> is not
-# undone by the holder's own or a trusted approver's removal (trust_grants).
-# Every other record of the label changes nothing. Records sort by time, then
+# The first `labeled` record of <label> decides. By a worker identity, it makes
+# that account the holder until the holder's own or a trusted approver's removal
+# (trust_grants); every other record then changes nothing. By anyone else, no
+# later record makes a holder until the label is removed: that account may be a
+# worker in another host's policy. Records sort by time, then
 # by numeric seq; two or more of one second with no order between them (a `?`
 # or an equal seq) are folded together by _claim_group. `unowned` is no holder
 # while the label is carried: GitHub records no second `labeled` event for a
@@ -51,7 +53,7 @@ _claim_is_worker() {
 # record does not parse or none is a `created` one (as quarantine_state does).
 claim_state() {
   local b="$2" who="$3" recs line kind rest
-  local holder=none seq=- closed=0 later=0 carried=0 assigned=none group=0
+  local holder=none seq=- closed=0 later=0 carried=0 assigned=none group=0 blocked=0
   local -a g_kind=() g_actor=() g_atype=() g_seq=()
   recs="$(set -o pipefail; { bc_rec_parse | jq -rs --arg l "$1" --argjson ls "${TRUST_VAL[later_stages]:-[]}" '
     def fold: ascii_downcase;
@@ -94,10 +96,12 @@ claim_state() {
         if [ "$group" = 1 ]; then
           g_kind+=("$kind") g_actor+=("$actor") g_atype+=("$atype") g_seq+=("$s")
         elif [ "$kind" = labeled ]; then
-          if [ "$holder" = none ] && _claim_is_worker "$b" "$actor"; then holder="$actor" seq="$s"; fi
-        elif { [ "$holder" != none ] && [ "$holder" != ambiguous ] && [ "$actor" = "$holder" ]; } \
+          if [ "$holder" = none ] && [ "$blocked" = 0 ]; then
+            if _claim_is_worker "$b" "$actor"; then holder="$actor" seq="$s"; else blocked=1; fi
+          fi
+        elif [ "$holder" = none ] || { [ "$holder" != ambiguous ] && [ "$actor" = "$holder" ]; } \
              || trust_grants trusted_approvers "$b" "$actor" "$atype"; then
-          holder=none seq=-
+          holder=none seq=- blocked=0
         fi ;;
     esac
   done <<<"$recs"
@@ -106,20 +110,21 @@ claim_state() {
 }
 
 # _claim_group <backend>: fold one group of same-second records that have no
-# order between them into claim_state's <holder> and <seq> (its locals, as are
-# the g_* arrays). The result is `ambiguous` only when two orders of the group
-# give different holders; once ambiguous, a group settles nothing.
+# order between them into claim_state's <holder>, <seq> and <blocked> (its
+# locals, as are the g_* arrays). The result is `ambiguous` only when two orders
+# of the group give different holders; once ambiguous, a group settles nothing.
 _claim_group() {
-  local b="$1" i j removed=0 worker="" wseq=- many=0
+  local b="$1" i j removed=0 worker="" wseq=- many=0 other=0 undone=0
   [ "$holder" != ambiguous ] || return 0
   for i in "${!g_kind[@]}"; do
     [ "${g_kind[$i]}" = labeled ] || continue
-    _claim_is_worker "$b" "${g_actor[$i]}" || continue
+    _claim_is_worker "$b" "${g_actor[$i]}" || { other=1; continue; }
     if [ -z "$worker" ]; then worker="${g_actor[$i]}" wseq="${g_seq[$i]}"
     elif [ "$worker" != "${g_actor[$i]}" ]; then many=1; fi
   done
   for i in "${!g_kind[@]}"; do
     [ "${g_kind[$i]}" = unlabeled ] || continue
+    undone=1
     if [ "${g_actor[$i]}" = "$holder" ] \
        || trust_grants trusted_approvers "$b" "${g_actor[$i]}" "${g_atype[$i]}"; then
       removed=1
@@ -134,9 +139,14 @@ _claim_group() {
   if [ "$holder" != none ]; then
     [ "$removed" = 1 ] || return 0
     if [ -z "$worker" ]; then holder=none seq=-; else holder=ambiguous seq=-; fi
+  elif [ "$blocked" = 1 ] && [ "$undone" = 0 ]; then
+    return 0
   elif [ -n "$worker" ]; then
-    if [ "$many" = 0 ] && [ "$removed" = 0 ]; then holder="$worker" seq="$wseq"; else holder=ambiguous seq=-; fi
-  fi
+    if [ "$many" = 0 ] && [ "$removed" = 0 ] && [ "$other" = 0 ] && [ "$blocked" = 0 ]; then holder="$worker" seq="$wseq"
+    else holder=ambiguous seq=-; fi
+    blocked=0
+  elif [ "$undone" = 1 ]; then blocked=0
+  else blocked="$other"; fi
 }
 
 # claim_read: the QK_* ticket's claim state over one `events` read (the
@@ -191,12 +201,31 @@ _claim_assignment_counts() {
   done
 }
 
+# _claim_stage_check <project> <label>: refuse 9 when the project's stage map
+# uses the claim label for a stage: a transition removes the other stages'
+# labels, so this worker's own on_ship would end its claim. JIRA's stages are
+# statuses, which a label cannot be.
+_claim_stage_check() {
+  local s t key
+  [ "$QK_BACKEND" != jira ] || return 0
+  key="$(_stage_map_key "$QK_BACKEND" "$2")"
+  stage_map_prime "$QK_BACKEND" "$1"
+  for s in $_TRANSITION_STAGES; do
+    t="$(stage_map_target "$QK_BACKEND" "$1" "$s")" || continue
+    if [ -n "$t" ] && [ "$(_stage_map_key "$QK_BACKEND" "$t")" = "$key" ]; then
+      refuse claim-stage-label "$2" "$s"
+    fi
+  done
+  config_prime_clear
+}
+
 # claim_pull_guard <project> <issue_id>: before the fetch, refuse a ticket this
 # worker may not claim. Call it bare, right after quarantine_pull_guard, whose
 # QK_* and `events` read it uses. Out of scope it does nothing. In scope: no
-# `claim` in the policy refuses 9; closed, held by another worker, held by none
-# that can be named, in a later stage, or assigned to another worker exits 8. A
-# ticket this worker holds passes the last two. When a claim will be written,
+# `claim` in the policy, or one that is also a stage label, refuses 9; closed,
+# held by another worker, held by none that can be named, assigned to another
+# worker, or in a later stage exits 8. A ticket this worker holds passes the
+# last, and only that. When a claim will be written,
 # the label must exist on the repo (4 and no verb refuse 9, else retry, 10).
 claim_pull_guard() {
   local label rc=0
@@ -205,14 +234,15 @@ claim_pull_guard() {
   label="$(trust_claim_label)"
   [ -n "$label" ] || refuse claim-unmapped
   if [ -z "$QK_SOURCE" ] || [ -z "$QK_REPO" ]; then return 0; fi
+  _claim_stage_check "$1" "$label"
   claim_read || _claim_read_failed "$?"
   [ "$CLAIM_CLOSED" = 0 ] || claim_refuse closed
   _claim_holder_refuse
-  if [ "$CLAIM_HOLDER" != none ]; then CLAIM_TOOK=kept; return 0; fi
-  [ "$CLAIM_LATER" = 0 ] || claim_refuse later
   if [ "$CLAIM_ASSIGNED" != none ] && _claim_assignment_counts; then
     claim_refuse assigned "$QK_BACKEND:$CLAIM_ASSIGNED"
   fi
+  if [ "$CLAIM_HOLDER" != none ]; then CLAIM_TOOK=kept; return 0; fi
+  [ "$CLAIM_LATER" = 0 ] || claim_refuse later
   "$(transition_backend_sh "$QK_BACKEND")" state-exists "$QK_REPO" "$label" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) ;;

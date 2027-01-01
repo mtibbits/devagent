@@ -277,17 +277,26 @@ fix.
 
 **The claim (#719).** So that two workers never work one issue, pull puts the
 policy's `claim` label on it and goes on only when the tracker's history names this
-worker's account as the holder: the first worker in `worker_identities` whose label
-still stands. Create the label on the tracker first; devagent never creates one.
+worker's account as the holder: the first to put the label on, when that is a worker
+in `worker_identities`, until the label is released. Create the label on the tracker
+first; devagent never creates one. It must be the claim's alone: pull refuses (exit 9)
+one that the project also maps to a stage (`issue_workflow`, `github_labels`).
+
+Give every worker host on one queue the same `worker_identities`,
+`trusted_approvers`, `claim` and `later_stages`. Hosts with different `claim` labels do
+not see each other's claims.
 
 - Before the fetch, pull refuses (exit 8) an issue that another worker holds, that
   is closed, that carries a label or status in `later_stages`, or that is assigned to
   another worker account. An assignment to a person does not count.
-- An issue this worker already holds is kept: pulling it again writes no label.
+- An issue this worker already holds is kept, also in a later stage: pulling it again
+  writes no label. Assigning it to another worker refuses both until a person resolves it.
 - To release a claim, a trusted approver removes the label. The holder's own
   removal counts too; another worker's does not.
-- A claim label that no worker holds refuses as well: a person put it there, or a
-  worker the policy no longer lists. Remove the label to free the issue.
+- A claim label that no listed worker holds refuses as well: a person put it there, or
+  a worker that this host's policy does not list. Check first that the policy lists every
+  worker on the queue, since it can be another host's valid claim; then remove the label
+  to free the issue.
 - With the claim, pull fires `on_draft_start`, so the board shows that work began.
   If that move fails, pull goes on. `fork_only` skips that move;
   `fork_only` does not stop the claim label.
@@ -784,7 +793,7 @@ Consumer action per code:
 - `6` → skip the ticket.
 - `7` → skip the ticket.
 - `8` → skip the ticket; it is held elsewhere. Do not remove or override the claim.
-- `9` → stop polling: the host needs fixing, and a retry will refuse again. `the <backend> backend has no state-exists verb` (#1048) is about the pulled ticket's own backend, so setting `DEVAGENT_ACTIVE_ISSUE` does not help. One case is not the host's (#1280): `the <backend> backend has no events verb` can be about the project's active issue, which pull checks first, and names no issue. If the ticket's own backend has `events`, pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set, which leaves the active issue alone. Two causes are the claim's (#719): the policy sets no `claim`, or that label is not on the tracker.
+- `9` → stop polling: the host needs fixing, and a retry will refuse again. `the <backend> backend has no state-exists verb` (#1048) is about the pulled ticket's own backend, so setting `DEVAGENT_ACTIVE_ISSUE` does not help. One case is not the host's (#1280): `the <backend> backend has no events verb` can be about the project's active issue, which pull checks first, and names no issue. If the ticket's own backend has `events`, pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set, which leaves the active issue alone. Three causes are the claim's (#719): the policy sets no `claim`, that label is not on the tracker, or the project also maps it to a stage.
 - `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket. It also means an in-work release failed after the promote: `revise.sh` or `stuck.sh` failed, or the change line, the state or `sow_hash` could not be written (the message names the in-work release). The text was already promoted and `sow_hash` is unchanged, so the retry is safe: the next pull repeats the release and appends the change line once. When the message names the project's active issue and not the ticket (#1280), no ticket is at fault: bound the retries per project, and if that issue can never be read, pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set, which leaves the active issue alone. A message that names `state-exists for the trust policy label` (#1048) is about the repo's label check (the quarantine or the claim label), which every ticket shares: bound the retries per project. When the message says `(exit parse)` (#1048), the backend's `events` output was malformed or held no `created` record: that is the backend's fault and no ticket's, so bound the retries per project and tell the operator if it persists. `the claim label could not be written` and `is not in events after <n> reads` are the claim's (#719): retry the ticket once, and if it comes back tell the operator, since a third try will not differ. The claim may be on the ticket by then; the next pull finds it and keeps it.
 - `11` → from pull, the held issue is the project's active issue, not the ticket (#1280): the `QUARANTINED:` line names it and nothing was fetched, so do not skip the ticket. Under a trust policy the refusal usually also emptied the active slot, so pull the ticket once more. On a second `11` in a row, retry later, within a bound. If it persists, stop pulling in this project until a human releases the named issue; if it is already released, pull the named issue to clear its marker. With no trust policy the tracker is never read, so neither a retry, a release nor a pull of the named issue helps: stop pulling in this project until that issue's `QUARANTINE` file is gone ("A quarantined active issue" above). In either case a pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set leaves the active issue alone and goes on. Keep it set for every later command on that ticket: an unpinned one acts on the held active issue and exits `11` again. From any other command, skip the issue the `QUARANTINED:` line names; a human must release it. With no active issue, the named issue can be the one a finished cleanup left in `issue_dir` (#1277); pulling or resuming another issue moves on.
 - `12` → skip the ticket and tell the operator; watch the notifications file for `answered`. From `/devagent:next` it can follow a step that ran and then held; from pull the issue is held and nothing was fetched (#963). One `12` is not a hold (#1244): an unattended `/devagent:next` exits it when the current step has an unfinished or unreadable blocking record, with no STUCK, no park and no `hold` line, and the issue still active. Do not look for a STUCK or a `hold` line: read the stop's first line on stdout, `UNFINISHED ANSWER: <path>` or `UNREADABLE QUESTION: <path>`, which names the record (it is stdout's first line unless a step ran earlier in the same call; spec §7.2). Skip the ticket and tell the operator, and do not wait for an `answered` notification.

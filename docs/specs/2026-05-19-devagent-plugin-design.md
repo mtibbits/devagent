@@ -6628,8 +6628,10 @@ holds the rules. With no policy, or out of scope, none of this runs.
 `labeled` and `unlabeled` records of that label (§9.3.1), ordered by time, then by
 numeric seq:
 
-- The first `labeled` record by an account in `worker_identities` makes that
-  account the holder. Any later one, and one by anyone else, changes nothing.
+- The first `labeled` record decides. By an account in `worker_identities`, it makes
+  that account the holder, and any later one changes nothing. By anyone else, it makes
+  no holder, and neither does a later one until the label is removed: that account may
+  be a worker in another host's policy.
 - An `unlabeled` record ends the hold when its actor is the holder, or passes
   `trust_grants` for `trusted_approvers`. A removal by another worker or by an outsider
   changes nothing.
@@ -6644,9 +6646,10 @@ numeric seq:
 
 **Before the fetch.** `claim_pull_guard` runs right after the quarantine guard, on the
 same `events` read. It exits `held` (8) with the fixed message and writes nothing when
-the issue is closed, held by another worker, `ambiguous` or `unowned`; and, unless this
-worker is already the holder, when the issue is in one of the policy's `later_stages`
-or is assigned to another account in `worker_identities`. An assignment to a person does
+the issue is closed, held by another worker, `ambiguous` or `unowned`, or assigned to
+another account in `worker_identities`; and, unless this worker is already the holder,
+when the issue is in one of the policy's `later_stages`. A held issue that a person
+assigns to another worker therefore refuses both, until a person resolves it. An assignment to a person does
 not hold an issue, and assignments count only where `events --kinds` declares `assigned`
 and `unassigned` both `full`. Before a claim is written, the label is looked up on the
 tracker.
@@ -6665,7 +6668,10 @@ answer.
 not stop the claim label: without it two workers would not see each other.
 
 **Exits.** 8: held elsewhere. 9, always before the fetch: the policy names no `claim`,
-the label is not on the tracker, or the backend cannot look a label up. 10: the claim
+the label is also one of the project's stage labels (a transition removes the other
+stages' labels, so the worker's own `on_ship` would end its claim), the label is not on
+the tracker, or the backend cannot look a label up. A pull refused after a quarantine's
+release leaves the `QUARANTINE` marker, so that the next pull restores the issue's context. 10: the claim
 could not be written, the history could not be read, or the record did not show in any
 read. An exit 10 can leave the claim on the issue; the next pull finds it and keeps it.
 
@@ -6675,6 +6681,10 @@ read. An exit 10 can leave the claim on the issue; the next pull finds it and ke
 
 **Limits.**
 
+- Every host whose workers share a queue must carry the same `worker_identities`,
+  `trusted_approvers`, `claim` and `later_stages`. Hosts whose worker lists differ
+  refuse each other's claims as `unowned`; hosts whose `claim` differs do not see each
+  other's claims at all, and both can work one issue.
 - The label is matched by name. GitHub's older records keep the name the label had when
   they were written, so renaming the claim label, or giving the policy another one,
   hides every claim made before it. Change it only when no issue is claimed.

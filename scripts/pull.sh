@@ -353,6 +353,8 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # #715: staged, rendered and checked before anything reads or prints it;
     # issue.md is written only on PASS (or this exits 6, or dies).
     _pull_staged "$project" "$issue_id" "$issue_dir" "$devdoc" "$backend" "$repo" "$num"
+    # #719: the released marker goes only now, when this pull can no longer refuse.
+    if [[ -n "$QUARANTINE_RELEASED" ]]; then rm -f "$issue_dir/QUARANTINE"; fi
   else
     mkdir -p "$issue_dir"
 
