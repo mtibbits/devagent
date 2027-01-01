@@ -530,3 +530,87 @@ active_guard_scope demo"
   _guard_from "$WT_A" projB env "GIT_CEILING_DIRECTORIES=$DEVAGENT_TMP/ad hoc"
   _died_naming "$TEST_PROJECT"
 }
+
+# The cases below decide as they did before #658. Most are green without it; each
+# names the change that would redden it.
+
+# _warned_once <project> <source> — allowed, with exactly the contract's one line
+_warned_once() {
+  [ "$status" -eq 0 ] && [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ] \
+    && [[ "$output" == *"could NOT be cross-checked"* ]] \
+    && [[ "$output" == *"'$1' (resolved from $2)"* ]] || _why
+}
+
+@test "guard: every undecidable case still warns once and proceeds (#658 AC2)" {
+  # reddens when git is asked although the nearest .git is a directory (the 0s)
+  _wt_setup
+  mkdir -p "$DEVAGENT_TMP/plain"
+  _commit_repo "$DEVAGENT_TMP/stranger"
+  _wt_add "$DEVAGENT_TMP/stranger" "$DEVAGENT_TMP/ad hoc/stranger-wt"
+  _commit_repo "$DEVAGENT_TMP/gone"
+  _wt_add "$DEVAGENT_TMP/gone" "$DEVAGENT_TMP/ad hoc/gone-wt"
+  rm -rf "$DEVAGENT_TMP/gone"
+  local row
+  for row in "0 plain" "0 stranger" "1 ad hoc/stranger-wt" "1 ad hoc/gone-wt"; do
+    _guard_from "$DEVAGENT_TMP/${row#* }" projB env
+    _warned_once projB env
+    [ "$GIT_CALLS" -eq "${row%% *}" ] || { echo "case: $row"; _why; }
+  done
+}
+
+@test "guard: a git refusal or a missing git warns and proceeds, never dies (#658 AC2)" {
+  # reddens when a worktree git will not answer for is decided by reading its
+  # .git file instead
+  _wt_setup
+  # control: git itself refuses here under this variable
+  run env GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git -C "$WT_A" rev-parse --git-common-dir
+  [ "$status" -eq 128 ]
+  [[ "$output" == *"dubious ownership"* ]]
+  local wt
+  for wt in "$WT_A" "$WT_B"; do
+    _guard_from "$wt" projB env GIT_TEST_ASSUME_DIFFERENT_OWNER=1
+    _warned_once projB env
+    _guard_from "$wt" projB env "DEVAGENT_GIT=$DEVAGENT_TMP/no-such-git"
+    _warned_once projB env
+  done
+}
+
+@test "guard: missing and non-repository source_dirs are skipped without a git call (#658 AC2)" {
+  # reddens when every source_dir is put to git
+  _wt_setup
+  mkdir -p "$DEVAGENT_TMP/src/norepo"
+  local cfg="$HOME/.claude/devagent/config.toml" p
+  { printf '[project.goneproj]\nsource_dir = "%s"\n\n[project.norepo]\nsource_dir = "%s"\n\n' \
+      "$DEVAGENT_TMP/src/gone" "$DEVAGENT_TMP/src/norepo"; cat "$cfg"; } > "$cfg.new"
+  mv "$cfg.new" "$cfg"
+  for p in projB goneproj norepo; do
+    _guard_from "$WT_A" "$p" env
+    _died_naming "$TEST_PROJECT"
+    [ "$GIT_CALLS" -eq 1 ] || _why
+  done
+}
+
+@test "guard: a submodule under a source_dir is still decided by its path (#658)" {
+  # a characterisation pin: no single change to the worktree test reddens it
+  _wt_setup
+  git -C "$SRC_B" -c protocol.file.allow=always submodule --quiet add "$SOURCE_DIR" sub
+  [ -f "$SRC_B/sub/.git" ]
+  _guard_from "$SRC_B/sub" projB env
+  _silent
+  [ "$GIT_CALLS" -eq 0 ] || _why
+  _guard_from "$SRC_B/sub" "$TEST_PROJECT" env
+  _died_naming projB
+}
+
+@test "guard: two projects on one repository (#658 stated blind spot)" {
+  # the first half reddens when git is asked although .git is a directory
+  _wt_setup
+  _add_project projC "$DEVAGENT_TMP/src/projC"
+  _wt_add "$SOURCE_DIR" "$DEVAGENT_TMP/src/projC"
+  _guard_from "$SOURCE_DIR" projC env
+  _died_naming "$TEST_PROJECT"
+  # This half pins a documented gap, not a wish: $PWD is projC's own source_dir,
+  # so a refusal naming projC would be right. See docs/resolver-scope-triage.md.
+  _guard_from "$DEVAGENT_TMP/src/projC" "$TEST_PROJECT" env
+  _silent
+}
