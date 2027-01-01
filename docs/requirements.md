@@ -806,6 +806,10 @@ tracker.
   another machine has the issue. It refuses the holding machine, as FR-148
   does a named one, when the issue's `platform` key in the launching machine's
   `WBS.md` excludes its platform. {refines: SR-12}
+- FR-155: devagent commits, on the machine where it runs and for a calling
+  program, the devDoc items nobody has modified for a time the caller gives,
+  one commit each. It leaves the rest as they are, reports each item with every
+  reason it is held, and never pushes. {refines: SR-4}
 
 ### Gates, trust and unattended callers
 
@@ -1330,7 +1334,7 @@ From the design spec's permission gates and gates under trust:
 - CON-9: The gates are `push_mr` (ship and file), `merge_mr` (mergemr),
   `merge_to_all_prs` (mergetoall), `commit_devdoc` (the devdoc commits of
   cleanup and the status report, the filing and ship commits of their own
-  folders, and, with an `origin`, cleanup's devDoc sync:
+  folders, the commits of items nobody is editing (FR-155), and, with an `origin`, cleanup's devDoc sync:
   fetch, merge, push, and step 21's fetch and merge before the WBS reconcile)
   and `transition_issue` (every tracker
   transition). The spec also lists `cleanup_on_merge`, for a cleanup after

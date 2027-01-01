@@ -81,6 +81,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [capture/file]="captures, not issue dirs"
   [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there) and, with --due, the [efficiency_closed_here] table of the project's state file; no issue dir (#1168, #1169)"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
+  [devdoc-commit-target]="holds a marked issue folder and never commits it (#1388)"
   [launch-target]="reader; reads the checklist's cleanup row to pick the first command; the session it starts runs the guarded steps (#1154); --ask reads the state file and that row and writes nothing (#1155)"
 )
 
@@ -128,7 +129,8 @@ _quarantine_detail_line() {
 }
 
 # quarantine_marked <issue_dir>: 0 iff the marker exists, a dangling or
-# unreadable one included.
+# unreadable one included. quarantined() in devdoc_commit.py is the same rule in
+# Python: change them together.
 quarantine_marked() {
   [ -e "$1/QUARANTINE" ] || [ -L "$1/QUARANTINE" ]
 }
