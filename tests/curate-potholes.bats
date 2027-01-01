@@ -369,9 +369,10 @@ EOF
 ## 1 shorten;;entry: $G;;new: - g (Issue-15).;;dropped: Issue-16 | one lesson | w (x);;reason: r@proposal 1: the why of a 'dropped:' line may not contain ')'
 ## 1 drop;;entry: $D;;reason: see (x)@proposal 1: the reason of a drop may not contain ')'
 ## 1 drop;;entry: $D;;reason: see Issue-4@proposal 1: the reason of a drop may not contain the substring 'Issue-'
+## 1 shorten;;entry: $D;;new: - [x] d — mechanised by y (Issue-17).;;reason: r@retired-shaped line outside the Retired section
 ## 1 shorten;;entry: $B;;new: - a seed line (Issue-12; Issue-13).;;reason: r@the new line would not stand in the layer as one entry of its own: - a seed line (Issue-12; Issue-13).
 EOF
-    [ "$n" -eq 19 ]
+    [ "$n" -eq 20 ]
 }
 
 @test "each wrong number of a key is refused" {
@@ -608,6 +609,13 @@ BETA='- beta: this is a very long way of saying that a generated file must never
     stops 1 "an entry that no proposal lists would change: - delta: an old lesson no one needs (Issue-41)."
 }
 
+@test "a listed entry moved above every section stops the apply" {
+    ready
+    sed -i -e '/^- delta: /d' -e '1a - delta: an old lesson no one needs (Issue-17).' "$PROJ_REG"
+    devdoc_commit moved
+    stops 1 "the result changes a line that no proposal lists"
+}
+
 @test "a staged operation of this project stops the apply and is named" {
     ready
     stage --amend --layer project "$BETA" '- beta: reworded (Issue-14; Issue-1).'
@@ -730,6 +738,19 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     clean
     rm "$hook"
     apply; applied
+    clean
+}
+
+@test "a commit that stands is kept when git reports a failure" {
+    ready
+    # git commits, is cut off before it writes its index, and exits 1
+    printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in' \
+        "*' commit '*'curate the'*) cp '$DEVDOC_REPO/.git/index' '$BATS_TEST_TMPDIR/index'; git \"\$@\"; cp '$BATS_TEST_TMPDIR/index' '$DEVDOC_REPO/.git/index'; exit 1 ;;" \
+        'esac' 'exec git "$@"' > "$BATS_TEST_TMPDIR/git-cut"
+    chmod +x "$BATS_TEST_TMPDIR/git-cut"
+    DEVAGENT_GIT="$BATS_TEST_TMPDIR/git-cut" apply; applied
+    grep -qxF -- '- gamma: one lesson here (Issue-15).' "$PROJ_REG"
+    [ -e "$DIR/applied" ]
     clean
 }
 
