@@ -500,3 +500,24 @@ EOF
     [ "$status" -eq 1 ]
     [[ "$output" == *"there is no draft $OUT/2026-01-01-project-01"* ]]
 }
+
+# --- the command body ------------------------------------------------------------
+
+# block <file> <n> — the n-th ```text block of a command body.
+block() { awk -v want="$2" '/^```text$/ { n++; on = (n == want); next } /^```$/ { on = 0 } on' "$1"; }
+
+@test "the example in curate.md passes check" {
+    local doc="$DEVAGENT_ROOT/commands/curate.md" page
+    page="$(block "$doc" 1)"
+    [ "$(grep -c '^\[E' <<< "$page")" -eq 5 ]
+    mkdir -p "$DEVDOC_DIR/templates"
+    { printf '# Pothole register (project)\n\n'; sed 's/^\[E[0-9.]*\] //' <<< "$page"; } > "$PROJ_REG"
+    devdoc_commit example
+    draft --layer project --triggers 4
+    [ "$(grep -h '^\[E' "$DIR"/entries-01.md)" = "$(grep '^\[E' <<< "$page")" ]     # the ids shown are the real ones
+    block "$doc" 2 | props
+    check
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Target reached: NO — "* ]]
+    grep -qF 'Proposals: 4 (1 merge, 2 shorten, 1 drop)' "$DIR/draft.md"
+}
