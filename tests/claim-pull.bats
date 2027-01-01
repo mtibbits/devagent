@@ -128,7 +128,8 @@ _reset() {
   export DEVAGENT_ISSUE_BACKEND_DIR="$jb"
   "$PLUGIN_ROOT/scripts/issue/github.sh" events --kinds acme/widgets > "$QB_DIR/kinds.tsv"
   trust_fixture_history | sed "s/3003/$R/; s/2002/$V/" > "$QB_DIR/events.base.tsv"
-  sed -i.bak 's/^backend = .*/backend = "jira"/; s/^repo = .*/repo = "PROJ"/' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.issue_source.backend jira
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.issue_source.repo PROJ
   trust_fixture_policy "$HOME/.config/devagent/trust" \
     'scopes = ["jira:corp.atlassian.net/PROJ"]' "worker_identities = [\"jira:$A\", \"jira:$B\"]" \
     "trusted_approvers = [\"jira:$V\"]" "quarantine = \"$QF_LABEL\"" \
@@ -265,7 +266,7 @@ ROWS
 
 @test "pull claim: fork_only claims the upstream ticket and skips on_draft_start" {
   qf_policy separate
-  sed -i.bak '/^devdoc_dir/a fork_only = true' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set-bool "$DA_HOME/config.toml" project.wid.fork_only true
   _pull; _rc 0
   [ "$(_claims)" -eq 1 ]
   run ! grep -q on_draft_start "$QB_DIR/calls"
