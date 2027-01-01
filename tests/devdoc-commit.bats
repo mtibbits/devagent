@@ -3,6 +3,7 @@
 # #1414: scripts/devdoc-commit.sh, the script of /devagent:devdoc-commit: its options, its
 # refusals and its report, over the real devdoc-commit-target.sh (#1388). Every repository
 # here is a throwaway one. The report's own rules are in tests/test_devdoc_report.py.
+# shellcheck disable=SC2154  # bats sets $stderr
 load 'helpers/common'
 load 'helpers/devdoc-repo'
 load 'lib/runs-fixture'
@@ -77,7 +78,7 @@ _is() { # <status> <line>...: the whole report, exactly, and the exit status
 }
 _last() { printf '%s\n' "$output" | tail -n 1; }
 _new() { git -C "$R" rev-list --count "$BEFORE..HEAD"; }
-_files() { git -C "$R" show --name-only --format= "${1:-HEAD}"; }
+_files() { git -C "$R" show --name-only --format= HEAD; }
 # _refused <text>: nothing ran, and the one reason is <text>.
 _refused() {
     _is 1 'devdoc-commit' "  failed: $1" || return 1
@@ -166,7 +167,7 @@ L='devdoc-commit listing (quiet for 90 min)'
 
 @test "#1414 the last line and the status agree with the target's result" {
     local case want
-    for case in done incomplete failed; do
+    for case in "done" incomplete failed; do
         _put a/Issue-1/plan.md '2 hours' "$case"
         case "$case" in
             incomplete) git -C "$R" rev-parse HEAD > "$R/.git/MERGE_HEAD" ;;
@@ -290,4 +291,229 @@ SH
     _is 1 '  failed: the report could not be finished (exit 1)'
     _run
     _is 1 '  failed: the report could not be finished (exit 1); some items may have been committed'
+}
+
+@test "#1414 items named to commit are committed and no other" {
+    _put a/Issue-1/plan.md '2 hours'
+    _put a/Issue-2/plan.md '1 minute'
+    _put a/Issue-3/plan.md '2 hours'
+    _run --item local:a/Issue-1 --item local:a/Issue-2
+    _is 0 "$H" '  local   committed  a/Issue-1' '          committed  a/Issue-2' '  done: 2 committed'
+    [ "$(git -C "$R" status --porcelain)" = ' M a/Issue-3/plan.md' ]
+}
+
+@test "#1414 a named item that has no change is reported and the run is incomplete" {
+    _run --item local:a/Issue-1
+    _is 3 "$H" '  local   held       a/Issue-1   no changed item has that name' '  incomplete: 1 held'
+}
+
+@test "#1414 a held-back item is not committed and is reported" {
+    _put a/Issue-1/plan.md '2 hours'
+    _put a/Issue-2/plan.md '2 hours'
+    _run --hold local:a/Issue-1
+    _is 3 "$H" '  local   held       a/Issue-1   the caller held it back' \
+        '          committed  a/Issue-2' '  incomplete: 1 committed, 1 held'
+    [ "$(git -C "$R" status --porcelain)" = ' M a/Issue-1/plan.md' ]
+}
+
+@test "#1414 a held-back name that matches nothing is failed" {
+    _put a/Issue-1/plan.md '2 hours'
+    _run --hold local:a/Issue-9
+    _is 1 "$H" '  failed: no changed item is named a/Issue-9; nothing was committed'
+    [ "$(_new)" -eq 0 ]
+}
+
+@test "#1414 a name on another machine is refused, also with an ssh entry" {
+    local opt name
+    _put a/Issue-1/plan.md '2 hours'
+    printf '[hosts.skullforge]\nhostname = "box"\n[hosts.nuc]\nhostname = "nuc"\nssh = "nuc"\n' >> "$CFG"
+    _stub hostname 'echo box'
+    for opt in --item --hold; do
+        for name in nowhere:a/Issue-1 nuc:a/Issue-1 local:a/Issue-1 Skullforge:a/Issue-1; do
+            _run "$opt" "$name"
+            _refused "'$name' is not this machine (skullforge); this command commits on this machine only" || return 1
+        done
+    done
+    _run --item skullforge:a/Issue-1 --item nuc:a/Issue-1
+    _refused "'nuc:a/Issue-1' is not this machine (skullforge); this command commits on this machine only"
+    _run --item skullforge:a/Issue-1
+    _is 0 "$H" '  skullforge   committed  a/Issue-1' '  done: 1 committed'
+}
+
+@test "#1414 a name with no machine or no item is refused" {
+    local name
+    _put a/Issue-1/plan.md '2 hours'
+    for name in a/Issue-1 :a/Issue-1 local:; do
+        _run --item "$name"
+        _refused "'$name' is not <machine>:<item>" || return 1
+    done
+}
+
+@test "#1414 each pair of excluding options is refused" {
+    local a b
+    _put a/Issue-1/plan.md '2 hours'
+    while read -r a b; do
+        _pair "$a" "$b" || return 1
+        _pair "$b" "$a" || return 1
+    done <<'ROWS'
+--unattended --list
+--unattended --item
+--unattended --hold
+--list --item
+--list --hold
+--item --hold
+ROWS
+}
+_pair() {
+    local args=() o
+    for o in "$@"; do
+        args+=("$o")
+        case "$o" in --item|--hold) args+=(local:a/Issue-1) ;; esac
+    done
+    _run "${args[@]}"
+    _refused "$1 and $2 exclude each other"
+}
+
+@test "#1414 naming to commit is refused in a marked session" {
+    _put a/Issue-1/plan.md '2 hours'
+    _put a/Issue-2/plan.md '2 hours'
+    export DEVAGENT_UNATTENDED=1
+    _run --item local:a/Issue-1
+    _refused '--item needs an operator; this session is marked unattended (DEVAGENT_UNATTENDED)'
+    _run --hold local:a/Issue-1
+    [ "$status" -eq 3 ]
+    [ "$(_files)" = a/Issue-2/plan.md ]
+}
+
+@test "#1414 the quiet time is the option, else the config, else 90" {
+    _put a/Issue-1/plan.md '2 hours'
+    _run --list
+    [ "${output%%$'\n'*}" = 'devdoc-commit listing (quiet for 90 min)' ]
+    printf '[defaults]\ndevdoc_quiet_minutes = 600\n' >> "$CFG"
+    _run
+    _is 0 'devdoc-commit (quiet for 600 min)' '  local   held       a/Issue-1   changed 2 h ago' \
+        '  done: 1 still being edited'
+    _run --quiet 30
+    _is 0 'devdoc-commit (quiet for 30 min)' '  local   committed  a/Issue-1' '  done: 1 committed'
+    sed -i 's/= 600/= "45"/' "$CFG"
+    _run --list
+    [ "${output%%$'\n'*}" = 'devdoc-commit listing (quiet for 45 min)' ]
+}
+
+@test "#1414 a bad quiet time is refused" {
+    local bad
+    _put a/Issue-1/plan.md '2 hours'
+    for bad in 0 -1 1.5 x 05 '9 0' $'\uff14'; do
+        LC_ALL=C.UTF-8 _run --quiet "$bad"
+        _refused "the quiet time must be a whole number of minutes from 1 up (got '$bad')" || return 1
+    done
+    _run --quiet ''
+    _refused '--quiet needs a value'
+    _run --quiet
+    _refused '--quiet needs a value'
+}
+
+@test "#1414 a bad quiet time in the config is refused, and not when the option is given" {
+    local bad shown
+    _put a/Issue-1/plan.md '2 hours'
+    cp "$CFG" "$CFG.good"
+    while IFS='|' read -r bad shown; do
+        { cat "$CFG.good"; printf '[defaults]\ndevdoc_quiet_minutes = %s\n' "$bad"; } > "$CFG"
+        _run
+        _refused "[defaults] devdoc_quiet_minutes must be a whole number of minutes from 1 up (got '$shown')" || return 1
+    done <<'ROWS'
+0|0
+4.5|4.5
+-3|-3
+""|
+"x"|x
+{ a = 1 }|no number
+[[1]]|[[1]]
+ROWS
+    { cat "$CFG.good"; printf '[[defaults.devdoc_quiet_minutes]]\na = 1\n'; } > "$CFG"
+    _run
+    _refused "[defaults] devdoc_quiet_minutes must be a whole number of minutes from 1 up (got 'no number')"
+    for bad in 'defaults = 5' '[[defaults]]'; do
+        { printf '%s\n' "$bad"; cat "$CFG.good"; } > "$CFG"
+        _run
+        _refused '[defaults] in config.toml is not a table' || return 1
+    done
+    _run --quiet 90
+    _is 0 "$H" '  local   committed  a/Issue-1' '  done: 1 committed'
+}
+
+@test "#1414 a bad time limit is refused" {
+    local bad
+    _put a/Issue-1/plan.md '2 hours'
+    for bad in 0 -1 1.5 x 05 $'\uff14'; do
+        LC_ALL=C.UTF-8 _run --time-limit "$bad"
+        _refused "the time limit must be a whole number of seconds from 1 up (got '$bad')" || return 1
+    done
+    _run --time-limit
+    _refused '--time-limit needs a value'
+}
+
+@test "#1414 the script passes the time limit it is given, else 300" {
+    _plugin_copy
+    # shellcheck disable=SC2016
+    printf 'printf %%s "$4" > "%s"\n' "$DEVAGENT_TMP/limit" > "$DEVAGENT_TMP/plug/scripts/devdoc-commit-target.sh"
+    _run --time-limit 7
+    [ "$(cat "$DEVAGENT_TMP/limit")" = 7 ]
+    _run
+    [ "$(cat "$DEVAGENT_TMP/limit")" = 300 ]
+}
+
+@test "#1414 --unattended with stdin closed commits only quiet items" {
+    _put a/Issue-1/plan.md '2 hours'
+    _put a/Issue-2/plan.md '1 minute'
+    _put a/Issue-3/id '2 hours' '-----BEGIN OPENSSH PRIVATE KEY-----'
+    head -c 10485761 /dev/zero > "$R/a/big"; touch -d '2 hours ago' "$R/a/big"
+    run --separate-stderr bash -c 'bash "$1" --unattended 0<&-' _ "$S"
+    [ "$status" -eq 3 ]
+    [ "$(_last)" = '  incomplete: 1 committed, 2 held, 1 still being edited' ]
+    [ "$(_new)" -eq 1 ]
+    [ "$(_files)" = a/Issue-1/plan.md ]
+}
+
+@test "#1414 --slash lists, and in a marked session commits" {
+    _put a/Issue-1/plan.md '2 hours'
+    _run --slash --quiet 60
+    _is 0 'devdoc-commit listing (quiet for 60 min)' '  local   quiet      a/Issue-1   changed 2 h ago' '  done: 1 quiet'
+    [ "$(_new)" -eq 0 ]
+    DEVAGENT_UNATTENDED=1 _run --slash
+    [ "$(_new)" -eq 1 ]
+    _put a/Issue-2/plan.md '2 hours'
+    _run --slash --unattended
+    _is 0 "$H" '  local   committed  a/Issue-2' '  done: 1 committed'
+}
+
+@test "#1414 an unknown, joined or positional argument is refused" {
+    local bad
+    _put a/Issue-1/plan.md '2 hours'
+    for bad in --frob --quiet=5 a/Issue-1 '' -- $'--a\eb'; do
+        _run "$bad"
+        _refused "unexpected argument '${bad//$'\e'/?}' (see --help)" || return 1
+    done
+    _run --help
+    [ "$status" -eq 0 ]
+    [[ "$output" == 'usage: devdoc-commit.sh '* ]]
+}
+
+@test "#1414 two repositories: a name is taken as the listing prints it" {
+    local N
+    git clone -q "$R" "$DEVAGENT_TMP/dd2"
+    _project c "$DEVAGENT_TMP/dd2/a" true
+    N="$(_top "$R")"
+    _put a/Issue-1/plan.md '2 hours'
+    _run --list
+    [[ "$output" == *"quiet      $N//a/Issue-1   changed"* ]]
+    _run --item "local:$N//a/Issue-1"
+    _is 0 "$H" "  local   committed  $N//a/Issue-1" '  done: 1 committed'
+}
+
+@test "#1414 an escape character prints as ?" {
+    if _git_bash; then skip "MSYS stores a control character as another one; test_control_characters covers it"; fi
+    _put $'a/Issue-\e[1m/plan.md' '2 hours'
+    _run
+    _is 0 "$H" '  local   committed  a/Issue-?[1m' '  done: 1 committed'
 }
