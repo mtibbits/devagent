@@ -489,7 +489,7 @@ case "${1:-}" in
     # Routing is the SKILL's judgment (core-lessons-learned item 7); the script
     # enforces only what is decidable: the layer is named, and its citation form.
     _layer_target "$layer"; target="$TARGET"
-    [ "## $section" != "$POTHOLES_RETIRED_HEADING" ] || die "--add: '$POTHOLES_RETIRED_HEADING' is not a legal target — it is written only by --retire"
+    [ "## $section" != "$POTHOLES_RETIRED_HEADING" ] || die "--add: '$POTHOLES_RETIRED_HEADING' is not a legal target — only --retire and a curation write it"
     line="$(_normalise_own_token "$layer" "$line")"
     _rails "$layer" "$line" || die "--add: refused (see above)"
     potholes_union_headings "$project" | grep -qxF -- "## $section" \

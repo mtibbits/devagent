@@ -48,14 +48,18 @@ POTHOLES_ISSUE_RE='Issue-(Fork-)?[0-9]+'     # #613: tightened from Issue-[A-Za-
 POTHOLES_TOK_RE="(${POTHOLES_PROJ_RE} )?${POTHOLES_ISSUE_RE}"
 # shellcheck disable=SC2034  # consumed by scripts that source this lib (promote-potholes.sh _body)
 POTHOLES_CITE_TAIL_RE=" *\\(${POTHOLES_TOK_RE}(; ${POTHOLES_TOK_RE})*\\)\\.\$"
-POTHOLES_RETIRED_HEADING='## Retired (mechanised)'   # written only by --retire; excluded from the READ union
+POTHOLES_RETIRED_HEADING='## Retired (mechanised)'   # written only by --retire and by a curation (#1360); excluded from the READ union
 # shellcheck disable=SC2034  # consumed by promote-potholes.sh (--add warn-cap) and tests/potholes-seed-canary.bats
 POTHOLES_SECTION_CAP=25                              # --add warns at >= this many bullets in the target LAYER FILE's section
 # shellcheck disable=SC2034  # consumed by tests/potholes-seed-canary.bats and the Issue-613 migration
 POTHOLES_SEED_TOTAL_CAP=100                          # the curated seed's hard bullet ceiling (#613)
 # Retired-line SHAPE — written by #612's _retire_result; #613's potholes_file_check polices WHERE it may sit.
 POTHOLES_RETIRED_SEP=' — mechanised by '              # between a retired line's text and its mechanism; no regex metacharacter
-POTHOLES_RETIRED_LINE_RE="^- \\[[^]]+\\] .*${POTHOLES_RETIRED_SEP}"
+# #1360: a lesson that a curation dropped sits under the same heading, so every reader
+# that skips retired lines skips it too. An older devagent refuses such a line in
+# potholes_file_check, so its drain defers; it never reads the lesson as a live one.
+POTHOLES_DROPPED_SEP=' — dropped by curation: '       # between a dropped lesson's text and the reason
+POTHOLES_RETIRED_LINE_RE="^- \\[[^]]+\\] .*(${POTHOLES_RETIRED_SEP}|${POTHOLES_DROPPED_SEP})"
 # potholes_cite_tokens for the awk programs below: cite_tokens(<cited line>, <array>) — the count.
 _POTHOLES_AWK_TOKENS='function cite_tokens(s, toks) { sub(/^.*\(/, "", s); sub(/\)\.$/, "", s); return split(s, toks, "; ") }'
 # _potholes_plugin_name <dir> — the "name" in <dir>/.claude-plugin/plugin.json, or "".
@@ -468,12 +472,13 @@ potholes_entries() {
   LC_ALL=C _potholes_walk entries "$names" "${files[@]}"
 }
 
-# potholes_layer_sizes <project> (#1359) — "<layer> TAB <triggers> TAB <bytes> TAB
+# potholes_layer_sizes <project> [<layer> <file>] (#1359) — "<layer> TAB <triggers> TAB <bytes> TAB
 # <path>" for each PRESENT private layer: what the readers load from it.
 # `unreadable` stands in both numbers for a layer that is no readable regular file
 # (the other is measured without it). rc 2, and nothing printed, when the seed is
 # present and cannot be read or awk fails: never a zero (Issue-316). An absent seed
-# is no error: the readers then drop no copies either.
+# is no error: the readers then drop no copies either. With the pair, <file> is
+# measured in place of that layer's file (#1360: a curation before it is applied).
 potholes_layer_sizes() {
   local -a layers paths args=()
   local -A size=()
@@ -481,6 +486,7 @@ potholes_layer_sizes() {
   _potholes_layers_into "$1" layers paths
   for i in "${!layers[@]}"; do
     ly="${layers[i]}"
+    [ "$ly" != "${2:-}" ] || paths[i]="$3"
     if [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ]; then args+=("$ly" "${paths[i]}") size[$ly]=$'0\t0'
     elif [ "$ly" = seed ]; then return 2
     else size[$ly]=$'unreadable\tunreadable'; fi
@@ -602,7 +608,7 @@ potholes_ceiling_report() {
       if [ "$t" = unreadable ]; then failed=1; continue; fi
       potholes_ceiling_judge "$t" "${max[$ly.triggers]}" "$b" "${max[$ly.bytes]}"
       [ -z "$POTHOLES_SIZE_OVER" ] \
-        || warn "cleanup: the pothole register's $ly layer is over its ceiling ($POTHOLES_SIZE_TEXT): a curation is due. For the operator: repeat this line in your report, and do not edit $f in this session"
+        || warn "cleanup: the pothole register's $ly layer is over its ceiling ($POTHOLES_SIZE_TEXT): a curation is due. The operator can draft one with /devagent:curate $project --layer $ly. For the operator: repeat this line in your report, and do not edit $f in this session"
     done <<< "$sizes"
   fi
   [ "$failed" -eq 0 ] || warn "cleanup: the pothole register's size could not be checked against its ceiling"

@@ -578,7 +578,7 @@ check_pothole_sizes() {
     potholes_ceiling_judge "$t" "$mt" "$b" "$POTHOLES_CEILING_MAX"
     label+=": $POTHOLES_SIZE_TEXT"
     if [[ -n "$POTHOLES_SIZE_OVER" ]]; then
-      check "$label" warn "over its ceiling in $POTHOLES_SIZE_OVER: a curation is due (merge, shorten or drop entries of $f)"
+      check "$label" warn "over its ceiling in $POTHOLES_SIZE_OVER: a curation is due (the operator can draft one with /devagent:curate $project --layer $ly)"
     elif [[ -n "$POTHOLES_SIZE_NEAR" ]]; then
       check "$label" warn "$POTHOLES_SIZE_NEAR at 90% or more of the ceiling: plan a curation of $f"
     else
