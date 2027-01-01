@@ -32,9 +32,12 @@ load 'lib/bats-helpers'
 #   whoami with trust OFF, to compare the repo owner's id with the account's
 #   before a post (spec §9.1 names this caller). It runs only inside a gate
 #   run, for a GitHub tracker whose owner is not in auto_post_owners.
+#   scripts/lib/claim.sh — #719: the claim reads `events --kinds` coverage
+#   through bc_events_coverage only for an in-scope ticket (claim_pull_guard
+#   returns first out of scope; pinned by tests/trust-golden.bats).
 # Not seen: a verb after an unquoted backend ($be events "$repo") and a
 # Python subprocess call; the gh-stub tripwire covers a test that reaches one.
-_TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/sow.sh' ':!scripts/lib/post-gate.sh')
+_TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/sow.sh' ':!scripts/lib/post-gate.sh' ':!scripts/lib/claim.sh')
 _trust_off_hits() {
   local root="$1" verbs="${2:-events|comment-records|whoami|issue-fields}" re rc1=0 rc2=0
   re='(["'"'"')}]|\.sh)[[:space:]]+('"$verbs"')[[:space:]]+(["$]|--kinds)'
@@ -124,7 +127,7 @@ _stub_setup() {
 @test "trust-off: the census finds sow.sh's calls without its exclusion" {
   # positive control for the #953 allow-list entry: sow.sh's issue-fields,
   # events and comment-records calls are real hits that only its exclusion hides.
-  _TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/post-gate.sh')
+  _TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/post-gate.sh' ':!scripts/lib/claim.sh')
   run _trust_off_hits "$PLUGIN_ROOT"
   [ "$status" -eq 0 ]
   [[ "$output" == *"scripts/lib/sow.sh:"*"issue-fields"* ]]
