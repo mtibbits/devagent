@@ -141,8 +141,13 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
 }
 
 @test "a draft straight from the template is written first, and only whole (#928)" {
-  cp "$PLUGIN_ROOT/templates/issue_template-bug.md" "$CAP/draft.md"
-  _next_is write - due
+  local t n=0
+  for t in "$PLUGIN_ROOT/templates"/issue_template-*.md; do
+    cp "$t" "$CAP/draft.md"
+    _next_is write - due || { echo "$t" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -ge 5 ]
   KILL="write" _drive
   _next_is write - due
   _drive ship > /dev/null
@@ -260,8 +265,8 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
     [ "${ST[next]} ${ST[state]}" = "${pair#* }" ]
   done
   [ "$(_created)" -eq 0 ]
-  # Filed by hand, outside the mode.
-  _ran ship
+  # Filed by hand, outside the mode, which counts no run of a draft given away.
+  _report 'Verdict: ship'
   DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_PROJECT=toy DEVAGENT_PERMISSION_PUSH_MR=true \
     bash "$PLUGIN_ROOT/scripts/capture/file.sh" --slug by-hand --target origin > /dev/null 2>&1
   _next_is filed - filed

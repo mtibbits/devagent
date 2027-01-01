@@ -176,8 +176,17 @@ Verdict: ship|ship
 Verdict: ship % revise % split|none
 Verdict: shipped|none
 READY TO POST|none
+Verdict: ship (two nits, no revise needed)|ship
+Verdict: ship — with a caveat|ship
+Verdict: ship/revise|none
+Verdict: ship%revise|none
+Verdict: ship or revise|none
+Verdict: ship, revise|none
+Verdict: ship? no: revise|none
+Verdict: ship-blocked until the door is mended|none
+Verdict: ship is not possible yet; revise|none
 FORMS
-  [ "$n" -eq 8 ]
+  [ "$n" -eq 17 ]
   _cap two; _report $'Verdict: ship\nVerdict: revise'; bash "$CRRF" toy save --capture two
   _status; [ "${ST[verdict]}" = none ]
   _cap same; _report $'Verdict: ship\n**Verdict: ship**'; bash "$CRRF" toy save --capture same
@@ -232,7 +241,7 @@ FORMS
   _next_is hold no-ship-verdict due
   run --separate-stderr bash "$CRRF" toy save --capture idea
   [ "$status" -eq 5 ]; [ -z "$output" ]
-  [[ "$stderr" == *'no run is left'* ]]
+  [[ "$stderr" == *'3 saved, 3 allowed'* ]]
   # A fourth run that was copied by hand is no better.
   mkdir "$CAP/revisions/r4"; cp "$CAP/redteam.md" "$CAP/revisions/r4/redteam.md"
   _next_is hold no-ship-verdict due
@@ -243,6 +252,49 @@ FORMS
   _next_is save - due
   bash "$CRRF" toy save --capture idea
   _next_is file - due
+}
+
+@test "a report is not counted while a question waits (#928)" {
+  _ran revise 1
+  _opts; _held r1
+  _report 'Verdict: ship'
+  run --separate-stderr bash "$CRRF" toy save --capture idea
+  [ "$status" -eq 5 ]; [ -z "$output" ]
+  [[ "$stderr" == *'next=wait'* ]]
+  _next_is wait - held
+  [ "${ST[runs]}" = 1 ]
+  _canswer 01 more
+  _next_is save - due
+}
+
+# ---- what an answer settled ---------------------------------------------------
+
+@test "every case settled at this run stays settled, and none at the next (#928)" {
+  _ran ship
+  _answered go-on r1 'follow-up held: premise'
+  _status; [ "${ST[settled]}" = premise ]
+  _answered go-on r1 'follow-up held: file-refused'
+  _status; [ "${ST[settled]} ${ST[next]}" = "premise,file-refused file" ]
+  _answered go-on r1 'follow-up held: file-refused'
+  _status; [ "${ST[settled]}" = premise,file-refused ]
+  echo 'A new door.' >> "$CAP/draft.md"; _ran ship
+  _status; [ "${ST[settled]}" = no ]
+}
+
+@test "a question answered in words keeps its case and its denylist cause until it is settled (#928)" {
+  _ran ship
+  _answered text r1 'follow-up held: premise'
+  _status; [ "${ST[settled]} ${ST[cause]} ${ST[case]}" = "no - no-option" ]
+  _answered text r1 'follow-up held: no-option'
+  _answered go-on r1 'follow-up held: no-option'
+  _status; [ "${ST[settled]} ${ST[next]}" = "premise file" ]
+  _cap list; _ran ship
+  _answered text r1 'leak gate: denylist-missing'
+  _status; [ "${ST[cause]} ${ST[case]}" = "denylist-missing no-option" ]
+  _opts; _held r1 'follow-up held: no-option'
+  _status; [ "${ST[cause]} ${ST[next]}" = "denylist-missing wait" ]
+  _canswer 02 go-on
+  _status; [ "${ST[cause]} ${ST[settled]} ${ST[next]}" = "- denylist-missing file" ]
 }
 
 # ---- what cannot be told -----------------------------------------------------
@@ -256,6 +308,9 @@ FORMS
   _cap filed; echo 'issue_num = ' > "$CAP/filed.toml"; _stopped filed.toml
   _cap numberless; echo 'url = "x"' > "$CAP/filed.toml"; _stopped filed.toml
   _cap report; mkdir "$CAP/redteam.md"; _stopped redteam.md
+  # Only where a mode bit can take the right away: not for root, nor on Git Bash.
+  _cap draft; chmod 000 "$CAP/draft.md"; [ -r "$CAP/draft.md" ] || _stopped draft.md
+  chmod 644 "$CAP/draft.md"
   _cap config; _cfg 'fork_only = true' "$ORIGIN"; _stopped code_source.fork
   echo '[project.toy' > "$DA_HOME/config.toml"; _stopped config.toml
 }
@@ -356,17 +411,33 @@ _calls() { if [ -e "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; f
   [ "$(grep '^create ' "$STUB_LOG")" = 'create o/r' ]
 }
 
+@test "file: a fork project files with --target fork (#928)" {
+  local keys n=0
+  _fake_file
+  for keys in 'fork_first = true' $'fork_only = true\ncode_source.fork = "me/r"'; do
+    _cfg "$keys"$'\ndefault_issue_source = "origin"' "$ORIGIN" "$FORK"
+    _cap "fork$n"; _ran ship
+    rm -f "$CALLS"
+    FAKE_RC=3 _file_is 6 result=refused number=- exit=3 causes=-
+    [ "$(cat "$CALLS")" = "--slug fork$n --target fork acted=0" ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+}
+
 @test "file: every refusal is one call, never --yes (#928)" {
-  local rc
+  local rc n=0
   _fake_file
   _ran ship
-  for rc in "$(fg_held)" 9; do
+  for rc in 3 4 9 10 "$(fg_held)" 1 77; do
+    n=$((n + 1))
     rm -f "$CALLS"
     FAKE_RC="$rc" _file_is 6 result=refused number=- "exit=$rc" causes=-
     [ "$(_calls)" -eq 1 ]
     run grep -c -- --yes "$CALLS"
     [ "$output" = 0 ]
   done
+  [ "$n" -eq 7 ]
   # An exit 0 that filed nothing, or left no number to read, is not a filing.
   FAKE_RC=0 _file_is 6 result=unknown number=- exit=0 causes=-
   FAKE_FILED='issue_num = ""' FAKE_RC=0 _file_is 6 result=unknown number=- exit=0 causes=-
@@ -388,9 +459,23 @@ _calls() { if [ -e "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; f
   _file_is 6 result=refused number=- "exit=$(fg_held)" causes=denylist-missing
 }
 
+@test "file: a tracker that is not the account's is held as unowned (#928)" {
+  _cfg '' $'[project.toy.issue_source]\nbackend = "github"\nrepo = "stranger/r"' "$OPEN_GATE"
+  _ran ship
+  _file_is 6 result=refused number=- "exit=$(fg_held)" causes=unowned
+  [ "$(_created)" -eq 0 ]
+}
+
 @test "file: only the reviewed text of a ship verdict is filed (#928)" {
+  local v n=0
   _fake_file
-  _ran ship; echo 'A new door.' >> "$CAP/draft.md"
+  for v in revise split ship/revise; do
+    _cap "not$n"; _ran "$v"
+    _file_is 5 ''
+    n=$((n + 1))
+  done
+  [ "$n" -eq 3 ]
+  _cap edited; _ran ship; echo 'A new door.' >> "$CAP/draft.md"
   _file_is 5 ''
   [[ "$stderr" == *'not to be filed now'* ]]
   [ "$(_calls)" -eq 0 ]
@@ -402,6 +487,7 @@ _calls() { if [ -e "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; f
   _answered go-on r1
   # The copied tree gives up on a taken lock at once, not after 10 s.
   sed -i.bak 's/wait="${2:-10}"/wait=0/' "$TREE/scripts/lib/question-actions.sh"
+  ! cmp -s "$TREE/scripts/lib/question-actions.sh" "$PLUGIN_ROOT/scripts/lib/question-actions.sh" || return 1
   echo $$ > "$CAP/questions/.lock"
   run --separate-stderr bash "$CRRF" toy file --capture idea
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }

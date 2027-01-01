@@ -283,5 +283,7 @@ _mode() { _section "$F" '## Follow-up mode'; }
   [[ "$sec" == *'references/operator-questions.md'* ]]
   [[ "$sec" == *'It settles no other case'* ]]
   [[ "$sec" == *'before you mark a `stop`'* ]]
+  [[ "$sec" == *'Never start it yourself'* ]]
+  [[ "$sec" == *"section 3's bound of two cycles and its topic-hint rule do not apply"* ]]
   [[ "$sec" == *'`/devagent:file <slug> <target>`'* ]]
 }

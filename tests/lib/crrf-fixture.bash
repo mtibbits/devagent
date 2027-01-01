@@ -89,7 +89,8 @@ _held() {
     --reason "${2:-follow-up held: no-ship-verdict}" --question-file "$BATS_TEST_TMPDIR/q.md" > /dev/null
 }
 
-# _answered <option|text> <run|->: a question held at <run> and answered so.
+# _answered <option|text> <run|-> [<reason>]: a question held at <run> and
+# answered so.
 _answered() {
   local nn
   case "$1" in
@@ -97,7 +98,7 @@ _answered() {
     odd) _opts '- `odd` (recommended) An option of another command.' ;;
     *) _opts ;;
   esac
-  _held "$2" || return 1
+  _held "$2" "${3:-}" || return 1
   nn="$(question_number_of "$CAP/STUCK")"
   if [ "$1" = text ]; then
     echo 'Look at the silo first.' > "$BATS_TEST_TMPDIR/reply"

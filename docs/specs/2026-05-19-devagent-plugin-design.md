@@ -2793,17 +2793,18 @@ in this order, `dir=`, `runs=`, `allowed=`, `verdict=`, `reviewed=`, `answer=`,
 `dropped`, `held` or `due`, for a caller) and `next=`, the mode's next act. The
 table that gives `next=` and `case=` is the script's header, its one home. `save`
 copies a finished, stamped report to the next `revisions/r<N>/redteam.md` and
-prints `r<N>`; called again it writes nothing, and a run past `allowed=` it does not
-count. `file` works `next=` out again,
+prints `r<N>`; called again it writes nothing, and it counts a report only when
+`next=` is `save`: not past `allowed=`, and not while a question waits. `file` works `next=` out again,
 marks the newest answer as acted on, calls `file.sh` once and never with `--yes`,
 and prints `result=` (`filed`, `refused`, or `unknown` when the issue may exist),
 `number=`, `exit=` (`file.sh`'s) and `causes=` (the leak gate's). It sets the
-tracker and the `push_mr` gate from the project's config, not from what the session
-exports; a trust policy's own `file` gate still decides under a policy.
+backend, the repo and the `push_mr` gate from the project's config, not from what the
+session exports (`DEVAGENT_ISSUE_BACKEND_DIR` and `DEVAGENT_JIRA_PROJECT_KEY` still
+count, as for `file.sh`); a trust policy's own `file` gate still decides under a policy.
 
 Exits: `0` done, for `file` filed; `2` usage; `3` something that decides cannot be
 read, or a write failed, with the reason on stderr and nothing on stdout; `5`
-`save` with no run to save or none left, `file` when the draft is not to be filed now; `6`
+`save` with no run to count now, `file` when the draft is not to be filed now; `6`
 `file` did not file; `9` and `10` the trust entry check of `save` and `file`.
 
 **Retrying links (#1390).** `file.sh --links-only --slug <slug> [--yes]` writes
@@ -5778,8 +5779,8 @@ harvest recorded as a capture draft is filed without asking: the ruling counts a
 the invocation of `/devagent:crrf` for that draft. The draft gets at most three
 red-team runs plus the operator's grants, and only the very text that the last
 run gave `Verdict: ship` is filed, to the project's own tracker. Where forks come
-first (`fork_first`, `fork_only`) that is the fork's tracker or none, never
-upstream (ruling of 2026-12-31). The limit is one question about the draft,
+first (`fork_first`, `fork_only`, with a code host that is not `local`) that is the
+fork's tracker or none, never upstream (ruling of 2026-12-31). The limit is one question about the draft,
 `hold.sh --capture`, asked when no run is left and when only the operator can
 settle what stands in the way; an answer can grant one more run
 (`[grant: crrf +1]`). A denylist cause keeps its own question

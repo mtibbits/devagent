@@ -15,12 +15,14 @@
 #   reviewed=  current | stale: that run read this draft, or an earlier text
 #   answer=    <NN> <option> r<run> new|acted, the newest done answer; the
 #              option is (none) for a text, the run `-` for a question with none
-#   settled=   the case that answer settles when it is go-on, more or fixed,
-#              given at that run; else no
+#   settled=   the cases that go-on, more or fixed settled at the last saved
+#              run, comma-separated; else no. An answer to no-option settles the
+#              case of the question that was answered in words
 #   target=    origin | fork | none
 #   number=    issue_num of filed.toml
 #   record=    the waiting question's path, else the newest answer's
-#   cause=     the denylist-* cause that the waiting question names
+#   cause=     the denylist-* cause that the waiting question names, or that one
+#              answered in words named and nothing has settled since
 #   case=      with next=hold, why
 #   state=     filed | dropped | held | due, for the caller
 #   next=      the first of these rows that applies:
@@ -50,8 +52,8 @@
 #
 # `save` copies a finished run to the next revisions/r<N>/redteam.md, marks a
 # go-on, more or fixed not acted on yet as acted (it led to this run), and
-# prints r<N>. Called again it prints the same r<N> and writes nothing. With no
-# run left it counts nothing (exit 5).
+# prints r<N>. Called again it prints the same r<N> and writes nothing. A report
+# that is not saved is counted only when next is `save`; else exit 5.
 #
 # `file` works `next` out again and, unless it is `file`, makes no call. Else it
 # marks the newest answer as acted on, calls file.sh once, never with --yes, and
@@ -62,12 +64,13 @@
 #   exit=      file.sh's exit
 #   causes=    the leak gate's causes, comma-separated, from file.sh's
 #              leak-held line, or -
-# The tracker and the permission gate are the project's configured ones, not
-# those that the session exports (DEVAGENT_ISSUE_BACKEND_DIR, where the backend
-# scripts are, is left as it is). file.sh's output goes to stderr.
+# The backend, the repo and the push_mr gate are the project's configured ones,
+# not those that the session exports. Two exports still count, as for file.sh:
+# DEVAGENT_ISSUE_BACKEND_DIR, where the backend scripts are, and
+# DEVAGENT_JIRA_PROJECT_KEY. file.sh's output goes to stderr.
 #
 # Exits: 0 done (`file`: filed) · 2 usage · 3 cannot tell, or cannot write (the
-# reason on stderr, nothing on stdout) · 5 `save`: no run to save, or none left; `file`: not
+# reason on stderr, nothing on stdout) · 5 `save`: no run to count now; `file`: not
 # to be filed now · 6 `file`: not filed · 9, 10 the trust entry check of `save`
 # and `file`. `status` makes no such check. Two runs on one capture at a time
 # are the caller's to prevent.
@@ -106,11 +109,10 @@ filed_number() {
 }
 
 # read_questions: WAITING, the record that waits on the operator, with CAUSE;
-# and the newest done answer, ANS_NN ("" when none), ANS_OPT, ANS_RUN (r<N> or
-# -), ANS_ACTED (new|acted), ANS_GOES=1 for one that lets the mode go on, and
-# ANS_PATH. decide has set what they are with no question.
+# and what read_answer sets, of the newest done answer. read_runs comes first;
+# decide has set what they are with no question.
 read_questions() {
-  local list row reason re='^leak gate: (denylist-[a-z-]+)$'
+  local list row held
   question_present "${dir}" || return 0
   list="$(question_list "${dir}")" || stop "cannot list the questions of ${dir}"
   # A STUCK that is no question, or a record that cannot be read, is never
@@ -126,39 +128,65 @@ read_questions() {
       [[ "${_QF_ROW[0]}" != unfinished ]] || printf 'crrf-run.sh: an answer is unfinished; finish it: %s\n' \
         "$(question_finish_line "${project}" "--capture ${slug}" "${_QF_ROW[1]}")" >&2
     elif [[ "${_QF_ROW[2]}" == crrf && "${_QF_ROW[4]##*/}" != STUCK ]]; then
-      ANS_NN="${_QF_ROW[1]}" ANS_PATH="${_QF_ROW[4]}"
+      read_answer "${_QF_ROW[1]}" "${_QF_ROW[4]}"
     fi
   done <<<"${list}"
-  if [[ -n "${WAITING}" ]]; then
-    reason="$(question_reason "${WAITING}")"
-    [[ ! "${reason}" =~ ${re} ]] || CAUSE="${BASH_REMATCH[1]}"
-  fi
-  [[ -n "${ANS_NN}" ]] || return 0
+  held="${IN_WORDS}"
+  [[ -z "${WAITING}" ]] || { case_of "${WAITING}"; held="${CASE_OF}"; }
+  [[ "${held}" != denylist-* ]] || CAUSE="${held}"
+}
+
+# case_of <record>: CASE_OF, the case that its reason ends in, or "". The
+# no-option question stands for the one that was answered in words.
+case_of() {
+  CASE_OF="$(question_reason "$1")"
+  if [[ "${CASE_OF}" =~ :\ ([a-z-]+)$ ]]; then CASE_OF="${BASH_REMATCH[1]}"; else CASE_OF=""; fi
+  [[ "${CASE_OF}" != no-option ]] || CASE_OF="${IN_WORDS:-no-option}"
+}
+
+# read_answer <NN> <record>: one done answer, oldest first: ANS_NN, ANS_PATH,
+# ANS_OPT, ANS_RUN (r<N> or -), ANS_ACTED (new|acted) and ANS_GOES=1 for one that
+# lets the mode go on. SETTLED grows by the case it settles at the last saved
+# run; IN_WORDS is the case it leaves open, answered by no option of the mode.
+read_answer() {
+  local row
+  ANS_NN="$1" ANS_PATH="$2" ANS_RUN="-" ANS_ACTED=new ANS_GOES=0
   ANS_OPT="$(question_answer_value "${ANS_PATH}" Option)"
   ANS_OPT="${ANS_OPT:-(none)}"
   [[ "${ANS_OPT}" == "(none)" || "${ANS_OPT}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] \
     || stop "the answer in ${ANS_PATH} names no option id"
-  case "${ANS_OPT}" in go-on | more | fixed) ANS_GOES=1 ;; esac
   row="$(question_step_row "${ANS_PATH}")" || row=""
   [[ ! "${row}" =~ [[:space:]](r[0-9]+)$ ]] || ANS_RUN="${BASH_REMATCH[1]}"
-  ANS_ACTED=new
   [[ -z "$(question_answer_value "${ANS_PATH}" Acted)" ]] || ANS_ACTED=acted
+  case_of "$2"
+  IN_WORDS=""
+  case "${ANS_OPT}" in
+    go-on | more | fixed) ANS_GOES=1 ;;
+    drop | by-hand | stop) return 0 ;;
+    *) IN_WORDS="${CASE_OF}"; return 0 ;;
+  esac
+  [[ "${ANS_RUN}" == "r${RUNS}" && -n "${CASE_OF}" && ",${SETTLED}," != *",${CASE_OF},"* ]] || return 0
+  SETTLED="${SETTLED:+${SETTLED},}${CASE_OF}"
 }
 
 # read_verdict <report>: VERDICT. `none` is every report that gives no single
 # one: no such line, two that differ, no one plain Blocking count, or ship
-# beside a count that is not 0. The word ends at anything but a letter or the
-# template's own ` | `.
+# beside a count that is not 0. After the word the line ends, or goes on with a
+# full stop, a bracket or a dash: `ship/revise` and `ship or revise` give none.
 read_verdict() {
-  local LC_ALL=C line seen="" re='^(\*\*)?Verdict:(\*\*)? *(ship|revise|split)($|[^[:alpha:]])(.*)$'
+  local LC_ALL=C line seen="" re='^(\*\*)?Verdict:(\*\*)? *(ship|revise|split)(.*)$'
   VERDICT=none
   _pg_review_read "$1" || return 0
   while IFS= read -r line || [[ -n "${line}" ]]; do
     line="${line%$'\r'}"
     [[ "${line}" =~ ${re} ]] || continue
-    [[ "${BASH_REMATCH[4]}${BASH_REMATCH[5]}" != " |"* ]] || return 0
     [[ -z "${seen}" || "${seen}" == "${BASH_REMATCH[3]}" ]] || return 0
     seen="${BASH_REMATCH[3]}"
+    line="${BASH_REMATCH[4]#\*\*}"
+    case "${line}" in
+      .* | " ("* | " - "* | " – "* | " — "*) ;;
+      *) [[ -z "${line//[[:space:]]/}" ]] || return 0 ;;
+    esac
   done < "$1"
   [[ "${seen}" != ship || "${PG_REVIEW_N}" == 0 ]] || return 0
   VERDICT="${seen:-none}"
@@ -214,25 +242,22 @@ read_target() {
 
 # decide: NEXT and CASE, by the rows of the header.
 decide() {
-  local grants reason here="" left=0
-  NEXT="" CASE="-" SETTLED=no TARGET="-" NUMBER="" RUNS="-" ALLOWED="-" VERDICT="-" REVIEWED="-" UNSAVED=0
+  local grants here="" left=0
+  NEXT="" CASE="-" SETTLED="" IN_WORDS="" TARGET="-" NUMBER="" RUNS="-" ALLOWED="-" VERDICT="-" REVIEWED="-" UNSAVED=0
   WAITING="" CAUSE="" ANS_NN="" ANS_OPT="" ANS_RUN="-" ANS_ACTED="" ANS_GOES=0 ANS_PATH=""
   if [[ -e "${dir}/filed.toml" || -L "${dir}/filed.toml" ]]; then
     filed_number || stop "no issue_num can be read from ${dir}/filed.toml"
     NEXT=filed
     return 0
   fi
-  read_questions
+  [[ -f "${dir}/draft.md" && -r "${dir}/draft.md" ]] || stop "cannot read ${dir}/draft.md"
   read_runs
+  read_questions
   grants="$(question_grant_total "${dir}" crrf)" || stop "cannot read ${dir}/grants.log"
   ALLOWED=$((RUN_CAP + grants))
   (( RUNS >= ALLOWED )) || left=1
   read_target
-  if [[ -n "${ANS_NN}" && "${ANS_RUN}" == "r${RUNS}" ]]; then
-    here="${ANS_OPT}"
-    reason="$(question_reason "${ANS_PATH}")"
-    if (( ANS_GOES )) && [[ "${reason}" =~ :\ ([a-z-]+)$ ]]; then SETTLED="${BASH_REMATCH[1]}"; fi
-  fi
+  [[ "${ANS_RUN}" != "r${RUNS}" ]] || here="${ANS_OPT}"
 
   if [[ -n "${WAITING}" ]]; then NEXT="wait"
   elif [[ "${ANS_OPT}" == drop ]]; then NEXT=dropped
@@ -266,7 +291,7 @@ print_status() {
     wait | by-hand | stop) state=held ;;
   esac
   printf '%s\n' "dir=${dir}" "runs=${RUNS}" "allowed=${ALLOWED}" "verdict=${VERDICT}" "reviewed=${REVIEWED}" \
-    "answer=${answer}" "settled=${SETTLED}" "target=${TARGET}" "number=${NUMBER:--}" \
+    "answer=${answer}" "settled=${SETTLED:-no}" "target=${TARGET}" "number=${NUMBER:--}" \
     "record=${WAITING:-${ANS_PATH:--}}" "cause=${CAUSE:--}" "case=${CASE}" "state=${state}" "next=${NEXT}"
 }
 
@@ -314,8 +339,8 @@ decide
 
 if [[ "${verb}" == save ]]; then
   if (( UNSAVED )); then
-    if (( RUNS >= ALLOWED )); then
-      echo "crrf-run.sh: no run is left: ${RUNS} saved, ${ALLOWED} allowed; redteam.md is not counted" >&2
+    if [[ "${NEXT}" != save ]]; then
+      echo "crrf-run.sh: redteam.md is not counted: next=${NEXT}, ${RUNS} saved, ${ALLOWED} allowed" >&2
       exit 5
     fi
     save_run
