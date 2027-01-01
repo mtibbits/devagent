@@ -1244,13 +1244,18 @@ in mind:
 - A project layer's repeat of a shared entry is hidden while both read the same. When
   the shared entry is merged, shortened or dropped, the project's own copy is read again.
 - An operation that another session stages after the apply has looked for them goes
-  stale, and its own drain says so.
+  stale, and its own drain says so. A project that shares the layer and whose devDoc is
+  not on this machine is not looked at; the apply names it in a warning.
+- A draft's folder carries no machine name. Two machines that share one devDoc and start
+  a draft of the same layer on one day, before either has synced, use the same id.
 - A run killed outright between writing the layer and committing it leaves the file
   modified. `git checkout` of that file puts it back.
 - After several entries became one, a devDoc sync that has diverged on that layer can
   refuse and need a merge by hand.
 - An older devagent on another machine does not know a dropped lesson's line. It defers
   its drain and says so until it is updated; it never reads the lesson as a live one.
+  The same holds if you go back to an older version yourself: delete the lines that read
+  `— dropped by curation: ` from the layer, and commit it, before its next drain.
 
 A global `[archive]` table (#731) turns on the durable transcript archive:
 `transcripts_dir` (absolute, required), `host_id` (the machine's partition,

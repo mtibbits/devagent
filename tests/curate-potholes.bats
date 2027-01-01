@@ -164,6 +164,23 @@ EOF
     [ ! -e "$OUT" ]
 }
 
+@test "start leaves no folder behind for an entry longer than a page" {
+    layer "- long: $(printf 'word%.0s ' $(seq 6000))(Issue-20)."
+    run "$CUR" start "$TEST_PROJECT" --layer project --triggers 6
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"entry 8 of the project layer is longer than a page"* ]]
+    [ -z "$(compgen -G "$OUT/*" || true)" ]
+}
+
+@test "start says when the draft could not be applied as things stand" {
+    layer
+    draft
+    [[ "$output" != *commit_devdoc* ]]
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.permissions.commit_devdoc" false
+    draft
+    [[ "$output" == *"permissions.commit_devdoc is not true for testproj: the draft can be made, but not applied until it is"* ]]
+}
+
 @test "an unknown or empty flag is refused, and so is a 19-digit number" {
     layer
     local n=0 args want
@@ -322,6 +339,20 @@ EOF
     refused "an entry that no proposal lists would change: - same words (Issue-22)."
 }
 
+@test "a merge may keep any of its entries word for word" {
+    layer '- kappa: short (Issue-20).' '- lambda: a text that says all of it (Issue-20; Issue-21).'
+    draft --layer project --triggers 10
+    local K L
+    K="$(eid 'kappa:')" L="$(eid 'lambda:')"
+    prop "## 1 merge;;entry: $L;;entry: $K;;new: - lambda: a text that says all of it (Issue-20; Issue-21).;;reason: r"
+    recheck
+    prop "## 1 merge;;entry: $K;;entry: $L;;new: - lambda: a text that says all of it (Issue-20; Issue-21).;;reason: r"
+    recheck
+    apply; applied
+    [ "$(grep -c '^- lambda: ' "$PROJ_REG")" -eq 1 ]
+    [ "$(grep -c '^- kappa: ' "$PROJ_REG")" -eq 0 ]
+}
+
 @test "a dropped lesson whose words hold a bar is kept whole" {
     layer
     draft --layer project --triggers 7
@@ -364,12 +395,13 @@ EOF
 @test "each other rule on a proposal refuses with its own words" {
     layer
     sed -i '1a - above any section (Issue-30).' "$PROJ_REG"
-    printf '%s\n' '' '## Long' '- zeta: has more (Issue-31).' '  an indented line of its own' >> "$PROJ_REG"
+    printf '%s\n' '' '## Long' '- zeta: has more (Issue-31).' '  an indented line of its own' \
+        '' '## Odd [x]' '- theta: one; two (Issue-33; Issue-34).' >> "$PROJ_REG"
     devdoc_commit more
     draft
-    local A B G D
-    A="$(eid 'alpha: check')" B="$(eid 'alpha again')" G="$(eid 'gamma:')" D="$(eid 'delta:')"
-    each_refused 20 'stopped: s;;' '' <<EOF
+    local A B G D T odd="stands under '## Odd [x]', and no dropped line can name a section that holds ']'; rename it in the layer first"
+    A="$(eid 'alpha: check')" B="$(eid 'alpha again')" G="$(eid 'gamma:')" D="$(eid 'delta:')" T="$(eid 'theta:')"
+    each_refused 22 'stopped: s;;' '' <<EOF
 ## 1 drop;;entry: $D;;reason: r;;## 2 drop;;entry: $D;;reason: r@proposal 2: $D is already in proposal 1
 ## 1 drop;;entry: E1;;reason: r@proposal 1: 'E1' is no entry id (E<number>.<bytes>)
 ## 1 drop;;entry: ${D%.*}.7;;reason: r@proposal 1: there is no entry ${D%.*}.7; copy the id from its page
@@ -388,6 +420,8 @@ EOF
 ## 1 shorten;;entry: $G;;new: - g (Issue-15).;;dropped: Issue-16 | one lesson | w (x);;reason: r@proposal 1: the why of a 'dropped:' line may not contain ')'
 ## 1 drop;;entry: $D;;reason: see (x)@proposal 1: the reason of a drop may not contain ')'
 ## 1 drop;;entry: $D;;reason: see Issue-4@proposal 1: the reason of a drop may not contain the substring 'Issue-'
+## 1 drop;;entry: $T;;reason: r@proposal 1: $T $odd
+## 1 shorten;;entry: $T;;new: - t (Issue-33).;;dropped: Issue-34 | two | w;;reason: r@proposal 1: $T $odd
 ## 1 shorten;;entry: $D;;new: - [x] d — mechanised by y (Issue-17).;;reason: r@retired-shaped line outside the Retired section
 ## 1 shorten;;entry: $B;;new: - a seed line (Issue-12; Issue-13).;;reason: r@the new line would not stand in the layer as one entry of its own: - a seed line (Issue-12; Issue-13).
 EOF
@@ -603,6 +637,13 @@ BETA='- beta: this is a very long way of saying that a generated file must never
     apply --strike 2; applied
 }
 
+@test "a listed entry that stands twice since the draft stops the apply" {
+    ready
+    sed -i 's/^- epsilon: keep me (Issue-18)\.$/&\n- delta: an old lesson no one needs (Issue-17)./' "$PROJ_REG"
+    devdoc_commit twice
+    stops 1 "proposal 4: $(grep -o 'E6\.[0-9]*' "$DIR/proposals.md") has changed in the layer since the draft, or is gone"
+}
+
 @test "a listed entry that gained a line of its own stops the apply" {
     ready
     sed -i 's/^- delta: .*$/&\n  and more on it/' "$PROJ_REG"
@@ -681,7 +722,11 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     stops 1 "cannot look up the devDoc of project broken; repair [project.broken] devdoc_dir in config.toml"
     # a devDoc that is not on this machine is no failure
     sed "s|^source_dir = \"/nowhere\"|&\ndevdoc_dir = \"$DEVAGENT_TMP/not-here\"|" "$cfg" > "$cfg.2" && mv "$cfg.2" "$cfg"
+    printf '\n[project.far]\nsource_dir = "/nowhere"\ndevdoc_dir = "%s"\n\n[project.far.paths]\npotholes_workflow = "%s"\n' \
+        "$DEVAGENT_TMP/not-here-2" "$DEVAGENT_TMP/its-own.md" >> "$cfg"
     apply; applied
+    [[ "$output" == *"project broken shares this layer, and its devDoc $DEVAGENT_TMP/not-here is not on this machine: an operation staged there was not looked for"* ]]
+    [[ "$output" != *"project far"* ]]
 }
 
 @test "a failed lookup of another project's layers stops the apply" {
@@ -691,6 +736,9 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     sed -i 's|^potholes_workflow = .*|potholes_workflow = "relative.md"|' "$cfg"
     printf '\n[project.testproj.paths]\npotholes_workflow = "%s"\n' "$WF" >> "$cfg"
     PROJ_REG="$WF" stops 1 "cannot look up the pothole layers of project lawFirm; repair potholes and potholes_workflow under [project.lawFirm.paths] or [paths] in config.toml"
+    # a project of another machine is not judged by this one's paths
+    mv "$LAW" "$LAW.away"
+    apply; applied
 }
 
 @test "an issue folder that cannot be entered stops the apply" {
@@ -752,6 +800,21 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     rmdir "$PROJ_REG.lock"
     apply; applied
     [ ! -e "$PROJ_REG.lock" ]
+}
+
+@test "the second of two applies at once is told that the draft has been applied" {
+    ready
+    local hook="$DEVDOC_REPO/.git/hooks/pre-commit" first
+    mkdir -p "${hook%/*}"
+    printf '#!/bin/sh\n: > "%s/in-hook"\nsleep 2\n' "$BATS_TEST_TMPDIR" > "$hook"; chmod +x "$hook"
+    "$CUR" apply "$TEST_PROJECT" "$DRAFT" "$DIG" > "$BATS_TEST_TMPDIR/first" 2>&1 3>&- & first="$!"
+    for _ in $(seq 100); do [ ! -e "$BATS_TEST_TMPDIR/in-hook" ] || break; sleep 0.1; done
+    apply
+    wait "$first" || { cat "$BATS_TEST_TMPDIR/first"; return 1; }
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$DRAFT has been applied; start a new draft"* ]] || { echo "$output"; return 1; }
+    [ "$(git -C "$DEVDOC_REPO" log --format=%s | grep -c '^chore: curate the project pothole layer$')" -eq 1 ]
+    clean
 }
 
 @test "a draft that the quiet-items commit took first is applied all the same" {

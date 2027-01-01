@@ -213,9 +213,13 @@ cmd_start() {
     potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B"
     [ -n "$POTHOLES_SIZE_OVER" ] || die "the $layer layer is already within the target ($POTHOLES_SIZE_TEXT)"
     _claim
+    trap 'rm -rf -- "$DIR"' EXIT                         # a refusal below leaves no folder behind
     cat -- "$LAYER_FILE" > "$DIR/base.md"
     _load "$DIR/base.md"
     _write_pages
+    trap - EXIT
+    [ "$(_commit_devdoc_raw)" = true ] \
+        || warn "permissions.commit_devdoc is not true for $project: the draft can be made, but not applied until it is"
     cat <<EOF
 layer: $layer $LAYER_FILE
 size: $POTHOLES_SIZE_TEXT
@@ -227,13 +231,14 @@ EOF
 
 # --- a draft's proposals -------------------------------------------------------------
 
+_unapplied() { [ ! -e "$DIR/applied" ] || die "$1 has been applied; start a new draft"; }
 # _open_draft <draft-id> — SETTER: DIR, layer, MAX_T, MAX_B.
 _open_draft() {
     local key value
     [[ "$1" =~ $DRAFT_ID_RE ]] || usage "'$1' is no draft id"
     DIR="$drafts/$1"
     [ -f "$DIR/meta" ] || die "there is no draft $DIR"
-    [ ! -e "$DIR/applied" ] || die "$1 has been applied; start a new draft"
+    _unapplied "$1"
     [ -f "$DIR/base.md" ] || die "there is no $DIR/base.md; start a new draft"
     while IFS= read -r value; do
         key="${value%%: *}" value="${value#*: }"
@@ -347,6 +352,12 @@ _reason_rules() {
     _no_cite_shape "$1" "$2" || BAD=1
     [ "$layer" != workflow ] || _name_rails "$2" || BAD=1
 }
+# _recordable <place> — its section can stand in a dropped line, "- [<section>] ...".
+_recordable() {
+    [[ "${E_SEC[$1]}" == *"]"* ]] || return 0
+    _bad "E$1.${E_BYTES[$1]} stands under '## ${E_SEC[$1]}', and no dropped line can name a section that holds ']'; rename it in the layer first"
+    return 1
+}
 # _gone_line <place> <words> <why> <tokens> — the line a dropped lesson leaves (D6).
 _gone_line() { _retired_line "${E_SEC[$1]}" "$2" "$POTHOLES_DROPPED_SEP" "$3" "$4"; }
 # _dropped_rule <n> <value> — one `dropped:` line: its words and its citations are those of
@@ -369,6 +380,7 @@ _dropped_rule() {
             piece="${rest%% … *}" rest="${rest#* … }"
             [ -n "$piece" ] && [[ "$BODY" == *"$piece"* ]] || continue 2
         done
+        _recordable "$ord" || return 0
         P_GONE[$1]+="$(_gone_line "$ord" "$words" "$why" "$toks")"$'\n'
         NEW_TOKS+="$toks"$'\n'
         return 0
@@ -406,7 +418,7 @@ _judge_proposals() {
             _reason_rules "the reason of a drop" "$l"
             t="${P_ORD[i]% }"
             _cite "${E_TEXT[t]}"
-            P_GONE[i]="$(_gone_line "$t" "$BODY" "$l" "$TOKS")"$'\n'
+            ! _recordable "$t" || P_GONE[i]="$(_gone_line "$t" "$BODY" "$l" "$TOKS")"$'\n'
         elif [ "$BAD" -eq 0 ]; then
             _new_rules "$i"
             while IFS= read -r l; do [ -z "$l" ] || _dropped_rule "$i" "$l"; done <<< "${P_VALUE[$i.dropped]:-}"
@@ -422,20 +434,22 @@ _judge_proposals() {
 # --- the result ----------------------------------------------------------------------
 
 # _build_result <layer copy> <out> — the proposals that are not struck, applied to <out>.
-# The lines they take out and the lines they put in go to $tmp/listed and $tmp/added.
+# The lines they take out and the lines they put in go to $tmp/listed and $tmp/added. A new
+# line goes in last, in the place of its first entry: it may be the text of another one.
 _build_result() {
-    local i ord l put
+    local i ord l put first
     cat -- "$1" > "$2"
     : > "$tmp/listed"; : > "$tmp/added"
     for i in "${KEPT[@]}"; do
-        put="${P_NEW[i]}"
+        put="${P_NEW[i]}" first="${P_ORD[i]%% *}"
         for ord in ${P_ORD[i]}; do
             printf '%s\n' "${E_TEXT[ord]}" >> "$tmp/listed"
-            if [ -n "$put" ]; then
-                _replace_line "$2" "${E_TEXT[ord]}" "$put"
-                printf '%s\n' "$put" >> "$tmp/added"; put=""
-            else _delete_line "$2" "${E_TEXT[ord]}"; fi
+            [ -n "$put" ] && [ "$ord" = "$first" ] || _delete_line "$2" "${E_TEXT[ord]}"
         done
+        if [ -n "$put" ]; then
+            _replace_line "$2" "${E_TEXT[first]}" "$put"
+            printf '%s\n' "$put" >> "$tmp/added"
+        fi
         while IFS= read -r l; do
             [ -n "$l" ] || continue
             _append_in_section "$2" "$POTHOLES_RETIRED_HEADING" "$l"
@@ -570,16 +584,15 @@ cmd_check() {
 # bytes the draft saw. Names every one that does not, then exits 1.
 _still_there() {
     local rows class bytes text i ord bad=0
-    local -A count=() seen=()
+    local -A seen=()                                     # a line that stands there twice is last seen as a copy
     rows="$(_entries "$tmp/live.md")" || die "cannot read the entries of $LAYER_FILE"
     while IFS=$'\t' read -r class _ _ _ bytes text; do
-        [ -n "$class" ] || continue
-        count[$text]=$((${count[$text]:-0} + 1)); seen[$text]="$class $bytes"
+        [ -z "$class" ] || seen[$text]="$class $bytes"
     done <<< "$rows"
     for i in "${KEPT[@]}"; do
         for ord in ${P_ORD[i]}; do
             text="${E_TEXT[ord]}"
-            [ "${count[$text]:-0}" -ne 1 ] || [ "${seen[$text]}" != "read ${E_BYTES[ord]}" ] || continue
+            [ "${seen[$text]:-}" != "read ${E_BYTES[ord]}" ] || continue
             warn "proposal $i: E$ord.${E_BYTES[ord]} has changed in the layer since the draft, or is gone; strike proposal $i, or start a new draft"
             bad=1
         done
@@ -600,12 +613,13 @@ _no_staged_ops() {
     while IFS= read -r pr; do
         pr="${pr%$'\r'}"; [ -n "$pr" ] || continue
         dd="$(project_devdoc_dir "$pr")" || die "cannot look up the devDoc of project $pr; repair [project.$pr] devdoc_dir in config.toml"
-        [ -d "$dd" ] || continue                             # a project of another machine
         paths="$(potholes_workflow_path "$pr" && potholes_project_path "$pr")" \
-            || die "cannot look up the pothole layers of project $pr; repair potholes and potholes_workflow under [project.$pr.paths] or [paths] in config.toml"
+            || { [ -d "$dd" ] || continue                    # a project of another machine
+                 die "cannot look up the pothole layers of project $pr; repair potholes and potholes_workflow under [project.$pr.paths] or [paths] in config.toml"; }
         for ly in workflow project; do
             if [ "$ly" = workflow ]; then f="${paths%%$'\n'*}"; else f="${paths#*$'\n'}"; fi
             [ -n "$f" ] && [ "$f" -ef "$LAYER_FILE" ] || continue
+            [ -d "$dd" ] || { warn "project $pr shares this layer, and its devDoc $dd is not on this machine: an operation staged there was not looked for"; continue; }
             [ -r "$dd" ] && [ -x "$dd" ] || die "cannot look for a staged operation of $pr in $dd; make that folder readable"
             for dir in "$dd"/*/; do
                 dir="${dir%/}" f="${dir%/}/potholes-promotion.md"
@@ -674,6 +688,7 @@ cmd_apply() {
 
     LAYER_WHO="curate-potholes" LAYER_KEPT="the draft stays as it is" LAYER_RERUN="/devagent:curate-apply"
     layer_write_open - "/devagent:curate-apply $project $id $digest${STRIKE:+ --strike $STRIKE}"
+    _unapplied "$id"                                     # by another run, while this one waited for the lock
     tmp="$(mktemp -d)"
     cat -- "$LAYER_FILE" > "$tmp/live.md"               # before the rail, which finds it clean
     layer_rail "$layer" "$LAYER_FILE"
