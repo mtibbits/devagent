@@ -1018,7 +1018,9 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   failed run, and the exit status is the result's. Only an `end` or a `failed`
   record proves how a run ended: without one the run is `failed`, with a note, for
   a commit run, that some items may have been committed. An interrupt, a
-  termination or a hangup ends a run that way too. That each line is out
+  termination or a hangup that reaches the whole run ends it that way too. One that
+  reaches only `devdoc-commit.sh` does not stop it: it goes on to its end, and the
+  report gives the real result. That each line is out
   before the next commit starts is not enforced: the script above does not wait
   for its reader.
 

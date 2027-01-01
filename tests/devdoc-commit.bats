@@ -253,6 +253,8 @@ SH
         [ "$rc" -eq 1 ] || { echo "$sig: status $rc"; cat "$DEVAGENT_TMP/report"; return 1; }
         [[ "$(tail -n 1 "$DEVAGENT_TMP/report")" == '  failed: '*'some items may have been committed' ]] \
             || { echo "$sig:"; cat "$DEVAGENT_TMP/report"; return 1; }
+        # The reader outlived the signal too: the script did not have to end the report for it.
+        if grep 'could not be finished' "$DEVAGENT_TMP/report"; then echo "$sig"; return 1; fi
     done
 }
 

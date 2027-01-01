@@ -134,7 +134,8 @@ _number "$limit" || _refuse "the time limit must be a whole number of seconds fr
 mode=commit may="; some items may have been committed"
 [[ "$choice" != --list ]] || mode=list may=""
 # A signal to the whole run ends the target. The report then still gets its last line, so
-# this shell must outlive it. Not set earlier: until here a Ctrl-C just ends the run.
+# this shell must outlive it. A signal to this shell alone does not stop the run.
+# Not set earlier: until here a Ctrl-C just ends the run.
 trap : INT TERM HUP
 bash "$PLUGIN_ROOT/scripts/devdoc-commit-target.sh" v1 "$mode" "${quiet:-$QUIET_MINUTES}" "$limit" \
     ${targs[@]+"${targs[@]}"} \
