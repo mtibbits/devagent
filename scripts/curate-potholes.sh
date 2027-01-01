@@ -31,7 +31,8 @@
 # in an attended one: a guard against accidents, not a security boundary.
 #
 # A draft quotes the register, so it stays in the private devDoc. Declining one is deleting
-# its folder; until then cleanup lists it as uncommitted.
+# its folder; until then cleanup lists it as uncommitted,
+# unless devdoc-commit-target.sh (#1388) has committed it, which changes nothing here.
 #
 # Exit: 0 done | 1 refused or failed, the layer unchanged | 2 usage | 3 apply: the layer
 # cannot be written now (commit_devdoc not true, a lock held, the file dirty or untracked,

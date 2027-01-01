@@ -15,7 +15,8 @@ number left out is the layer's own ceiling from `config.toml`, when it has one. 
 changes nothing. Only the operator applies it, with the command that `draft.md` shows.
 
 A draft is a folder, `<devdoc>/PotholeCurations/<date>-<layer>-<NN>/`. It quotes the register,
-so it stays in the private devDoc, and cleanup lists it as uncommitted until it is applied.
+so it stays in the private devDoc, and cleanup lists it as uncommitted until it is applied or
+`devdoc-commit-target.sh` (#1388) commits it. Either way it can still be applied or declined.
 To decline a draft, the operator deletes its folder.
 
 ## Workflow

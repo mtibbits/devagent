@@ -729,6 +729,22 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
     [ ! -e "$PROJ_REG.lock" ]
 }
 
+@test "a draft that the quiet-items commit took first is applied all the same" {
+    ready
+    touch -d '2 hours ago' "$DIR"/* "$DIR"
+    run bash "$DEVAGENT_ROOT/scripts/devdoc-commit-target.sh" v1 commit 60 60
+    [[ "$output" == *"PotholeCurations\",\"state\":\"committed\""* ]] || { echo "$output"; false; }
+    git -C "$DEVDOC_REPO" cat-file -e "HEAD:./${DIR#"$DEVDOC_REPO/"}/base.md"
+    apply
+    applied
+    clean
+    clean "$DIR"
+    [ ! -e "$DIR/base.md" ]
+    run git -C "$DEVDOC_REPO" cat-file -e "HEAD:./${DIR#"$DEVDOC_REPO/"}/base.md"
+    [ "$status" -ne 0 ]
+    git -C "$DEVDOC_REPO" cat-file -e "HEAD:./${DIR#"$DEVDOC_REPO/"}/applied"
+}
+
 @test "a failed commit restores the layer, and the same apply passes later" {
     ready
     local hook="$DEVDOC_REPO/.git/hooks/pre-commit"
