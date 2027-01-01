@@ -66,8 +66,8 @@
 #              leak-held line, or -
 # The backend, the repo and the push_mr gate are the project's configured ones,
 # not those that the session exports. Two exports still count, as for file.sh:
-# DEVAGENT_ISSUE_BACKEND_DIR, where the backend scripts are, and
-# DEVAGENT_JIRA_PROJECT_KEY. file.sh's output goes to stderr.
+# DEVAGENT_ISSUE_BACKEND_DIR, where the backend scripts are, and the JIRA
+# project key (spec section 6.5 names it). file.sh's output goes to stderr.
 #
 # Exits: 0 done (`file`: filed) · 2 usage · 3 cannot tell, or cannot write (the
 # reason on stderr, nothing on stdout) · 5 `save`: no run to count now; `file`: not
