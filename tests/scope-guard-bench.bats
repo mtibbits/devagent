@@ -86,12 +86,16 @@ _ledger() {
   [[ "$output" == *"already the shim"* ]]
 }
 
-@test "bench: guard_spawns fast=1 undecidable=3 mismatch=4 arg=0 at N=2 and N=6 (#664)" {
-  _ledger guard_spawns fast:1 undecidable:3 mismatch:4 arg:0
+@test "bench: guard_spawns fast=1 undecidable=3 mismatch=4 arg=0 worktree=1 wt-mismatch=4 at N=2 and N=6 (#664, #658)" {
+  _ledger guard_spawns fast:1 undecidable:3 mismatch:4 arg:0 worktree:1 wt-mismatch:4
 }
 
-@test "bench: script_spawns fast=2 undecidable=4 mismatch=5 arg=1 at N=2 and N=6 (#664)" {
-  _ledger script_spawns fast:2 undecidable:4 mismatch:5 arg:1
+@test "bench: script_spawns fast=2 undecidable=4 mismatch=5 arg=1 worktree=2 wt-mismatch=5 at N=2 and N=6 (#664, #658)" {
+  _ledger script_spawns fast:2 undecidable:4 mismatch:5 arg:1 worktree:2 wt-mismatch:5
+}
+
+@test "bench: guard_git_spawns is 0 outside a worktree and 1 in one, at N=2 and N=6 (#658)" {
+  _ledger guard_git_spawns fast:0 undecidable:0 mismatch:0 arg:0 worktree:1 wt-mismatch:1
 }
 
 @test "bench: a zero-padded N (08) counts as eight, not an octal error (#664)" {

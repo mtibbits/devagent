@@ -6,23 +6,30 @@
 #
 # Builds its own fixture (a temporary DA_HOME holding N configured projects
 # p01..pNN, each with an existing source_dir; the pointer on p01; state files
-# naming an active issue for p01 and p02), removed on exit. The operator's
-# ~/.claude/devagent is never read. For each N it runs four legs, each in a
+# naming an active issue for p01 and p02; p01 and p02 one-commit repositories,
+# each with a linked worktree outside its source_dir), removed on exit. The operator's
+# ~/.claude/devagent is never read. For each N it runs six legs, each in a
 # fresh `env -u <pins> bash` that sources DIR's scripts/lib and calls only its
 # public functions (so the same bench measures a baseline tree):
 #   fast         cwd src/p01/sub   pointer → p01; the fast path decides
 #   undecidable  cwd outside every source_dir; the guard warns
 #   mismatch     cwd src/p02       pointer → p01; the guard dies
 #   arg          cwd src/p02       project passed as `p01` (FROM=arg control)
+#   worktree     cwd adhoc/p01     pointer → p01; a worktree of p01, silent (#658)
+#   wt-mismatch  cwd adhoc/p02     pointer → p01; a worktree of p02, the guard dies
 # A run is: active_resolve_project_try, `@enter`, active_guard_scope (bare),
 # `@return`, then one read of the resolved project's source_dir. Each run's
 # verdict is checked (rc and the SCOPE MISMATCH / could NOT be cross-checked
-# tokens); a wrong verdict is rc 1, naming the leg and the token.
+# tokens); a wrong verdict is rc 1, naming the leg and the token. The two worktree
+# legs run last: on a tree without #658 the other four rows still print, and the run
+# then stops with rc 1 at leg=worktree.
 #
 # Passes: ONE counting run per leg with the python3 spawn log
 # (tests/lib/python3-spawn-log.bash) first on PATH, then R timed runs per leg
 # WITHOUT it — the shim's own bash startup would inflate the time.
 #   guard_spawns   py lines between @enter and @return (or @exit, when it died)
+#   guard_git_spawns  git calls between the same marks, through a DEVAGENT_GIT
+#                  wrapper that only the counting run uses
 #   script_spawns  every py line of the run (resolve + guard + the read)
 #   verbs          the _toml.py verbs of the guard_spawns lines, verb:count
 #   guard_ms_*     the guard's elapsed time, median ± (max-min)/2, min, max
@@ -34,8 +41,8 @@
 # 9 projects; 5 reps. Needs bash >= 5 (EPOCHREALTIME).
 # rc 0 ok; rc 1 a leg's verdict was wrong; rc 2 usage or environment.
 #
-# Re-run by whichever of #658 / #661 lands second (both change how often or
-# how expensively the slow legs fire).
+# Re-run by #661 when it lands (it changes how often or how expensively the slow
+# legs fire); #658 re-ran it.
 
 set -uo pipefail
 
@@ -126,6 +133,13 @@ _fixture() {
       "$name" "$root/src/$name" "$root/devdoc/$name" >> "$root/home/config.toml"
   done
   mkdir -p "$root/src/p01/sub"
+  for name in p01 p02; do
+    { git -C "$root/src/$name" init -q \
+      && git -C "$root/src/$name" -c user.name=bench -c user.email=bench@example.com \
+           -c commit.gpgsign=false commit -q --allow-empty -m init \
+      && git -C "$root/src/$name" worktree add -q --detach "$root/adhoc/$name"; } \
+      || _env_die "cannot build the $name worktree fixture"
+  done
   printf 'active_issue = "Issue-1"\n' > "$root/home/state/p01.toml"
   printf 'active_issue = "Issue-2"\n' > "$root/home/state/p02.toml"
   printf 'active_project = "p01"\n' > "$root/home/state/_active.toml"
@@ -133,19 +147,21 @@ _fixture() {
 
 # _run <N> <leg> <log> <shim:0|1> — one harness run; sets RUN_RC RUN_OUT RUN_US
 _run() {
-  local n="$1" leg="$2" log="$3" shim="$4" root="$WORK/n$1" cwd arg="" path="$PATH" t0 t1
+  local n="$1" leg="$2" log="$3" shim="$4" root="$WORK/n$1" cwd arg="" path="$PATH" git=git t0 t1
   case "$leg" in
     fast)        cwd="$root/src/p01/sub" ;;
     undecidable) cwd="$root/outside" ;;
     mismatch)    cwd="$root/src/p02" ;;
     arg)         cwd="$root/src/p02"; arg="p01" ;;
+    worktree)    cwd="$root/adhoc/p01" ;;
+    wt-mismatch) cwd="$root/adhoc/p02" ;;
   esac
-  [ "$shim" -eq 1 ] && path="$WORK/shim:$PATH"
+  [ "$shim" -eq 1 ] && { path="$WORK/shim:$PATH"; git="$WORK/git-logged"; }
   : > "$log"
   t0="${EPOCHREALTIME//[.,]/}"
   RUN_OUT="$(cd "$cwd" && env -u DEVAGENT_ACTIVE_PROJECT -u DEVAGENT_ACTIVE_ISSUE \
       -u DEVAGENT_SCOPE_GUARD_OVERRIDE -u DEVAGENT_UNATTENDED \
-      DA_HOME="$root/home" PATH="$path" \
+      DA_HOME="$root/home" PATH="$path" DEVAGENT_GIT="$git" \
       bash "$WORK/harness.sh" "$TREE" "$log" "$arg" 2>&1)"
   RUN_RC=$?
   t1="${EPOCHREALTIME//[.,]/}"
@@ -156,7 +172,7 @@ _run() {
 _verdict() {
   local n="$1" leg="$2" miss=""
   case "$leg" in
-    mismatch)
+    mismatch|wt-mismatch)
       [ "$RUN_RC" -ne 0 ] || miss="a nonzero exit"
       [[ "$RUN_OUT" == *"SCOPE MISMATCH"* ]] || miss="${miss:+$miss and }'SCOPE MISMATCH'" ;;
     undecidable)
@@ -184,6 +200,8 @@ _stats() {
 }
 
 python3_spawn_log_install "$WORK/shim" "$WORK/count.log" || _env_die "cannot install the python3 spawn log"
+printf '#!/bin/sh\nprintf "git\\n" >> "%s"\nexec git "$@"\n' "$WORK/count.log" > "$WORK/git-logged" \
+  && chmod +x "$WORK/git-logged" || _env_die "cannot install the git spawn log"
 
 printf '# scope-guard-bench label=%s tree=%s host=%s bash=%s python3=%s reps=%s date=%s\n' \
   "$LABEL" "$TREE" "$(uname -sr)" "$BASH_VERSION" "$PY_VER" \
@@ -191,12 +209,13 @@ printf '# scope-guard-bench label=%s tree=%s host=%s bash=%s python3=%s reps=%s 
 
 for n in "${NS[@]}"; do
   _fixture "$n"
-  for leg in fast undecidable mismatch arg; do
+  for leg in fast undecidable mismatch arg worktree wt-mismatch; do
     from=pointer; [ "$leg" = arg ] && from=arg
 
     _run "$n" "$leg" "$WORK/count.log" 1
     _verdict "$n" "$leg" || exit 1
     guard="$(awk '/^@enter$/ {on = 1; next} /^@(return|exit)/ {on = 0} on && /^py\t/ {c++} END {print c + 0}' "$WORK/count.log")"
+    gits="$(awk '/^@enter$/ {on = 1; next} /^@(return|exit)/ {on = 0} on && /^git$/ {c++} END {print c + 0}' "$WORK/count.log")"
     script="$(grep -c "^py$(printf '\t')" "$WORK/count.log")"
     verbs="$(awk -F'\t' '/^@enter$/ {on = 1; next} /^@(return|exit)/ {on = 0}
                          on && $1 == "py" {c[$3]++; if (!($3 in seen)) {seen[$3] = 1; o[++k] = $3}}
@@ -216,7 +235,7 @@ for n in "${NS[@]}"; do
       read -r pmed _ <<< "$(_stats "${p[@]}")"
       timing="guard_ms_median=$gmed guard_ms_spread=$gspr guard_ms_min=$gmin guard_ms_max=$gmax proc_ms_median=$pmed"
     fi
-    printf 'projects=%s leg=%s from=%s guard_spawns=%s script_spawns=%s verbs=%s %s\n' \
-      "$n" "$leg" "$from" "$guard" "$script" "${verbs:--}" "$timing"
+    printf 'projects=%s leg=%s from=%s guard_spawns=%s guard_git_spawns=%s script_spawns=%s verbs=%s %s\n' \
+      "$n" "$leg" "$from" "$guard" "$gits" "$script" "${verbs:--}" "$timing"
   done
 done
