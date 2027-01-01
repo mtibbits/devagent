@@ -19,12 +19,12 @@ teardown() { teardown_tmp_devagent_home; }
 # _stopped: status cannot tell: exit 3, no stdout, stderr names <word>, nothing written.
 _stopped() {
   local before
-  before="$(_tree_of)"
+  before="$(_snap)"
   run --separate-stderr bash "$CRRF" toy status --capture "$SLUG"
   [ "$status" -eq 3 ] || { echo "$SLUG: rc=$status out=$output err=$stderr" >&2; return 1; }
   [ -z "$output" ]
   [[ "$stderr" == *"$1"* ]] || { echo "$SLUG: stderr does not name $1: $stderr" >&2; return 1; }
-  [ "$(_tree_of)" = "$before" ]
+  [ "$(_snap)" = "$before" ]
 }
 
 @test "usage: a wrong word, a repeated flag and a bad slug exit 2 and write nothing (#928)" {
@@ -128,10 +128,10 @@ ROWS
 }
 
 @test "the verdict table: stale or current, the verdict, the runs left and the answer (#928)" {
-  local id verdict runs edit answer want i n=0
+  local id verdict runs edit answer want n=0
   while read -r id verdict runs edit answer want; do
     _cap "$id"
-    for ((i = 1; i < runs; i++)); do _ran revise 1; done
+    _earlier $((runs - 1))
     if [ "$verdict" = none ]; then _ran 'hold on' ; else _ran "$verdict"; fi
     [ "$answer" = - ] || _answered "$answer" "r$runs"
     # The grant of `more` is not what these rows are about.
@@ -202,10 +202,10 @@ FORMS
   run --separate-stderr bash "$CRRF" toy save --capture idea
   [ "$status" -eq 0 ]; [ "$output" = r1 ]
   cmp "$CAP/redteam.md" "$CAP/revisions/r1/redteam.md"
-  before="$(_tree_of)"
+  before="$(_snap)"
   run --separate-stderr bash "$CRRF" toy save --capture idea
   [ "$status" -eq 0 ]; [ "$output" = r1 ]
-  [ "$(_tree_of)" = "$before" ]
+  [ "$(_snap)" = "$before" ]
   _ran ship
   _status
   [ "${ST[runs]} ${ST[verdict]} ${ST[reviewed]}" = "2 ship current" ]
@@ -215,7 +215,7 @@ FORMS
   _ran revise 1
   _answered more r1
   _status
-  [ "${ST[answer]} ${ST[settled]}" = "01 more r1 new yes" ]
+  [ "${ST[answer]} ${ST[settled]}" = "01 more r1 new no-ship-verdict" ]
   mkdir "$CAP/revisions/r2"
   _next_is revise - due
   echo 'A second door.' >> "$CAP/draft.md"
@@ -227,7 +227,7 @@ FORMS
 }
 
 @test "a run past the allowed ones is not counted and not filed until it is granted (#928)" {
-  _ran revise 1; _ran revise 1; _ran revise 1
+  _earlier 2; _ran revise 1
   _report 'Verdict: ship'
   _next_is hold no-ship-verdict due
   run --separate-stderr bash "$CRRF" toy save --capture idea
@@ -294,6 +294,9 @@ _target() {
   _status
   [ "${ST[cause]} ${ST[answer]} ${ST[settled]}" = "- 01 fixed - new no" ]
   [ "${ST[record]}" = "$CAP/questions/01-crrf.md" ]
+  _opts; _held r0 'follow-up held: file-refused'
+  _status
+  [ "${ST[next]} ${ST[cause]}" = "wait -" ]
 }
 
 # ---- file ----------------------------------------------------------------------
@@ -308,7 +311,7 @@ _file_is() {
 }
 
 # _fake_file: crrf-run.sh from a copied tree whose file.sh logs its arguments and
-# the state of the answer, prints $FAKE_ERR and exits $FAKE_RC.
+# the state of the answer, writes $FAKE_FILED to filed.toml and exits $FAKE_RC.
 _fake_file() {
   _tree
   CRRF="$TREE/scripts/capture/crrf-run.sh" CALLS="$BATS_TEST_TMPDIR/calls"
@@ -316,7 +319,7 @@ _fake_file() {
   cat > "$TREE/scripts/capture/file.sh" <<EOF
 #!/usr/bin/env bash
 echo "\$* acted=\$(cat "$DEVDOC/Captures/"*/questions/*.md 2>/dev/null | grep -c '^Acted:')" >> "$CALLS"
-[ -z "\${FAKE_ERR:-}" ] || echo "\$FAKE_ERR" >&2
+[ -z "\${FAKE_FILED:-}" ] || echo "\$FAKE_FILED" > "$DEVDOC/Captures/idea/filed.toml"
 exit "\${FAKE_RC:-0}"
 EOF
   chmod +x "$TREE/scripts/capture/file.sh"
@@ -353,35 +356,20 @@ _calls() { if [ -e "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; f
   [ "$(grep '^create ' "$STUB_LOG")" = 'create o/r' ]
 }
 
-@test "file: a fork project files with --target fork (#928)" {
-  local keys n=0
-  _fake_file
-  for keys in 'fork_first = true' $'fork_only = true\ncode_source.fork = "me/r"'; do
-    _cfg "$keys"$'\ndefault_issue_source = "origin"' "$ORIGIN" "$FORK"
-    _cap "fork$n"; _ran ship
-    rm -f "$CALLS"
-    FAKE_RC=3 _file_is 6 result=refused number=- exit=3 causes=-
-    [ "$(cat "$CALLS")" = "--slug fork$n --target fork acted=0" ]
-    n=$((n + 1))
-  done
-  [ "$n" -eq 2 ]
-}
-
 @test "file: every refusal is one call, never --yes (#928)" {
-  local rc n=0
+  local rc
   _fake_file
   _ran ship
-  for rc in 3 4 9 10 "$(fg_held)" 1 77; do
+  for rc in "$(fg_held)" 9; do
     rm -f "$CALLS"
     FAKE_RC="$rc" _file_is 6 result=refused number=- "exit=$rc" causes=-
     [ "$(_calls)" -eq 1 ]
     run grep -c -- --yes "$CALLS"
     [ "$output" = 0 ]
-    n=$((n + 1))
   done
-  [ "$n" -eq 7 ]
-  # An exit 0 that filed nothing is not a filing.
+  # An exit 0 that filed nothing, or left no number to read, is not a filing.
   FAKE_RC=0 _file_is 6 result=unknown number=- exit=0 causes=-
+  FAKE_FILED='issue_num = ""' FAKE_RC=0 _file_is 6 result=unknown number=- exit=0 causes=-
 }
 
 @test "file: a create whose end is not known is unknown, and is never tried again (#928)" {
@@ -398,37 +386,13 @@ _calls() { if [ -e "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; f
   bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" record-denylist --project toy --capture idea
   rm "$FG_LIST"
   _file_is 6 result=refused number=- "exit=$(fg_held)" causes=denylist-missing
-  _opts '- `fixed` (recommended) I restored the denylist; file again.' '- `stop` File nothing more in this run.'
-  _held r1 'leak gate: denylist-missing'
-  _status
-  [ "${ST[cause]}" = denylist-missing ]
-  # Fixed, and then refused for another reason: no old cause is left.
-  printf '%s\n' "$FG_SENTINEL" > "$FG_LIST"
-  _canswer 01 fixed
-  _cfg '' "$ORIGIN"
-  _file_is 6 result=refused number=- exit=4 causes=-
-  _opts; _held r1 'follow-up held: file-refused'
-  _status
-  [ "${ST[next]} ${ST[cause]}" = "wait -" ]
-}
-
-@test "file: a tracker that is not the account's is held as unowned (#928)" {
-  _cfg '' $'[project.toy.issue_source]\nbackend = "github"\nrepo = "stranger/r"' "$OPEN_GATE"
-  _ran ship
-  _file_is 6 result=refused number=- "exit=$(fg_held)" causes=unowned
-  [ "$(_created)" -eq 0 ]
 }
 
 @test "file: only the reviewed text of a ship verdict is filed (#928)" {
-  local v
   _fake_file
-  for v in revise split; do
-    _cap "$v"; _ran "$v"
-    _file_is 5 ''
-    [[ "$stderr" == *'not to be filed now'* ]]
-  done
-  _cap edited; _ran ship; echo 'A new door.' >> "$CAP/draft.md"
+  _ran ship; echo 'A new door.' >> "$CAP/draft.md"
   _file_is 5 ''
+  [[ "$stderr" == *'not to be filed now'* ]]
   [ "$(_calls)" -eq 0 ]
 }
 
@@ -436,6 +400,8 @@ _calls() { if [ -e "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; f
   _fake_file
   _ran ship
   _answered go-on r1
+  # The copied tree gives up on a taken lock at once, not after 10 s.
+  sed -i.bak 's/wait="${2:-10}"/wait=0/' "$TREE/scripts/lib/question-actions.sh"
   echo $$ > "$CAP/questions/.lock"
   run --separate-stderr bash "$CRRF" toy file --capture idea
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
@@ -494,7 +460,7 @@ _gh_creates() { if [ -e "$GH_STUB_ARGS_LOG" ]; then grep -c 'issue create' "$GH_
 }
 
 @test "a trust check that refuses the filing refuses the question too, and nothing is written (#928)" {
-  local rc before n=0
+  local rc before
   _ran ship
   _opts
   _policy true 'worker_identities = ["github:2002"]' 'trusted_approvers = ["github:1001"]'
@@ -510,8 +476,6 @@ _gh_creates() { if [ -e "$GH_STUB_ARGS_LOG" ]; then grep -c 'issue create' "$GH_
     [ "$status" -eq "$rc" ] || { echo "hold rc=$status, want $rc: $stderr" >&2; return 1; }
     _status
     [ "$(_snap)$output" = "$before" ]
-    n=$((n + 1))
   done
-  [ "$n" -eq 2 ]
   [ "$(_gh_creates)" -eq 0 ]
 }

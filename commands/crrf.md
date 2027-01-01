@@ -306,9 +306,8 @@ ask instead when one of these is so:
 - `not-addressable`: no edit of the draft's text can cure a Blocking finding.
 - `epic`: the topic needs an epic. An epic is never filed here.
 
-With `settled=yes` the operator has answered at this very run: go on. That covers
-only the case that its question names, and the findings it lists: a `go-on` to
-`no-target` settles no `premise`. At a later
+When `settled=` names a case, the operator has settled it at this very run, for the
+findings that the question lists: go on. It settles no other case. At a later
 run a finding that only repeats one they settled is not asked again. Read what
 was settled in the `## Impediment` of the answered question, at `record=`.
 
@@ -321,7 +320,9 @@ quoted text, since a line of it that starts `## ` is refused:
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> --step crrf --run r<N> --reason "follow-up held: <case>" --question-file <file>
 
 `## Impediment` names, a line each: the draft's path and the item id; the case
-and `r<N>`; every open finding; and for a refused filing `file.sh`'s exit with
+and `r<N>`; `target=`, unless it is `none`, with the call that files there by hand,
+`/devagent:file <slug> <target>` (without the target it may file upstream of a
+fork); every open finding; and for a refused filing `file.sh`'s exit with
 its cause and remedy lines. `## Options` takes its lines from these four, with
 `(recommended)` after the id of the first one of the case:
 

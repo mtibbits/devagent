@@ -5780,12 +5780,9 @@ red-team runs plus the operator's grants, and only the very text that the last
 run gave `Verdict: ship` is filed, to the project's own tracker. Where forks come
 first (`fork_first`, `fork_only`) that is the fork's tracker or none, never
 upstream (ruling of 2026-12-31). The limit is one question about the draft,
-`hold.sh --capture`: no ship verdict after the last run, a verdict of `split`, a
-finding that says the draft duplicates an issue or is unsound (at any run and of
-any severity), an epic, no tracker to file to, a refused filing, or a filing
-whose outcome is not known. It offers `more` (one more run, `[grant: crrf +1]`),
-`go-on` (the cause is settled; no run is added), `by-hand` and `drop`. `go-on` and
-`more` hold for the run they were given at; `drop` and `by-hand` stand. A denylist cause keeps its own question
+`hold.sh --capture`, asked when no run is left and when only the operator can
+settle what stands in the way; an answer can grant one more run
+(`[grant: crrf +1]`). A denylist cause keeps its own question
 (§6.5). The issue that the follow-up came from is never held for it. The mode, its
 questions and what each answer does are in `commands/crrf.md`; what it reads is
 `scripts/capture/crrf-run.sh` (§6.5). No step calls the mode yet: the ledger is

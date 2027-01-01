@@ -17,6 +17,7 @@
 # load-bearing for the `file.sh … --yes` guard below.
 
 load 'lib/bats-helpers'
+load 'lib/rounds-docs'
 
 REPO="${BATS_TEST_DIRNAME}/.."
 F="$REPO/commands/crrf.md"
@@ -232,7 +233,7 @@ setup() { DOC="$(<"$F")"; }
 # The script that decides is tests/crrf-run.bats; the calls and the questions of
 # the section are run in tests/crrf-followup.bats. Here: what the page must say.
 
-_mode() { awk '/^## Follow-up mode$/ {on=1; next} /^## / {on=0} on' "$F"; }
+_mode() { _section "$F" '## Follow-up mode'; }
 
 @test "#928 the standing answer counts as the invocation, and crrf is still no checklist step" {
   local intro
@@ -280,6 +281,7 @@ _mode() { awk '/^## Follow-up mode$/ {on=1; next} /^## / {on=0} on' "$F"; }
   [[ "$sec" == *'When `runs=` has not grown after `review` and `save`'* ]]
   [[ "$sec" == *'Exit 2: the file was refused'* ]]
   [[ "$sec" == *'references/operator-questions.md'* ]]
-  [[ "$sec" == *'covers only the case that its question names'* ]]
+  [[ "$sec" == *'It settles no other case'* ]]
   [[ "$sec" == *'before you mark a `stop`'* ]]
+  [[ "$sec" == *'`/devagent:file <slug> <target>`'* ]]
 }

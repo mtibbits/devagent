@@ -15,7 +15,8 @@
 #   reviewed=  current | stale: that run read this draft, or an earlier text
 #   answer=    <NN> <option> r<run> new|acted, the newest done answer; the
 #              option is (none) for a text, the run `-` for a question with none
-#   settled=   yes when that answer is go-on, more or fixed, given at that run
+#   settled=   the case that answer settles when it is go-on, more or fixed,
+#              given at that run; else no
 #   target=    origin | fork | none
 #   number=    issue_num of filed.toml
 #   record=    the waiting question's path, else the newest answer's
@@ -97,34 +98,29 @@ stop() { printf 'crrf-run.sh: %s\n' "$1" >&2; exit 3; }
 
 # Every function below sets globals: call it bare, never inside $( … ).
 
-# read_filed: NUMBER, or empty when nothing is filed.
-read_filed() {
-  NUMBER=""
-  [[ -e "${dir}/filed.toml" || -L "${dir}/filed.toml" ]] || return 0
+# filed_number: NUMBER, from filed.toml; 1 when none can be read there.
+filed_number() {
   NUMBER="$(_config_toml get "${dir}/filed.toml" issue_num 2>/dev/null)" || NUMBER=""
   NUMBER="${NUMBER//$'\r'/}"
-  [[ -n "${NUMBER}" ]] || stop "no issue_num can be read from ${dir}/filed.toml"
+  [[ -n "${NUMBER}" ]]
 }
 
 # read_questions: WAITING, the record that waits on the operator, with CAUSE;
 # and the newest done answer, ANS_NN ("" when none), ANS_OPT, ANS_RUN (r<N> or
-# -), ANS_ACTED (new|acted) and ANS_PATH.
+# -), ANS_ACTED (new|acted), ANS_GOES=1 for one that lets the mode go on, and
+# ANS_PATH. decide has set what they are with no question.
 read_questions() {
-  local report list row reason re='^leak gate: (denylist-[a-z-]+)$'
-  WAITING="" CAUSE="" ANS_NN="" ANS_OPT="" ANS_RUN="-" ANS_ACTED="" ANS_PATH=""
+  local list row reason re='^leak gate: (denylist-[a-z-]+)$'
   question_present "${dir}" || return 0
-  report="$(question_report_capture "${project}" "${slug}" "${dir}" "")" \
-    || stop "cannot list the questions of ${dir}"
-  # A record that cannot be read, or a STUCK that is no question, is never
-  # "waiting": no answer would clear it.
-  while IFS= read -r row; do
-    [[ "${row}" != "unreadable question:"* ]] || stop "${row}"
-  done <<<"${report}"
   list="$(question_list "${dir}")" || stop "cannot list the questions of ${dir}"
+  # A STUCK that is no question, or a record that cannot be read, is never
+  # "waiting": no answer would clear it.
+  ! _question_stray_stuck "${dir}" "${list}" || stop "${dir}/STUCK is no question that can be read"
   while IFS= read -r row; do
     [[ -n "${row}" ]] || continue
     _question_row_in "${row}"
     if [[ "${_QF_ROW[0]}" != "done" ]]; then
+      question_state "${_QF_ROW[4]}" >/dev/null || stop "cannot read ${_QF_ROW[4]}"
       [[ -z "${WAITING}" ]] || continue
       WAITING="${_QF_ROW[4]}"
       [[ "${_QF_ROW[0]}" != unfinished ]] || printf 'crrf-run.sh: an answer is unfinished; finish it: %s\n' \
@@ -142,6 +138,7 @@ read_questions() {
   ANS_OPT="${ANS_OPT:-(none)}"
   [[ "${ANS_OPT}" == "(none)" || "${ANS_OPT}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] \
     || stop "the answer in ${ANS_PATH} names no option id"
+  case "${ANS_OPT}" in go-on | more | fixed) ANS_GOES=1 ;; esac
   row="$(question_step_row "${ANS_PATH}")" || row=""
   [[ ! "${row}" =~ [[:space:]](r[0-9]+)$ ]] || ANS_RUN="${BASH_REMATCH[1]}"
   ANS_ACTED=new
@@ -167,27 +164,27 @@ read_verdict() {
   VERDICT="${seen:-none}"
 }
 
-# read_runs: RUNS, LAST (the last saved report), VERDICT, REVIEWED and
-# UNSAVED=1 when redteam.md is a finished run that is not saved.
+# read_runs: RUNS, VERDICT and REVIEWED of the last saved report, and UNSAVED=1
+# when redteam.md is a finished run that is not saved.
 read_runs() {
-  local f n count=0 root="${dir}/redteam.md" hash
-  RUNS=0 LAST="" VERDICT="-" REVIEWED="-" UNSAVED=0
+  local f n count=0 root="${dir}/redteam.md" last="" hash
+  RUNS=0
   for f in "${dir}/revisions"/r*/redteam.md; do
     [[ -e "${f}" || -L "${f}" ]] || continue
     n="${f%/redteam.md}" n="${n##*/r}"
     [[ "${n}" =~ ^[1-9][0-9]{0,8}$ ]] || continue
     [[ -f "${f}" && -r "${f}" ]] || stop "cannot read ${f}"
     count=$((count + 1))
-    if (( n > RUNS )); then RUNS="${n}" LAST="${f}"; fi
+    if (( n > RUNS )); then RUNS="${n}" last="${f}"; fi
   done
   (( count == RUNS )) || stop "${dir}/revisions has a run missing: ${count} saved, the last is r${RUNS}"
   if [[ -e "${root}" || -L "${root}" ]]; then
     [[ -f "${root}" && -r "${root}" ]] || stop "cannot read ${root}"
-    if _pg_review_read "${root}" && ! { [[ -n "${LAST}" ]] && cmp -s -- "${root}" "${LAST}"; }; then UNSAVED=1; fi
+    if _pg_review_read "${root}" && ! { [[ -n "${last}" ]] && cmp -s -- "${root}" "${last}"; }; then UNSAVED=1; fi
   fi
-  [[ -n "${LAST}" ]] || return 0
+  [[ -n "${last}" ]] || return 0
   hash="$(post_gate_hash --draft "${dir}/draft.md")" || stop "cannot read ${dir}/draft.md"
-  read_verdict "${LAST}"
+  read_verdict "${last}"
   REVIEWED=stale
   [[ "${PG_REVIEW_SHA}" != "${hash}" ]] || REVIEWED=current
 }
@@ -217,11 +214,12 @@ read_target() {
 
 # decide: NEXT and CASE, by the rows of the header.
 decide() {
-  local grants here="" left=0
-  NEXT="" CASE="-" SETTLED=no ALLOWED="-" TARGET="-"
-  read_filed
-  if [[ -n "${NUMBER}" ]]; then
-    RUNS="-" VERDICT="-" REVIEWED="-" WAITING="" CAUSE="" ANS_NN="" ANS_PATH="" NEXT=filed
+  local grants reason here="" left=0
+  NEXT="" CASE="-" SETTLED=no TARGET="-" NUMBER="" RUNS="-" ALLOWED="-" VERDICT="-" REVIEWED="-" UNSAVED=0
+  WAITING="" CAUSE="" ANS_NN="" ANS_OPT="" ANS_RUN="-" ANS_ACTED="" ANS_GOES=0 ANS_PATH=""
+  if [[ -e "${dir}/filed.toml" || -L "${dir}/filed.toml" ]]; then
+    filed_number || stop "no issue_num can be read from ${dir}/filed.toml"
+    NEXT=filed
     return 0
   fi
   read_questions
@@ -232,7 +230,8 @@ decide() {
   read_target
   if [[ -n "${ANS_NN}" && "${ANS_RUN}" == "r${RUNS}" ]]; then
     here="${ANS_OPT}"
-    case "${here}" in go-on | more | fixed) SETTLED=yes ;; esac
+    reason="$(question_reason "${ANS_PATH}")"
+    if (( ANS_GOES )) && [[ "${reason}" =~ :\ ([a-z-]+)$ ]]; then SETTLED="${BASH_REMATCH[1]}"; fi
   fi
 
   if [[ -n "${WAITING}" ]]; then NEXT="wait"
@@ -242,7 +241,7 @@ decide() {
   elif (( UNSAVED && left )); then NEXT=save
   elif [[ -e "${dir}/.pending" ]]; then NEXT=hold CASE=filing-unknown
   elif [[ "${TARGET}" == none ]]; then NEXT=hold CASE=no-target
-  elif [[ "${ANS_ACTED}" == new && ! "${ANS_OPT}" =~ ^(go-on|more|fixed)$ ]]; then NEXT=hold CASE=no-option
+  elif [[ "${ANS_ACTED} ${ANS_GOES}" == "new 0" ]]; then NEXT=hold CASE=no-option
   elif [[ "$(devagent_draft_h1 "${dir}/draft.md")" == "Epic: "* ]]; then NEXT=hold CASE=epic
   elif (( UNSAVED || RUNS > ALLOWED )); then NEXT=hold CASE=no-ship-verdict
   elif (( RUNS == 0 )); then
@@ -281,10 +280,10 @@ mark_acted() {
 # between the two still finds the report unsaved.
 save_run() {
   local to="${dir}/revisions/r$((RUNS + 1))"
-  case "${ANS_OPT}" in go-on | more | fixed) mark_acted ;; esac
+  (( ! ANS_GOES )) || mark_acted
   mkdir -p -- "${to}" || stop "cannot write ${to}"
   pg_tmp "${to}/redteam.md.XXXXXX" || stop "cannot write ${to}"
-  cp -- "${dir}/redteam.md" "${PG_TMP}" || stop "cannot write ${to}"
+  cp -p -- "${dir}/redteam.md" "${PG_TMP}" || stop "cannot write ${to}"
   mv -f -- "${PG_TMP}" "${to}/redteam.md" || stop "cannot write ${to}/redteam.md"
   RUNS=$((RUNS + 1))
 }
@@ -314,7 +313,7 @@ trap pg_cleanup EXIT
 decide
 
 if [[ "${verb}" == save ]]; then
-  if [[ "${NEXT}" != filed ]] && (( UNSAVED )); then
+  if (( UNSAVED )); then
     if (( RUNS >= ALLOWED )); then
       echo "crrf-run.sh: no run is left: ${RUNS} saved, ${ALLOWED} allowed; redteam.md is not counted" >&2
       exit 5
@@ -334,7 +333,7 @@ if [[ "${NEXT}" != file ]]; then
   echo "crrf-run.sh: ${slug} is not to be filed now: next=${NEXT}, case=${CASE}" >&2
   exit 5
 fi
-[[ -z "${ANS_NN}" ]] || mark_acted
+mark_acted
 pg_tmp "${TMPDIR:-/tmp}/devagent-crrf.XXXXXX" || stop "no temporary file; nothing was filed"
 err="${PG_TMP}"
 # file.sh reads its gate and its tracker from the environment first, so both are
@@ -353,11 +352,11 @@ if (( rc == $(trust_exit_code leak-held) )); then
 fi
 # Disk decides, not the exit: a filing that wrote its number is done, and one
 # that left .pending may have made the issue.
-result=refused number="-"
-if [[ -e "${dir}/filed.toml" ]] && number="$(_config_toml get "${dir}/filed.toml" issue_num 2>/dev/null)"; then
+result=refused
+if [[ -e "${dir}/filed.toml" ]] && filed_number; then
   result=filed
 elif [[ -e "${dir}/.pending" || -e "${dir}/filed.toml" || "${rc}" -eq 0 ]]; then
-  result=unknown number="-"
+  result=unknown
 fi
-printf '%s\n' "result=${result}" "number=${number}" "exit=${rc}" "causes=${causes:--}"
+printf '%s\n' "result=${result}" "number=${NUMBER:--}" "exit=${rc}" "causes=${causes:--}"
 [[ "${result}" == filed ]] || exit 6

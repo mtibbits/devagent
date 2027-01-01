@@ -12,12 +12,13 @@ load 'lib/hold-fixture'
 load 'lib/capture-fixture'
 load 'lib/file-gate-fixture'
 load 'lib/crrf-fixture'
+load 'lib/rounds-docs'
 
 setup() {
   _crrf_setup
   PAGE="$PLUGIN_ROOT/commands/crrf.md"
   SECTION="$BATS_TEST_TMPDIR/section"
-  awk '/^## Follow-up mode$/ {on=1} /^## Non-goals/ {on=0} on' "$PAGE" > "$SECTION"
+  _section "$PAGE" '## Follow-up mode' > "$SECTION"
   VERDICTS="$BATS_TEST_TMPDIR/verdicts"
   export CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" DEVAGENT_UNATTENDED=1
 }
@@ -64,7 +65,7 @@ _ask() {
     opts="$(_options "$@")" || return 99
   fi
   { printf '%s\n' '## Question' '' "Follow-up idea is held: $1. What now?" '' '## Impediment' '' \
-      "Draft: $CAP/draft.md, item FX-1" "Case: $1, $RUN" 'Finding: the barn has no door.' '' '## Options' ''
+      "Draft: $CAP/draft.md, item FX-1" "Case: $1, $RUN" "Target: ${ST[target]}" 'Finding: the barn has no door.' '' '## Options' ''
     printf '%s\n' "$opts" '' '## Evidence' '' 'redteam.md'; } > "$BATS_TEST_TMPDIR/q.md"
   _call '--reason "follow-up held: <case>"'
 }
@@ -132,7 +133,7 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
 
 @test "ship at r1 is filed, with no question and no new capture (#928)" {
   _drive ship > /dev/null
-  _next_is filed - filed
+  _st_is filed - filed
   [ "${ST[number]}" = 7 ]
   [ "$(_created) $(_runs) $(_told)" = "1 1 0" ]
   [ "$(ls "$DEVDOC/Captures")" = idea ]
@@ -145,7 +146,7 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
   KILL="write" _drive
   _next_is write - due
   _drive ship > /dev/null
-  _next_is filed - filed
+  _st_is filed - filed
   grep -qx 'Blocked by: none' "$CAP/draft.md"
 }
 
@@ -169,14 +170,14 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
   local verdict n=0
   for verdict in ship revise; do
     _cap "more$n"; : > "$VERDICTS"
-    _drive revise revise revise > /dev/null
+    _earlier 2
+    _drive revise > /dev/null
     _reply more
     _drive "$verdict" > /dev/null
     [ "$(_runs)" -eq 4 ]
-    if [ "$verdict" = ship ]; then _next_is filed - filed; else _next_is wait - held; grep -q 'crrf r4' "$CAP/STUCK"; fi
+    if [ "$verdict" = ship ]; then _st_is filed - filed; else _next_is wait - held; grep -q 'crrf r4' "$CAP/STUCK"; fi
     n=$((n + 1))
   done
-  [ "$n" -eq 2 ]
 }
 
 @test "a split at r1 is asked at r1; go-on revises and a later ship files (#928)" {
@@ -194,7 +195,7 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
   grep -q '^- `drop` (recommended)' "$CAP/STUCK"
   _next_is wait - held
   _reply go-on
-  _status; [ "${ST[settled]}" = yes ]
+  _status; [ "${ST[settled]}" = premise ]
   _drive > /dev/null
   [ "$(_created) $(_runs)" = "1 1" ]
 }
@@ -229,7 +230,8 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
   _cfg 'fork_first = true' "$ORIGIN" "$FORK" "$OPEN_GATE"
   _reply go-on
   _drive ship > /dev/null
-  _next_is filed - filed
+  _st_is filed - filed
+  [ "$(tail -n 1 <(grep '^create ' "$STUB_LOG"))" = 'create me/r' ]
 }
 
 @test "denylist: fixed files on the next run; stop ends one run only (#928)" {
@@ -249,17 +251,14 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
 }
 
 @test "drop and by-hand file nothing, however often the mode runs (#928)" {
-  local pair n=0
+  local pair
   for pair in 'drop dropped dropped' 'by-hand by-hand held'; do
     _cap "${pair%% *}"; : > "$VERDICTS"
     _drive split > /dev/null
     _reply "${pair%% *}"
     _drive; _drive
-    _next_is ${pair#* } - x 2> /dev/null || true
     [ "${ST[next]} ${ST[state]}" = "${pair#* }" ]
-    n=$((n + 1))
   done
-  [ "$n" -eq 2 ]
   [ "$(_created)" -eq 0 ]
   # Filed by hand, outside the mode.
   _ran ship
@@ -308,7 +307,7 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
 # the mark and the call, and a second `file` after a filing.
 
 @test "crash: before, in and after the copy a run counts once (#928)" {
-  local at n=0
+  local at
   for at in report half save; do
     _cap "$at"; : > "$VERDICTS"
     if [ "$at" = half ]; then KILL="report"; else KILL="$at"; fi
@@ -316,10 +315,8 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
     [ "$at" != half ] || mkdir -p "$CAP/revisions/r1"
     KILL="" _drive ship > /dev/null
     [ "$(_runs)" -eq 2 ] || { echo "$at: $(_runs) runs" >&2; return 1; }
-    _next_is filed - filed
-    n=$((n + 1))
+    _st_is filed - filed
   done
-  [ "$n" -eq 3 ]
 }
 
 @test "crash: half a revise is reviewed (#928)" {
@@ -375,6 +372,6 @@ _told() { if [ -e "$(NF)" ]; then grep -c '"event": *"notify".*"question": *"' "
   _canswer 02 go-on
   [ "$status" -eq 0 ]
   _drive
-  _next_is filed - filed
+  _st_is filed - filed
   [ "$(_created)" -eq 1 ]
 }

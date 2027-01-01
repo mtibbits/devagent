@@ -17,7 +17,8 @@ _crrf_setup() {
   _toy
   fg_setup
   CRRF="$PLUGIN_ROOT/scripts/capture/crrf-run.sh"
-  _cfg "" "$ORIGIN" "$OPEN_GATE"
+  # The key saves each call a python that tells an absent key from a table.
+  _cfg 'default_issue_source = "origin"' "$ORIGIN" "$OPEN_GATE"
   _cap idea
   STUB_DIR="$BATS_TEST_TMPDIR/issue" STUB_LOG="$BATS_TEST_TMPDIR/backend.log"
   mkdir -p "$STUB_DIR"
@@ -50,7 +51,6 @@ _cfg() {
 }
 
 _created() { if [ -e "$STUB_LOG" ]; then grep -c '^create ' "$STUB_LOG" || true; else echo 0; fi; }
-_tree_of() { find "$CAP" | sort; find "$CAP" -type f -exec sha256sum {} + | sort; }
 
 # _report <verdict line> [<blocking>]: one red-team run of the draft as it is:
 # redteam.md, stamped. Each differs from the one before, as two runs do.
@@ -64,6 +64,12 @@ _report() {
 
 # _ran <verdict> [<blocking>]: a red-team run, counted by the real `save`.
 _ran() { _report "Verdict: $1" "${2:-0}" && bash "$CRRF" toy save --capture "$SLUG" > /dev/null; }
+
+# _earlier <n>: r1 to r<n>, which the script only counts, as placeholders.
+_earlier() {
+  local i
+  for ((i = 1; i <= $1; i++)); do mkdir -p "$CAP/revisions/r$i"; : > "$CAP/revisions/r$i/redteam.md"; done
+}
 
 # _opts [<option line>…]: a question file with these options (the mode's four).
 _opts() {
@@ -112,9 +118,9 @@ _status() {
   ST=()
   for line in "${lines[@]}"; do ST["${line%%=*}"]="${line#*=}"; done
 }
-# _next_is <next> <case> <state>
-_next_is() {
-  _status || return 1
+# _next_is <next> <case> <state>; _st_is the same of the ST that is there.
+_next_is() { _status && _st_is "$@"; }
+_st_is() {
   [ "${ST[next]} ${ST[case]} ${ST[state]}" = "$1 $2 $3" ] \
     || { echo "$SLUG: want '$1 $2 $3', got '${ST[next]} ${ST[case]} ${ST[state]}'" >&2; return 1; }
 }
