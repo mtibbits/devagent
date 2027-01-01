@@ -42,11 +42,24 @@ draft() {
 # eid <text> — the id on the pages of the one entry that holds <text>.
 eid() { grep -hF -- "$1" "$DIR"/entries-*.md | sed -n 's/^\[\(E[0-9.]*\)\] - .*/\1/p'; }
 props() { cat > "$DIR/proposals.md"; }
+# prop <proposals> — the same from one argument, in which ";;" ends a line.
+prop() { printf '%b\n' "${1//;;/\\n}" > "$DIR/proposals.md"; }
 check() { run "$CUR" check "$TEST_PROJECT" "$DRAFT" "$@"; }
 refused() {   # <message> — check refuses with it, and writes no draft
     check
     [ "$status" -eq 1 ] && [[ "$output" == *"$1"* ]] && [ ! -e "$DIR/checked" ] && [ ! -e "$DIR/draft.md" ] && return 0
     echo "wanted: $1"; echo "rc $status: $output"; return 1
+}
+# each_refused <count> <start of the proposals> <start of the message> — check refuses each
+# "<proposals>@<message>" line of stdin, and there are <count> of them.
+each_refused() {
+    local n=0 body want
+    while IFS='@' read -r body want; do
+        prop "$2$body"
+        refused "$3$want" || { echo "case: $body"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -eq "$1" ]
 }
 four_kinds() {
     props <<EOF
@@ -276,11 +289,11 @@ EOF
     layer
     draft --layer project --triggers 2
     local p
-    p="## 1 drop"$'\n'"entry: $(eid 'delta:')"$'\n'"reason: nobody uses the old form"
-    props <<< "$p"
+    p="## 1 drop;;entry: $(eid 'delta:');;reason: nobody uses the old form"
+    prop "$p"
     refused "the result is short of the target (triggers 7 of 2, bytes "
     [[ "$output" == *"propose more, or say why you stopped in a 'stopped: <why>' line before the first proposal"* ]]
-    props <<< "stopped: the rest still teaches something"$'\n'"$p"
+    prop "stopped: the rest still teaches something;;$p"
     check
     [ "$status" -eq 0 ]
     [[ "$output" == *"Target reached: NO — the rest still teaches something"* ]]
@@ -292,20 +305,20 @@ EOF
     draft
     # a copy has no id on the pages, so the id is worked out: the 5th bullet, 31 bytes
     local copy=E5.31 want="proposal 1: E5.31 repeats an entry of the seed layer, and a curation leaves copies alone"
-    props <<< "## 1 merge"$'\n'"entry: $(eid 'gamma:')"$'\n'"entry: $copy"$'\n'"new: - gamma (Issue-15; Issue-16; Issue-8)."$'\n'"reason: r"
+    prop "## 1 merge;;entry: $(eid 'gamma:');;entry: $copy;;new: - gamma (Issue-15; Issue-16; Issue-8).;;reason: r"
     refused "$want"
-    props <<< "## 1 shorten"$'\n'"entry: $copy"$'\n'"new: - seed (Issue-8)."$'\n'"reason: r"
+    prop "## 1 shorten;;entry: $copy;;new: - seed (Issue-8).;;reason: r"
     refused "$want"
-    props <<< "## 1 drop"$'\n'"entry: $copy"$'\n'"reason: r"
+    prop "## 1 drop;;entry: $copy;;reason: r"
     refused "$want"
 }
 
 @test "two entries with one text, one of them listed, are refused by check" {
     layer '- twice told (Issue-20).' '- twice told (Issue-20).' '- same words (Issue-21).' '- same words (Issue-22).'
     draft
-    props <<< "stopped: s"$'\n'"## 1 drop"$'\n'"entry: $(eid 'twice told')"$'\n'"reason: r"
+    prop "stopped: s;;## 1 drop;;entry: $(eid 'twice told');;reason: r"
     refused "the layer holds this line 2 times"
-    props <<< "stopped: s"$'\n'"## 1 drop"$'\n'"entry: $(eid 'same words')"$'\n'"reason: r"
+    prop "stopped: s;;## 1 drop;;entry: $(eid 'same words');;reason: r"
     refused "an entry that no proposal lists would change: - same words (Issue-22)."
 }
 
@@ -322,6 +335,16 @@ EOF
     check
     [ "$status" -eq 0 ]
     grep -qF -- '- [Docs / edit-neighborhood hygiene] here … second lesson | with a bar there — dropped by curation: a test covers it now (Issue-16).' "$DIR/draft.md"
+}
+
+@test "sizes count bytes, not characters" {
+    export LC_ALL=C.UTF-8
+    layer '- naïve — café: an entry in more words than it needs (Issue-20).'
+    draft --layer project --triggers 7
+    prop "stopped: s;;## 1 shorten;;entry: $(eid 'café');;new: - naïve — café (Issue-20).;;reason: r"
+    check
+    [ "$status" -eq 0 ]
+    grep -qxF '| 1 | shorten | Project-only heading | 69 | 31 |' "$DIR/draft.md"
 }
 
 @test "words and citations from two entries in one dropped line are refused" {
@@ -344,13 +367,9 @@ EOF
     printf '%s\n' '' '## Long' '- zeta: has more (Issue-31).' '  an indented line of its own' >> "$PROJ_REG"
     devdoc_commit more
     draft
-    local A B G D n=0 body want
+    local A B G D
     A="$(eid 'alpha: check')" B="$(eid 'alpha again')" G="$(eid 'gamma:')" D="$(eid 'delta:')"
-    while IFS='@' read -r body want; do
-        printf 'stopped: s\n%b\n' "${body//;;/\\n}" > "$DIR/proposals.md"
-        refused "$want" || { echo "case: $body"; return 1; }
-        n=$((n + 1))
-    done <<EOF
+    each_refused 20 'stopped: s;;' '' <<EOF
 ## 1 drop;;entry: $D;;reason: r;;## 2 drop;;entry: $D;;reason: r@proposal 2: $D is already in proposal 1
 ## 1 drop;;entry: E1;;reason: r@proposal 1: 'E1' is no entry id (E<number>.<bytes>)
 ## 1 drop;;entry: ${D%.*}.7;;reason: r@proposal 1: there is no entry ${D%.*}.7; copy the id from its page
@@ -372,20 +391,15 @@ EOF
 ## 1 shorten;;entry: $D;;new: - [x] d — mechanised by y (Issue-17).;;reason: r@retired-shaped line outside the Retired section
 ## 1 shorten;;entry: $B;;new: - a seed line (Issue-12; Issue-13).;;reason: r@the new line would not stand in the layer as one entry of its own: - a seed line (Issue-12; Issue-13).
 EOF
-    [ "$n" -eq 20 ]
 }
 
 @test "each wrong number of a key is refused" {
     layer
     draft
-    local n=0 body want A B D
+    local A B D
     A="entry: $(eid 'alpha: check')" B="entry: $(eid 'alpha again')" D="dropped: Issue-11 | alpha | w"
     local N='new: - a (Issue-11).' R='reason: r'
-    while IFS='@' read -r body want; do
-        printf 'stopped: s\n%b\n' "${body//;;/\\n}" > "$DIR/proposals.md"
-        refused "proposal 1: a $want" || { echo "case: $body"; return 1; }
-        n=$((n + 1))
-    done <<EOF
+    each_refused 17 'stopped: s;;' 'proposal 1: a ' <<EOF
 ## 1 merge;;$A;;$N;;$R@merge takes 2 or more 'entry:' lines, got 1
 ## 1 merge;;$A;;$B;;$R@merge takes 1 'new:' line, got 0
 ## 1 merge;;$A;;$B;;$N;;$N;;$R@merge takes 1 'new:' line, got 2
@@ -404,20 +418,15 @@ EOF
 ## 1 drop;;$A@drop takes 1 'reason:' line, got 0
 ## 1 drop;;$A;;$R;;$R@drop takes 1 'reason:' line, got 2
 EOF
-    [ "$n" -eq 17 ]
 }
 
 @test "a proposals file outside the format is refused by line" {
     layer
     draft
-    local n=0 body want D
+    local D
     D="entry: $(eid 'delta:')"
     refused "there is no $DIR/proposals.md"
-    while IFS='@' read -r body want; do
-        printf '%b\n' "${body//;;/\\n}" > "$DIR/proposals.md"
-        refused "$want" || { echo "case: $body"; return 1; }
-        n=$((n + 1))
-    done <<EOF
+    each_refused 9 '' '' <<EOF
 ## 1 drop;;$D;;because: r@proposals.md line 3: not a line of the format: because: r
 ## 1 delete;;$D;;reason: r@proposals.md line 1: not a line of the format: ## 1 delete
 ## 2 drop;;$D;;reason: r@proposals.md line 1: proposal 2 stands where proposal 1 should
@@ -428,7 +437,6 @@ stopped: a;;stopped: b;;## 1 drop;;$D;;reason: r@proposals.md line 2: 'stopped:'
 stopped: a@proposals.md holds no proposal
 ## 1 drop\\r;;$D;;reason: r@proposals.md holds a CR byte; write it with LF line ends
 EOF
-    [ "$n" -eq 9 ]
 }
 
 @test "a changed proposal gives a new digest, and an unchanged one the same" {
@@ -458,17 +466,17 @@ EOF
     draft --layer workflow --triggers 2
     local e p
     e="entry: $(eid 'the testproj tool')"
-    p="## 1 shorten"$'\n'"$e"$'\n'
-    props <<< "${p}new: - the testproj tool (acme Issue-3; acme Issue-4)."$'\n'"reason: r"
+    p="## 1 shorten;;$e;;"
+    prop "${p}new: - the testproj tool (acme Issue-3; acme Issue-4).;;reason: r"
     refused "proposal 1: the line names the project ('testproj') in its body"
-    props <<< "${p}new: - the matter (acme Issue-3; acme Issue-4)."$'\n'"reason: r"
+    prop "${p}new: - the matter (acme Issue-3; acme Issue-4).;;reason: r"
     refused "proposal 1: the body matches paths.potholes_domain_nouns ('matter')"
-    props <<< "${p}new: - a tool (acme Issue-3)."$'\n'"dropped: acme Issue-4 | at hand | testproj has it"$'\n'"reason: r"
+    prop "${p}new: - a tool (acme Issue-3).;;dropped: acme Issue-4 | at hand | testproj has it;;reason: r"
     refused "proposal 1: the line names the project ('testproj') in its body"
-    props <<< "## 1 drop"$'\n'"$e"$'\n'"reason: no matter"
+    prop "## 1 drop;;$e;;reason: no matter"
     refused "proposal 1: the body matches paths.potholes_domain_nouns ('matter')"
     # the same words pass when they are the old entry's own, or in a reason that stays in the draft
-    props <<< "${p}new: - a tool (acme Issue-3)."$'\n'"dropped: acme Issue-4 | the testproj tool and the matter | done"$'\n'"reason: testproj has it"
+    prop "${p}new: - a tool (acme Issue-3).;;dropped: acme Issue-4 | the testproj tool and the matter | done;;reason: testproj has it"
     check
     [ "$status" -eq 0 ]
 }
@@ -632,24 +640,22 @@ BETA='- beta: this is a very long way of saying that a generated file must never
 
 # two_projects — a shared layer that testproj and lawFirm both use, found through the config.
 two_projects() {
+    local cfg="$HOME/.claude/devagent/config.toml"
+    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow DEVAGENT_TEST_DEVDOC
     LAW="$DEVDOC_REPO/lawFirm"
     mkdir -p "$LAW/Issue-7" "$DEVAGENT_TMP/src/law"
-    python3 - "$HOME/.claude/devagent/config.toml" "$WF" "$DEVAGENT_TMP/src/law" "$LAW" <<'EOF'
-import sys
-cfg, wf, src, dd = sys.argv[1:]
-with open(cfg, "a", encoding="utf-8") as f:
-    f.write(f'\n[paths]\npotholes_workflow = "{wf}"\n\n[project.lawFirm]\nsource_dir = "{src}"\ndevdoc_dir = "{dd}"\n')
-EOF
+    devagent_config_set "$cfg" paths.potholes_workflow "$WF"
+    devagent_config_set "$cfg" project.lawFirm.source_dir "$DEVAGENT_TMP/src/law"
+    devagent_config_set "$cfg" project.lawFirm.devdoc_dir "$LAW"
     seed_workflow_layer '- one: a shared lesson in many more words than it needs (acme Issue-3).' '- two: keep (acme Issue-5; acme Issue-6).'
     devdoc_commit wf
     draft --layer workflow --triggers 2
-    props <<< "stopped: s"$'\n'"## 1 shorten"$'\n'"entry: $(eid 'one:')"$'\n'"new: - one: a shared lesson (acme Issue-3)."$'\n'"reason: r"
+    prop "stopped: s;;## 1 shorten;;entry: $(eid 'one:');;new: - one: a shared lesson (acme Issue-3).;;reason: r"
     recheck
 }
 law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
 
 @test "a staged operation of another project on the same layer stops the apply" {
-    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow DEVAGENT_TEST_DEVDOC
     two_projects
     law_stage --retire --layer workflow '- one: a shared lesson in many more words than it needs (acme Issue-3).' 'a test'
     PROJ_REG="$WF" stops 1 "lawFirm Issue-7 has a staged operation on $(grep -o 'E1\.[0-9]*' "$DIR/proposals.md") (proposal 1)"
@@ -660,7 +666,6 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
 }
 
 @test "staged operations that cannot be read stop the apply" {
-    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow DEVAGENT_TEST_DEVDOC
     two_projects
     local f="$LAW/Issue-7/potholes-promotion.md" cfg="$HOME/.claude/devagent/config.toml"
     PROJ_REG="$WF"
@@ -680,7 +685,6 @@ law_stage() { bash "$PP" lawFirm "$LAW/Issue-7" "$@" 2>/dev/null; }
 }
 
 @test "a failed lookup of another project's layers stops the apply" {
-    unset TEMPLATE_PATHS_OVERRIDE_potholes_workflow DEVAGENT_TEST_DEVDOC
     two_projects
     local cfg="$HOME/.claude/devagent/config.toml"
     # testproj names its own file; lawFirm falls back to a [paths] value that is no absolute path

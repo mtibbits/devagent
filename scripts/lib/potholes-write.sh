@@ -17,7 +17,9 @@ _commit_devdoc_raw() { permission_value "$project" commit_devdoc; }   # #713: th
 
 # Citation-STRIPPED body of a line — the WHOLE multi-token suffix (a token may
 # legitimately carry the project; the body may not).
-_body() { printf '%s' "$1" | sed -E "s/${POTHOLES_CITE_TAIL_RE}//"; }
+_body() { potholes_cite_split "$1" || true; printf '%s' "$CITE_BODY"; }
+# _retired_line <section> <body> <separator> <why> <tokens> — a line of the Retired section.
+_retired_line() { printf -- '- [%s] %s%s%s (%s).' "$1" "$2" "$3" "$4" "${5//$'\n'/; }"; }
 
 # _bullet_shape <line> — single line, '- ' prefix. Owned here, called by every
 # rail and every old-line check (one predicate, Issue-585). Reason on stderr, rc 1.
@@ -126,23 +128,23 @@ OP_SEC=(); OP_LAYER=(); OP_KIND=(); OP_A=(); OP_B=()
 _b_reset() { b_sec=""; b_layer=""; b_op=""; b_lines=(); b_old=""; b_new=""; b_mech=""; }
 _b_flush() {   # close the current block into the OP_* arrays; malformed → die (rc 1, a parse error)
     [ -n "$b_sec" ] || return 0
-    [ -n "$b_layer" ] || die "--apply: staged block '$b_sec' has no 'layer:' line in $stage — re-stage it with --layer project|workflow"
-    case "$b_layer" in project|workflow) ;; *) die "--apply: unknown layer '$b_layer' in $stage" ;; esac
+    [ -n "$b_layer" ] || die "$MODE: staged block '$b_sec' has no 'layer:' line in $stage — re-stage it with --layer project|workflow"
+    case "$b_layer" in project|workflow) ;; *) die "$MODE: unknown layer '$b_layer' in $stage" ;; esac
     case "${b_op:-add}" in
         add)
-            [ "${#b_lines[@]}" -gt 0 ] || die "--apply: add block '$b_sec' has no '- ' line in $stage"
-            [ "${#b_lines[@]}" -eq 1 ] || die "--apply: add block '$b_sec' holds ${#b_lines[@]} '- ' lines in $stage — one op per block (a hand-edit; --add never writes this); re-stage one line per block"
-            [ -z "$b_old$b_new$b_mech" ] || die "--apply: add block '$b_sec' carries old:/new:/mechanism: keys in $stage"
+            [ "${#b_lines[@]}" -gt 0 ] || die "$MODE: add block '$b_sec' has no '- ' line in $stage"
+            [ "${#b_lines[@]}" -eq 1 ] || die "$MODE: add block '$b_sec' holds ${#b_lines[@]} '- ' lines in $stage — one op per block (a hand-edit; --add never writes this); re-stage one line per block"
+            [ -z "$b_old$b_new$b_mech" ] || die "$MODE: add block '$b_sec' carries old:/new:/mechanism: keys in $stage"
             OP_SEC+=("$b_sec"); OP_LAYER+=("$b_layer"); OP_KIND+=(add); OP_A+=("${b_lines[0]}"); OP_B+=("") ;;
         retire)
-            [ -n "$b_old" ] && [ -n "$b_mech" ] || die "--apply: retire block '$b_sec' needs 'old:' and 'mechanism:' in $stage"
-            [ "${#b_lines[@]}" -eq 0 ] && [ -z "$b_new" ] || die "--apply: retire block '$b_sec' has a stray '- ' or 'new:' line in $stage: ${b_lines[*]:-$b_new}"
+            [ -n "$b_old" ] && [ -n "$b_mech" ] || die "$MODE: retire block '$b_sec' needs 'old:' and 'mechanism:' in $stage"
+            [ "${#b_lines[@]}" -eq 0 ] && [ -z "$b_new" ] || die "$MODE: retire block '$b_sec' has a stray '- ' or 'new:' line in $stage: ${b_lines[*]:-$b_new}"
             OP_SEC+=("$b_sec"); OP_LAYER+=("$b_layer"); OP_KIND+=(retire); OP_A+=("$b_old"); OP_B+=("$b_mech") ;;
         amend)
-            [ -n "$b_old" ] && [ -n "$b_new" ] || die "--apply: amend block '$b_sec' needs 'old:' and 'new:' in $stage"
-            [ "${#b_lines[@]}" -eq 0 ] && [ -z "$b_mech" ] || die "--apply: amend block '$b_sec' has a stray '- ' or 'mechanism:' line in $stage: ${b_lines[*]:-$b_mech}"
+            [ -n "$b_old" ] && [ -n "$b_new" ] || die "$MODE: amend block '$b_sec' needs 'old:' and 'new:' in $stage"
+            [ "${#b_lines[@]}" -eq 0 ] && [ -z "$b_mech" ] || die "$MODE: amend block '$b_sec' has a stray '- ' or 'mechanism:' line in $stage: ${b_lines[*]:-$b_mech}"
             OP_SEC+=("$b_sec"); OP_LAYER+=("$b_layer"); OP_KIND+=(amend); OP_A+=("$b_old"); OP_B+=("$b_new") ;;
-        *)  die "--apply: unknown op '$b_op' in block '$b_sec' of $stage (add|retire|amend)" ;;
+        *)  die "$MODE: unknown op '$b_op' in block '$b_sec' of $stage (add|retire|amend)" ;;
     esac
     _b_reset
 }
@@ -156,7 +158,7 @@ _parse_stage() {
             "old: "*)       b_old="${l#old: }" ;;
             "new: "*)       b_new="${l#new: }" ;;
             "mechanism: "*) b_mech="${l#mechanism: }" ;;
-            "- "*)          [ -n "$b_sec" ] || die "--apply: staged line before any '## ' section in $stage"
+            "- "*)          [ -n "$b_sec" ] || die "$MODE: staged line before any '## ' section in $stage"
                             b_lines+=("$l") ;;
         esac
     done < <(grep -E '^(## |layer: |op: |old: |new: |mechanism: |- )' "$stage")
@@ -168,7 +170,7 @@ _parse_stage() {
 # the reason on stderr, when the file cannot be read or a block is malformed. A subshell: the
 # parser's die ends only this call. Call it with errexit on, or test its rc.
 potholes_stage_targets() (
-    stage="$1" OP_SEC=() OP_LAYER=() OP_KIND=() OP_A=() OP_B=() rc=0
+    MODE=staging stage="$1" OP_SEC=() OP_LAYER=() OP_KIND=() OP_A=() OP_B=() rc=0
     grep -q '^status: pending' -- "$stage" || rc=$?
     [ "$rc" -ne 1 ] || exit 0
     [ "$rc" -eq 0 ] || exit 1

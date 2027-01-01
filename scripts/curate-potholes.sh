@@ -90,11 +90,8 @@ _layer_file() {
 _entries() {
     local i
     local -a names paths args=()
-    _potholes_layers_into "$project" names paths
-    for i in "${!names[@]}"; do
-        [ "${names[i]}" != "$layer" ] || paths[i]="$1"
-        args+=("${names[i]}" "${paths[i]}")
-    done
+    _potholes_layers_into "$project" names paths "$layer" "$1"
+    for i in "${!names[@]}"; do args+=("${names[i]}" "${paths[i]}"); done
     potholes_entries "${args[@]}" | LY="$layer" awk -F'\t' '$2 == ENVIRON["LY"]'
 }
 # _load <file> — SETTER: E_*, one element per bullet of the layer, from 1: its class, the
@@ -123,6 +120,8 @@ _size() {
     while IFS=$'\t' read -r ly t b _; do [ "$ly" != "$layer" ] || { SIZE_T="$t" SIZE_B="$b"; }; done <<< "$rows"
     case "$SIZE_T" in ""|unreadable) die "cannot measure $1" ;; esac
 }
+# _len <text> — SETTER: LEN, its bytes.
+_len() { local LC_ALL=C; LEN="${#1}"; }
 # _n <count> <singular> <plural>
 _n() { if [ "$1" -eq 1 ]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }
 _left_out() {
@@ -154,7 +153,7 @@ _target() {
 # two mkdir calls can both succeed under uutils coreutils.
 _claim() {
     local day nn
-    day="$(date +%F)"
+    day="$(date_tag)"
     for nn in {01..99}; do
         DIR="$drafts/$day-$layer-$nn"
         mkdir -p "$DIR" || die "cannot create $DIR"
@@ -193,7 +192,7 @@ _write_pages() {
     PAGES="${#pages[@]}"
 }
 cmd_start() {
-    local given_t="" given_b="" rc=0
+    local given_t="" given_b=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --layer|--triggers|--bytes) [ "$#" -ge 2 ] || usage "$1 needs a value" ;;
@@ -208,8 +207,7 @@ cmd_start() {
     done
     case "$layer" in project|workflow) ;; *) usage "--layer project or --layer workflow is required" ;; esac
     _layer_file
-    potholes_file_check "$layer" "$LAYER_FILE" || rc=$?
-    [ "$rc" -eq 0 ] || die "repair the $layer layer before you curate it"
+    potholes_file_check "$layer" "$LAYER_FILE" || die "repair the $layer layer before you curate it"
     _target "$given_t" "$given_b"
     _size "$LAYER_FILE"
     potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B"
@@ -246,17 +244,17 @@ _open_draft() {
         [ "$value" = - ] || _potholes_ceiling_ok "$value" || die "$DIR/meta holds no valid target"
     done
 }
-# _strikes <list> — SETTER: STRUCK[<n>].
+# _strikes <list> — SETTER: KEPT, the numbers of the proposals that are not struck.
 _strikes() {
-    local n left
-    STRUCK=()
-    [ -n "$1" ] || return 0
+    local n
+    local -a struck=()
+    KEPT=()
     for n in ${1//,/ }; do
         [ "$n" -le "$P_N" ] || die "--strike $n: the draft has $(_n "$P_N" proposal proposals)"
-        STRUCK[n]=1
+        struck[n]=1
     done
-    left=$((P_N - ${#STRUCK[@]}))
-    [ "$left" -gt 0 ] || die "--strike leaves no proposal; to decline a draft, delete its folder $DIR"
+    for ((n = 1; n <= P_N; n++)); do [ -n "${struck[n]:-}" ] || KEPT+=("$n"); done
+    [ "${#KEPT[@]}" -gt 0 ] || die "--strike leaves no proposal; to decline a draft, delete its folder $DIR"
 }
 # _strike_arg <argument>… — SETTER: STRIKE, the list of an optional --strike.
 _strike_arg() {
@@ -293,7 +291,8 @@ _read_proposals() {
             STOPPED="$v"; continue
         fi
         [ "$P_N" -gt 0 ] || die "proposals.md line $n: '$key:' stands before the first proposal"
-        P_COUNT[$P_N.$key]=$((${P_COUNT[$P_N.$key]:-0} + 1)); P_VALUE[$P_N.$key]+="$v"$'\n'
+        P_COUNT[$P_N.$key]=$((${P_COUNT[$P_N.$key]:-0} + 1))
+        P_VALUE[$P_N.$key]="${P_VALUE[$P_N.$key]+"${P_VALUE[$P_N.$key]}"$'\n'}$v"
     done < "$f"
     [ "$P_N" -gt 0 ] || die "proposals.md holds no proposal"
 }
@@ -302,12 +301,7 @@ _read_proposals() {
 
 _bad() { warn "$MODE: $*"; BAD=1; }
 # _cite <line> — SETTER: BODY without "- ", and TOKS, one a line. rc 1 without a citation.
-_cite() {
-    TOKS="" BODY="${1#- }"
-    [[ "$1" =~ $POTHOLES_CITE_TAIL_RE ]] || return 1
-    BODY="${BODY%"${BASH_REMATCH[0]}"}"
-    TOKS="${BASH_REMATCH[0]#*(}"; TOKS="${TOKS%).}"; TOKS="${TOKS//; /$'\n'}"
-}
+_cite() { potholes_cite_split "$1" || return 1; BODY="${CITE_BODY#- }" TOKS="$CITE_TOKS"; }
 # _takes <n> <key> <number, or 2+> — the key count of D4's table.
 _takes() {
     local got="${P_COUNT[$1.$2]:-0}"
@@ -322,7 +316,6 @@ _entry_rules() {
     local id ord
     P_ORD[$1]="" OLD_TOKS="" OLD_BYTES=0
     while IFS= read -r id; do
-        [ -n "$id" ] || continue
         [[ "$id" =~ ^E([1-9][0-9]{0,6})\.([1-9][0-9]{0,8})$ ]] || { _bad "'$id' is no entry id (E<number>.<bytes>)"; continue; }
         ord="${BASH_REMATCH[1]}"
         if [ "$ord" -ge "${#E_TEXT[@]}" ] || [ "${E_BYTES[ord]}" != "${BASH_REMATCH[2]}" ]; then
@@ -334,7 +327,8 @@ _entry_rules() {
         esac
         [ -n "${E_SEC[ord]}" ] || { _bad "$id stands above the first section"; continue; }
         [ "${E_COUNT[${E_TEXT[ord]}]}" -eq 1 ] || { _bad "$id: the layer holds this line ${E_COUNT[${E_TEXT[ord]}]} times"; continue; }
-        [ "$(LC_ALL=C; printf '%s' "${#E_TEXT[ord]}")" -eq "$((E_BYTES[ord] - 1))" ] || { _bad "$id has indented lines of its own; edit it by hand"; continue; }
+        _len "${E_TEXT[ord]}"
+        [ "$LEN" -eq "$((E_BYTES[ord] - 1))" ] || { _bad "$id has indented lines of its own; edit it by hand"; continue; }
         [ -z "${USED[ord]:-}" ] || { _bad "$id is already in proposal ${USED[ord]}"; continue; }
         USED[ord]="$1"; P_ORD[$1]+="$ord "
         _cite "${E_TEXT[ord]}" || { _bad "$id has no citation"; continue; }
@@ -354,9 +348,7 @@ _reason_rules() {
     [ "$layer" != workflow ] || _name_rails "$2" || BAD=1
 }
 # _gone_line <place> <words> <why> <tokens> — the line a dropped lesson leaves (D6).
-_gone_line() {
-    printf -- '- [%s] %s%s%s (%s).' "${E_SEC[$1]}" "$2" "$POTHOLES_DROPPED_SEP" "$3" "${4//$'\n'/; }"
-}
+_gone_line() { _retired_line "${E_SEC[$1]}" "$2" "$POTHOLES_DROPPED_SEP" "$3" "$4"; }
 # _dropped_rule <n> <value> — one `dropped:` line: its words and its citations are those of
 # one listed entry. It splits at its first and its last ` | `, since a lesson may hold one.
 _dropped_rule() {
@@ -365,8 +357,8 @@ _dropped_rule() {
     words="${2#* | }" toks="${2%% | *}"
     [ "$words" != "$2" ] && [ "$words" != "${words% | *}" ] || { _bad "$form"; return 0; }
     why="${words##* | }" words="${words% | *}"
-    [[ "($toks)." =~ ^$POTHOLES_CITE_TAIL_RE ]] && [[ "$words" == *[![:space:]]* ]] && [ -n "$why" ] || { _bad "$form"; return 0; }
-    toks="${toks//; /$'\n'}"
+    potholes_cite_split "($toks)." && [ -z "$CITE_BODY" ] && [[ "$words" == *[![:space:]]* ]] && [ -n "$why" ] || { _bad "$form"; return 0; }
+    toks="$CITE_TOKS"
     _old_only "$toks" dropped || return 0
     _reason_rules "the why of a 'dropped:' line" "$why"
     for ord in ${P_ORD[$1]}; do
@@ -385,14 +377,14 @@ _dropped_rule() {
 }
 # _new_rules <n> — SETTER: P_NEW[<n>].
 _new_rules() {
-    local new="${P_VALUE[$1.new]%$'\n'}" bytes
+    local new="${P_VALUE[$1.new]}"
     _bullet_shape "$new" || { BAD=1; return 0; }
     _cite "$new" || { _bad "'new:' does not end in a citation '(<tok>[; <tok>]*).': $new"; return 0; }
     P_NEW[$1]="$new"; NEW_TOKS+="$TOKS"$'\n'
     [ "$layer" != workflow ] || _name_rails "$BODY" || BAD=1
     _old_only "$TOKS" new || return 0
-    bytes="$(LC_ALL=C; printf '%s' "$((${#new} + 1))")"
-    [ "$bytes" -lt "$OLD_BYTES" ] || _bad "the new line has $bytes bytes and what it replaces has $OLD_BYTES; it must be smaller"
+    _len "$new"
+    [ "$((LEN + 1))" -lt "$OLD_BYTES" ] || _bad "the new line has $((LEN + 1)) bytes and what it replaces has $OLD_BYTES; it must be smaller"
 }
 # _judge_proposals — SETTER: P_ORD, P_NEW and P_GONE. Names every fault, then exits 1 on any.
 _judge_proposals() {
@@ -410,7 +402,7 @@ _judge_proposals() {
         _takes "$i" reason 1
         [ "$BAD" -ne 0 ] || _entry_rules "$i"
         if [ "$BAD" -eq 0 ] && [ "${P_KIND[i]}" = drop ]; then
-            l="${P_VALUE[$i.reason]%$'\n'}"
+            l="${P_VALUE[$i.reason]}"
             _reason_rules "the reason of a drop" "$l"
             t="${P_ORD[i]% }"
             _cite "${E_TEXT[t]}"
@@ -435,8 +427,7 @@ _build_result() {
     local i ord l put
     cat -- "$1" > "$2"
     : > "$tmp/listed"; : > "$tmp/added"
-    for ((i = 1; i <= P_N; i++)); do
-        [ -z "${STRUCK[i]:-}" ] || continue
+    for i in "${KEPT[@]}"; do
         put="${P_NEW[i]}"
         for ord in ${P_ORD[i]}; do
             printf '%s\n' "${E_TEXT[ord]}" >> "$tmp/listed"
@@ -473,12 +464,11 @@ _result_checks() {
     fi
     cmp -s "$tmp/rest1" "$tmp/rest2" || die "the result changes a line that no proposal lists"
     _entries "$1" > "$tmp/rows1" && _entries "$2" > "$tmp/rows2" || die "cannot read the entries of the result"
-    for ((i = 1; i <= P_N; i++)); do
-        [ -z "${STRUCK[i]:-}" ] && [ -n "${P_NEW[i]}" ] || continue
-        line="$(T="${P_NEW[i]}" LC_ALL=C awk '{ t = $0; for (i = 1; i <= 5; i++) sub(/^[^\t]*\t/, "", t) }
-            t == ENVIRON["T"] { n++; c = $1 } END { print n + 0, c }' "$tmp/rows2")"
-        [ "$line" = "1 read" ] || die "the new line would not stand in the layer as one entry of its own: ${P_NEW[i]}"
-    done
+    for i in "${KEPT[@]}"; do [ -z "${P_NEW[i]}" ] || printf '%s\n' "${P_NEW[i]}"; done > "$tmp/new"
+    line="$(LC_ALL=C awk 'FILENAME == ARGV[1] { new[++k] = $0; next }
+        { t = $0; for (i = 1; i <= 5; i++) sub(/^[^\t]*\t/, "", t); n[t]++; class[t] = $1 }
+        END { for (i = 1; i <= k; i++) if (n[new[i]] != 1 || class[new[i]] != "read") { print new[i]; exit } }' "$tmp/new" "$tmp/rows2")"
+    [ -z "$line" ] || die "the new line would not stand in the layer as one entry of its own: $line"
     _rows_without "$tmp/rows1" "$tmp/listed" > "$tmp/rest1"
     _rows_without "$tmp/rows2" "$tmp/added" > "$tmp/rest2"
     if ! cmp -s "$tmp/rest1" "$tmp/rest2"; then
@@ -495,7 +485,7 @@ _result_checks() {
 _kinds() {
     local i
     local -A k=([merge]=0 [shorten]=0 [drop]=0)
-    for ((i = 1; i <= P_N; i++)); do [ -n "${STRUCK[i]:-}" ] || k[${P_KIND[i]}]=$((k[${P_KIND[i]}] + 1)); done
+    for i in "${KEPT[@]}"; do k[${P_KIND[i]}]=$((k[${P_KIND[i]}] + 1)); done
     printf '(%d merge, %d shorten, %d drop)' "${k[merge]}" "${k[shorten]}" "${k[drop]}"
 }
 # _render_head / _render_rest — draft.md above and below the apply command's line.
@@ -513,17 +503,17 @@ _render_head() {
 EOF
 }
 _render_rest() {
-    local i ord l before after
+    local i ord l before
     printf '\n| # | kind | section | bytes before | bytes after |\n|---|---|---|---|---|\n'
     for ((i = 1; i <= P_N; i++)); do
-        before=0 after=0
+        before=0 LEN=-1
         for ord in ${P_ORD[i]}; do before=$((before + E_BYTES[ord])); done
-        [ -z "${P_NEW[i]}" ] || after="$(LC_ALL=C; printf '%s' "$((${#P_NEW[i]} + 1))")"
+        [ -z "${P_NEW[i]}" ] || _len "${P_NEW[i]}"
         ord="${P_ORD[i]%% *}"
-        printf '| %d | %s | %s | %d | %d |\n' "$i" "${P_KIND[i]}" "${E_SEC[ord]//|/\\|}" "$before" "$after"
+        printf '| %d | %s | %s | %d | %d |\n' "$i" "${P_KIND[i]}" "${E_SEC[ord]//|/\\|}" "$before" "$((LEN + 1))"
     done
     for ((i = 1; i <= P_N; i++)); do
-        printf '\n## %d %s\n\nReason: %s\n\nBefore:\n\n' "$i" "${P_KIND[i]}" "${P_VALUE[$i.reason]%$'\n'}"
+        printf '\n## %d %s\n\nReason: %s\n\nBefore:\n\n' "$i" "${P_KIND[i]}" "${P_VALUE[$i.reason]}"
         for ord in ${P_ORD[i]}; do printf '> [E%d.%d, %s] %s\n>\n' "$ord" "${E_BYTES[ord]}" "${E_SEC[ord]}" "${E_TEXT[ord]}"; done
         [ -z "${P_NEW[i]}" ] || printf '\nAfter:\n\n> %s\n' "${P_NEW[i]}"
         [ -z "${P_GONE[i]}" ] || printf '\nDropped, kept on record under "%s":\n\n' "${POTHOLES_RETIRED_HEADING#\#\# }"
@@ -558,7 +548,7 @@ cmd_check() {
     _size "$tmp/result.md"
     potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B"; SIZE_AFTER="Size after: $POTHOLES_SIZE_TEXT"
     if [ -n "$STRIKE" ]; then
-        printf 'Left after the strikes: %s %s\n%s\n%s\n' "$(_n "$((P_N - ${#STRUCK[@]}))" proposal proposals)" "$(_kinds)" "$SIZE_BEFORE" "$SIZE_AFTER"
+        printf 'Left after the strikes: %s %s\n%s\n%s\n' "$(_n "${#KEPT[@]}" proposal proposals)" "$(_kinds)" "$SIZE_BEFORE" "$SIZE_AFTER"
         return 0
     fi
     REACHED="Target reached: yes"
@@ -586,8 +576,7 @@ _still_there() {
         [ -n "$class" ] || continue
         count[$text]=$((${count[$text]:-0} + 1)); seen[$text]="$class $bytes"
     done <<< "$rows"
-    for ((i = 1; i <= P_N; i++)); do
-        [ -z "${STRUCK[i]:-}" ] || continue
+    for i in "${KEPT[@]}"; do
         for ord in ${P_ORD[i]}; do
             text="${E_TEXT[ord]}"
             [ "${count[$text]:-0}" -ne 1 ] || [ "${seen[$text]}" != "read ${E_BYTES[ord]}" ] || continue
@@ -604,8 +593,7 @@ _still_there() {
 _no_staged_ops() {
     local names pr dd paths ly f dir old i ord bad=0
     local -A where=()
-    for ((i = 1; i <= P_N; i++)); do
-        [ -z "${STRUCK[i]:-}" ] || continue
+    for i in "${KEPT[@]}"; do
         for ord in ${P_ORD[i]}; do where[${E_TEXT[ord]}]="E$ord.${E_BYTES[ord]} $i"; done
     done
     names="$(config_list_projects)" || die "cannot list the projects of config.toml; repair it"
@@ -651,24 +639,24 @@ _commit_layer() {
         warn "$LAYER_WHO: $LAYER_FILE was changed while this ran — $LAYER_KEPT; re-run $LAYER_RERUN once that edit is committed"
         exit 3
     fi
-    if ! cat -- "$tmp/result.md" > "$LAYER_FILE"; then
-        _put_back || die "$LAYER_FILE could not be written and could not be restored; restore it with git checkout"
-        die "$LAYER_FILE could not be written and is restored; the draft can still be applied"
-    fi
+    cat -- "$tmp/result.md" > "$LAYER_FILE" || _undo "$LAYER_FILE could not be written"
     if ! devdoc_commit_paths "$LAYER_REPO" --no-add -s -q -m "chore: curate the $layer pothole layer" \
         -m "draft: $1; $(_kinds); struck: ${STRIKE:-none}" -- "$LAYER_REL"; then
         if [ "$("$DEVAGENT_GIT" -C "$LAYER_REPO" rev-parse -q --verify "HEAD:$LAYER_REL" 2>/dev/null)" = "$want" ]; then
             devdoc_git_index -C "$LAYER_REPO" reset -q -- "$LAYER_REL" || true    # git was cut off before it wrote its index
         else
-            _put_back || die "the layer was not committed ($DEVDOC_COMMIT_WHY) and could not be restored; restore it with git checkout"
-            die "the layer was not committed ($DEVDOC_COMMIT_WHY) and is restored; the draft can still be applied"
+            _undo "the layer was not committed ($DEVDOC_COMMIT_WHY)"
         fi
     fi
     SHA="$("$DEVAGENT_GIT" -C "$LAYER_REPO" log -1 --format=%H -- "$LAYER_REL")" || SHA=unknown
 }
-# _put_back — the old text, unless it still stands there: a file that could not be opened
-# was never touched.
-_put_back() { cmp -s -- "$tmp/live.md" "$LAYER_FILE" || cat -- "$tmp/live.md" > "$LAYER_FILE"; }
+# _undo <what failed> — puts the old text back, unless it still stands there (a file that
+# could not be opened was never touched), and dies.
+_undo() {
+    cmp -s -- "$tmp/live.md" "$LAYER_FILE" || cat -- "$tmp/live.md" > "$LAYER_FILE" \
+        || die "$1 and could not be restored; restore it with git checkout"
+    die "$1 and is restored; the draft can still be applied"
+}
 cmd_apply() {
     local id="${1:-}" digest="${2:-}" seal size
     [ -n "$id" ] && [ -n "$digest" ] || usage
@@ -706,7 +694,7 @@ cmd_apply() {
     size="$(_size "$LAYER_FILE" && potholes_ceiling_judge "$SIZE_T" "$MAX_T" "$SIZE_B" "$MAX_B" && printf '%s' "$POTHOLES_SIZE_TEXT")" \
         || size="not measured"
     printf '%s %s applied to %s\ncommit: %s (not pushed; the sync of the next close pushes it)\nsize: %s\n' \
-        "$(_n "$((P_N - ${#STRUCK[@]}))" proposal proposals)" "$(_kinds)" "$LAYER_FILE" "$SHA" "$size" || true
+        "$(_n "${#KEPT[@]}" proposal proposals)" "$(_kinds)" "$LAYER_FILE" "$SHA" "$size" || true
 }
 
 "cmd_$verb" "$@"

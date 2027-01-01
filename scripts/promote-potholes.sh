@@ -275,7 +275,7 @@ _retire_result() {   # <section-heading> <old> <mechanism> <layer> → the Retir
     own="$(potholes_own_token "$project" "$issue_id" "$4")"
     toks="$(potholes_cite_tokens "$2")" || { warn "$MODE: <old-line> has no well-formed citation: $2"; return 1; }
     potholes_tokens_has "$toks" "$own" || toks="${toks}"$'\n'"$own"
-    printf -- '- [%s] %s%s%s (%s).' "$sec" "$body" "$POTHOLES_RETIRED_SEP" "$3" "$(printf '%s\n' "$toks" | potholes_cite_join)"
+    _retired_line "$sec" "$body" "$POTHOLES_RETIRED_SEP" "$3" "$toks"
 }
 # Say NOW what --apply will DEFER on later — cheap, so the operator hears it at
 # step 23 where the op can still be re-routed, not at cleanup.
@@ -475,6 +475,7 @@ case "${1:-}" in
 --apply)
     [ -f "$stage" ] || exit 0
     grep -q '^status: pending' "$stage" || exit 0
+    MODE=--apply
     LAYER_WHO=promote-potholes LAYER_KEPT="$issue_id stays pending" LAYER_RERUN=--apply
     layer_write_open "$issue_id" "promote-potholes.sh $project $issue_dir --apply"
 
@@ -548,7 +549,6 @@ case "${1:-}" in
     # against temp copies; nothing is written until all pass. Locks are already
     # held (rail phase) and stay held through the last commit.
     declare -A CHANGED=() BOOT=()
-    MODE=--apply
     for i in "${!L_NAME[@]}"; do
         ly="${L_NAME[i]}"; target="${L_TARGET[i]}"; t="$tmp/$ly"
         if [ -f "$target" ]; then cp "$target" "$t"; cp "$target" "$t.orig"; BOOT[$ly]=0

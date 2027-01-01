@@ -98,16 +98,20 @@ potholes_cite_re() {   # <project> <issue_id> <layer> — the own token may sit 
   printf '\\(([^)]*; )?%s(; [^)]*)?\\)\n' "$tok"
 }
 
-# potholes_cite_tokens <line> — the tokens of a line's citation, one per line;
-# rc 1 when the line does not end in a well-formed tail. potholes_cite_join is
+# potholes_cite_split <line> — SETTER: CITE_BODY, the line without its citation, and
+# CITE_TOKS, the citation's tokens, one per line. rc 1, with the whole line in CITE_BODY,
+# when the line does not end in a well-formed tail. Forks nothing: it runs once per entry.
+# shellcheck disable=SC2034  # the callers read both
+potholes_cite_split() {
+  CITE_BODY="$1" CITE_TOKS=""
+  [[ "$1" =~ $POTHOLES_CITE_TAIL_RE ]] || return 1
+  CITE_BODY="${1%"${BASH_REMATCH[0]}"}"
+  CITE_TOKS="${BASH_REMATCH[0]#*(}"; CITE_TOKS="${CITE_TOKS%).}"; CITE_TOKS="${CITE_TOKS//; /$'\n'}"
+}
+# potholes_cite_tokens <line> — CITE_TOKS on stdout, same rc. potholes_cite_join is
 # its inverse (tokens on stdin → the "; "-joined list), so no caller re-spells
 # the separator.
-potholes_cite_tokens() {
-  local t
-  printf '%s' "$1" | grep -qE -- "$POTHOLES_CITE_TAIL_RE" || return 1
-  t="${1##*(}"; t="${t%).}"            # tokens carry no '(' so the LAST '(' opens the citation
-  printf '%s\n' "$t" | sed 's/; /\n/g'
-}
+potholes_cite_tokens() { potholes_cite_split "$1" || return 1; printf '%s\n' "$CITE_TOKS"; }
 potholes_cite_join() { paste -sd ';' | sed 's/;/; /g'; }
 # potholes_tokens_has <tokens> <tok> — is <tok> in the newline-separated
 # <tokens> (case-insensitive)? Pure bash — the callers loop over tokens.
@@ -355,8 +359,9 @@ potholes_layer_files() {
   return 0
 }
 
-# _potholes_layers_into <project> <layers-array> <paths-array> — fill two
-# parallel arrays (layer names, paths) with the PRESENT layers, seed first.
+# _potholes_layers_into <project> <layers-array> <paths-array> [<layer> <file>] — fill two
+# parallel arrays (layer names, paths) with the PRESENT layers, seed first. With the pair,
+# <file> stands in place of that layer's file (#1360: a curation before it is applied).
 _potholes_layers_into() {
   local project="$1" line
   local -n _l="$2" _p="$3"
@@ -364,7 +369,8 @@ _potholes_layers_into() {
   _potholes_memo "$project"          # in THIS shell, before the process substitution below
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    _l+=("${line%% *}"); _p+=("${line#* }")
+    _l+=("${line%% *}")
+    if [ "${line%% *}" = "${4:-}" ]; then _p+=("$5"); else _p+=("${line#* }"); fi
   done < <(potholes_layer_files "$project")
 }
 
@@ -477,16 +483,15 @@ potholes_entries() {
 # `unreadable` stands in both numbers for a layer that is no readable regular file
 # (the other is measured without it). rc 2, and nothing printed, when the seed is
 # present and cannot be read or awk fails: never a zero (Issue-316). An absent seed
-# is no error: the readers then drop no copies either. With the pair, <file> is
-# measured in place of that layer's file (#1360: a curation before it is applied).
+# is no error: the readers then drop no copies either. The pair is
+# _potholes_layers_into's.
 potholes_layer_sizes() {
   local -a layers paths args=()
   local -A size=()
   local i ly out sums
-  _potholes_layers_into "$1" layers paths
+  _potholes_layers_into "$1" layers paths "${@:2}"
   for i in "${!layers[@]}"; do
     ly="${layers[i]}"
-    [ "$ly" != "${2:-}" ] || paths[i]="$3"
     if [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ]; then args+=("$ly" "${paths[i]}") size[$ly]=$'0\t0'
     elif [ "$ly" = seed ]; then return 2
     else size[$ly]=$'unreadable\tunreadable'; fi
