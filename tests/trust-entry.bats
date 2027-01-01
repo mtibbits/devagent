@@ -120,6 +120,7 @@ _argv_for() {
     stuck)                       ARGS=(wid "a reason") ;;
     revise)                      ARGS=(wid --no-chain) ;;
     spike)                       ARGS=(create wid) ;;
+    curate-potholes)             ARGS=(start wid --layer project) ;;
     promote-potholes)            ARGS=(wid "$DEVDOC/Issue-7" --check) ;;
     wbs-init)                    ARGS=(wid --from-tracker --all) ;;
     wbs-estimate)                ARGS=(confirm wid Issue-7) ;;
