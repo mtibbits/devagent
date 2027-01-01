@@ -412,3 +412,29 @@ WANT
         [ "$rc" -eq 0 ]
     done
 }
+
+# --- #1360: a dropped lesson, and the size of a file that is not the layer yet -------
+
+@test "#1360 size: a dropped lesson counts nothing" {
+    potholes_lib
+    seed_workflow_layer '- one (testproj Issue-1).'
+    local before; before="$(_size workflow)"
+    seed_workflow_layer '- one (testproj Issue-1).' '' '## Retired (mechanised)' \
+        "- [Docs / edit-neighborhood hygiene] gone${POTHOLES_DROPPED_SEP}too narrow (testproj Issue-7; volk Issue-8)."
+    [ "$(_size workflow)" = "$before" ]
+}
+
+@test "#1360 size: a candidate file is measured in the layer's place" {
+    potholes_lib
+    seed_workflow_layer '- one (testproj Issue-1).'
+    seed_project_layer
+    local cand="$BATS_TEST_TMPDIR/cand.md" sum; sum="$(sha1sum "$WF" "$PROJ_REG")"
+    WF="$cand" seed_workflow_layer '- two (testproj Issue-2; volk Issue-3).' '- a seed line (testproj Issue-5).'
+    run potholes_layer_sizes testproj workflow "$cand"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "workflow"$'\t'"2"$'\t'"$(_bytes '- two (testproj Issue-2; volk Issue-3).')"$'\t'"$cand" ]
+    [ "${lines[1]}" = "$(potholes_layer_sizes testproj | tail -1)" ]
+    # without the pair the live layer is measured, and neither file was touched
+    [ "$(_size workflow)" = "1 $(_bytes '- one (testproj Issue-1).')" ]
+    [ "$(sha1sum "$WF" "$PROJ_REG")" = "$sum" ]
+}

@@ -443,3 +443,22 @@ refused() { [ "$status" -eq 2 ] && [ -z "$output" ] && [[ "$stderr" == *"--check
     [ "$status" -eq 2 ]
     [[ "$output" == *"promote-potholes.sh $line"* ]]
 }
+
+# --- #1360: dropped lessons. Guards: green before the form existed in the lib, but for
+# the file contract's own line. ---------------------------------------------------------
+
+@test "#1360: a dropped line keeps its citations" {
+    to_layer "$T1" "$T2" "$O1" "$O2" "$O3" '' "$RET" \
+        "- [Docs / edit-neighborhood hygiene] own four${POTHOLES_DROPPED_SEP}too narrow (zzq Issue-14)."
+    check
+    [ "$status" -eq 0 ]
+    [ -z "$(findings)" ]
+}
+
+@test "#1360: a dropped copy of a seed entry is a lost copy" {
+    to_layer "$T1" "$O1" "$O2" "$O3" "$O4" '' "$RET" \
+        "- [Docs / edit-neighborhood hygiene] seed beta${POTHOLES_DROPPED_SEP}too narrow (testproj Issue-8)."
+    check
+    [ "$status" -eq 1 ]
+    [ "$(findings)" = 'lost seed twin: - seed beta (Issue-8).' ]
+}

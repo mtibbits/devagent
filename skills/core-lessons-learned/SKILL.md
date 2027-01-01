@@ -201,7 +201,9 @@ step claim something untrue.
    issue, does. Record the lesson now all the same. A curation outside the
    session (a committed devdoc edit) is checked with
    `promote-potholes.sh <project> --check-curation --layer <layer>` before it
-   is committed. The script refuses a
+   is committed. The operator can have one drafted with
+   `/devagent:curate <project> --layer <layer>`; you cannot run that command, so
+   name it in your report. The script refuses a
    missing/unknown layer, a wrong token form, an unknown or Retired section, a
    multi-line value, a heading or Retired-region target, a multi-hit target, a
    second op on a line another staged op already names (one op per line — the

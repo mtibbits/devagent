@@ -76,7 +76,7 @@ _edge() {
   _edge 17 'OK  ' "triggers 17 of 20, bytes 374"
   _edge 18 WARN "triggers 18 of 20, bytes 396 — triggers at 90% or more of the ceiling: plan a curation of $PR"
   _edge 20 WARN "triggers 20 of 20, bytes 440 — triggers at 90% or more of the ceiling: plan a curation of $PR"
-  _edge 21 WARN "triggers 21 of 20, bytes 462 — over its ceiling in triggers: a curation is due (merge, shorten or drop entries of $PR)"
+  _edge 21 WARN "triggers 21 of 20, bytes 462 — over its ceiling in triggers: a curation is due (the operator can draft one with /devagent:curate volk --layer project)"
 }
 
 @test "doctor: below, from 90%, and over, for bytes" {
@@ -84,7 +84,7 @@ _edge() {
   _edge 17 'OK  ' "triggers 17, bytes 374 of 440"
   _edge 18 WARN "triggers 18, bytes 396 of 440 — bytes at 90% or more of the ceiling: plan a curation of $PR"
   _edge 20 WARN "triggers 20, bytes 440 of 440 — bytes at 90% or more of the ceiling: plan a curation of $PR"
-  _edge 21 WARN "triggers 21, bytes 462 of 440 — over its ceiling in bytes: a curation is due (merge, shorten or drop entries of $PR)"
+  _edge 21 WARN "triggers 21, bytes 462 of 440 — over its ceiling in bytes: a curation is due (the operator can draft one with /devagent:curate volk --layer project)"
 }
 
 @test "doctor: the shared layer is judged against its own ceiling, both numbers" {
@@ -94,7 +94,7 @@ _edge() {
   _entries "$PR" 3 b
   run "$SCRIPTS/doctor.sh"
   [ "$status" -eq 0 ]
-  _has "  WARN potholes register size (workflow layer): triggers 3 of 2, bytes 66 of 50 — over its ceiling in triggers and bytes: a curation is due (merge, shorten or drop entries of $WF)"
+  _has "  WARN potholes register size (workflow layer): triggers 3 of 2, bytes 66 of 50 — over its ceiling in triggers and bytes: a curation is due (the operator can draft one with /devagent:curate volk --layer workflow)"
   _has "  OK   potholes register size (project layer): triggers 3 of 100, bytes 66 of 40000"
 }
 
@@ -236,7 +236,7 @@ _edge() {
   _keys project.volk.paths 'potholes_workflow_max_triggers = 2'
   run "$SCRIPTS/doctor.sh"
   [ "$status" -eq 0 ]
-  _has "  WARN potholes register size (workflow layer): triggers 3 of 2, bytes 66 — over its ceiling in triggers: a curation is due (merge, shorten or drop entries of $WF)"
+  _has "  WARN potholes register size (workflow layer): triggers 3 of 2, bytes 66 — over its ceiling in triggers: a curation is due (the operator can draft one with /devagent:curate volk --layer workflow)"
 }
 
 @test "doctor: a missing or broken config gets no pothole row" {

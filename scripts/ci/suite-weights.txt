@@ -47,6 +47,8 @@
 # Hand-derived (#1414): devdoc-commit.bats, the same way (67 s, one file at a time).
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
+# Hand-derived (#1360): curate-potholes.bats and promote-potholes-rails.bats, summed test seconds
+# on that box (52.9 and 5.5 s), times 0.76, rounded up.
 # Hand-derived (#928): crrf-run.bats and crrf-followup.bats, summed test seconds on that box (83 s and
 # 89 s, a loaded run divided by 1.45), times 0.76.
 # Hand-derived (#658): active-scope-guard gained 12 tests and scope-mismatch-regression 2,
@@ -126,6 +128,7 @@ conn-diag.bats 1
 crrf-followup.bats 68
 crrf-run.bats 63
 crrf.bats 1
+curate-potholes.bats 41
 depends-check.bats 11
 depends.bats 1
 devdoc-commit-dir.bats 2
@@ -273,6 +276,7 @@ preship-evidence.bats 75
 preship-preflight.bats 4
 preship-verified-head.bats 27
 promote-potholes-ops.bats 40
+promote-potholes-rails.bats 5
 promote-potholes.bats 30
 prompt-size-canary.bats 1
 provenance-lib.bats 23

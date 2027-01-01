@@ -81,6 +81,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [capture/file]="captures, not issue dirs"
   [capture/crrf-run]="captures, not issue dirs"
   [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there) and, with --due, the [efficiency_closed_here] table of the project's state file; no issue dir (#1168, #1169)"
+  [curate-potholes]="writes only <devdoc>/PotholeCurations/ and the private pothole layer, never an issue dir (#1360)"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
   [devdoc-commit-target]="holds a marked issue folder and never commits it (#1388)"
   [launch-target]="reader; reads the checklist's cleanup row to pick the first command; the session it starts runs the guarded steps (#1154); --ask reads the state file and that row and writes nothing (#1155)"
