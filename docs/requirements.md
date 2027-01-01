@@ -757,7 +757,9 @@ tracker.
   premise or blocking findings survive the last revision, and when the leak
   gate holds a capture, asking one question per run when the cause is the
   denylist. It never confirms past a closed gate, and ends with a manifest of each capture's
-  outcome, its dependency links included.
+  outcome, its dependency links included. Its follow-up mode takes one recorded
+  draft through at most three red-team runs, plus the operator's grants, files
+  only a text whose last verdict is `ship`, and otherwise asks one question (#928).
   {refines: SR-7}
 - FR-82: A capture whose content has landed moves to the captures archive
   with a ledger line, and is never deleted. {refines: SR-7}
@@ -1062,7 +1064,8 @@ Partly delivered. A requirement here that is not built yet starts with
   the filing gate already is.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
-  without filing one twice, and keeps the harvest's ledger in step.
+  without filing one twice, and keeps the harvest's ledger in step. Shipped in
+  part: the filing of one recorded draft (#928).
   {refines: SR-21}
 - FR-130: When the active issue depends on an open issue, devagent parks it
   and switches to the first unblocked dependency, or, in an issue-pinned
