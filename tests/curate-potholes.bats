@@ -514,7 +514,7 @@ EOF
 # --- apply -------------------------------------------------------------------------
 
 # ready — a layer, a checked draft of four kinds of change, and its digest in DIG.
-ready() { layer "$@"; draft; four_kinds; recheck; }
+ready() { layer; draft; four_kinds; recheck; }
 recheck() { check; [ "$status" -eq 0 ] || { echo "$output"; return 1; }; DIG="$(cut -c1-12 "$DIR/checked")"; }
 apply() { run "$CUR" apply "$TEST_PROJECT" "$DRAFT" "$DIG" "$@"; }
 # stops <rc> <message> [<apply argument>…] — apply refuses, and layer and history stay.
@@ -566,7 +566,7 @@ BETA='- beta: this is a very long way of saying that a generated file must never
     # the folder keeps the record, without the copy of the layer, and is committed
     [ "$(cat "$DIR/applied")" = "commit: $(git -C "$DEVDOC_REPO" log -1 --format=%H -- "$PROJ_REG")"$'\n'"struck: none" ]
     [ ! -e "$DIR/base.md" ]
-    [ -z "$(ls "$DIR" | grep '^entries-' || true)" ]
+    [ -z "$(compgen -G "$DIR/entries-*" || true)" ]
     clean "$DIR"
 }
 

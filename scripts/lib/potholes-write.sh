@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2154  # the caller sets project and devdoc_dir (see below)
 # scripts/lib/potholes-write.sh — #1360: the rules that both writers of a private pothole
 # layer follow: the drain (promote-potholes.sh --apply) and a curation (curate-potholes.sh).
 # Moved out of promote-potholes.sh, so that neither rule has a second spelling.
