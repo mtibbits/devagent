@@ -517,3 +517,47 @@ ROWS
     _run
     _is 0 "$H" '  local   committed  a/Issue-?[1m' '  done: 1 committed'
 }
+
+# --- the command page -------------------------------------------------------
+PAGE="$BATS_TEST_DIRNAME/../commands/devdoc-commit.md"
+
+@test "#1414 a name quoted as the page says is committed as it is and runs nothing" {
+    local item q="'\\''" line
+    # shellcheck disable=SC2016
+    item='a/Issue 9'"'"'s $(touch ran1) `touch ran2`'
+    # The rule as the page gives it; with another rule this test has to change too.
+    tr '\n' ' ' < "$PAGE" | grep -qF "Write each \`<machine>:<item>\` in single quotes, and write a single quote inside it as \`'\\''\`."
+    _put "$item/plan.md" '1 minute'
+    line="bash '$S' --item 'local:${item//\'/$q}'"
+    cd "$DEVAGENT_TMP"
+    run --separate-stderr bash -c "$line"
+    _is 0 "$H" "  local   committed  $item" '  done: 1 committed'
+    [ "$(git -C "$R" show --name-only --format= -z HEAD | tr -d '\0')" = "$item/plan.md" ]
+    [ ! -e ran1 ]
+    [ ! -e ran2 ]
+}
+
+@test "#1414 the page, the usage and the written list have the same options" {
+    local want
+    want="$(printf '%s\n' --here --hold --item --list --quiet --time-limit --unattended)"
+    diff <(echo "$want") <(sed -n 's/^| `\(--[a-z-]*\).*/\1/p' "$PAGE" | sort -u)
+    diff <(echo "$want") <(bash "$S" --help | grep -oE -- '--[a-z-]+' | sort -u)
+}
+
+@test "#1414 the page's calls run the command's script" {
+    local calls
+    calls="$(awk '/^ *```bash/{on=1; next} /^ *```/{on=0} on' "$PAGE" | sed 's/^ *//')"
+    [ "$(grep -c . <<<"$calls")" -eq 2 ]
+    [ "$(grep -c '^bash "${CLAUDE_PLUGIN_ROOT}/scripts/devdoc-commit.sh"' <<<"$calls")" -eq 2 ]
+    [[ "$(sed -n 1p <<<"$calls")" == *' --slash'* ]]
+    [[ "$(sed -n 2p <<<"$calls")" != *--slash* ]]
+}
+
+@test "#1414 the page gives the defaults and the statuses of the script" {
+    local quiet limit
+    read -r quiet limit < <(sed -n 's/^readonly QUIET_MINUTES=\([0-9]*\) LIMIT_SECONDS=\([0-9]*\)$/\1 \2/p' "$S")
+    [ -n "$limit" ]
+    grep -E '^\| `--quiet' "$PAGE" | grep -qF "else $quiet"
+    grep -E '^\| `--time-limit' "$PAGE" | grep -qF "$limit"
+    grep -qF '`0` **done**, `3` **incomplete**, `1` **failed**' "$PAGE"
+}
