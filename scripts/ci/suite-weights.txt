@@ -46,10 +46,13 @@
 # Hand-derived (#1388): devdoc-commit-target.bats, the same way (70 s, one file at a time).
 # Hand-derived (#912): potholes-curation.bats, summed test seconds on that box (12.9 s, one
 # file at a time), times 0.76.
+# Hand-derived (#658): active-scope-guard gained 11 tests and scope-mismatch-regression 2,
+# 90% and 27% of each file's test seconds on the maintainer's box, so 5 and 38 became
+# 10 and 49.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
-active-scope-guard.bats 5
+active-scope-guard.bats 10
 actuals.bats 11
 actualwork-followup-convergence.bats 1
 agents.bats 5
@@ -292,7 +295,7 @@ revision_cycle.bats 3
 revision_lib.bats 1
 run-suite.bats 39
 scope-guard-bench.bats 2
-scope-mismatch-regression.bats 38
+scope-mismatch-regression.bats 49
 screen-cli.bats 3
 screen-lib.bats 9
 screen-live.bats 1
