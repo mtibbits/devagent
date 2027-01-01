@@ -2793,16 +2793,17 @@ in this order, `dir=`, `runs=`, `allowed=`, `verdict=`, `reviewed=`, `answer=`,
 `dropped`, `held` or `due`, for a caller) and `next=`, the mode's next act. The
 table that gives `next=` and `case=` is the script's header, its one home. `save`
 copies a finished, stamped report to the next `revisions/r<N>/redteam.md` and
-prints `r<N>`; called again it writes nothing. `file` works `next=` out again,
+prints `r<N>`; called again it writes nothing, and a run past `allowed=` it does not
+count. `file` works `next=` out again,
 marks the newest answer as acted on, calls `file.sh` once and never with `--yes`,
 and prints `result=` (`filed`, `refused`, or `unknown` when the issue may exist),
 `number=`, `exit=` (`file.sh`'s) and `causes=` (the leak gate's). It sets the
-tracker and the `push_mr` gate from the project's config, whatever the session
+tracker and the `push_mr` gate from the project's config, not from what the session
 exports; a trust policy's own `file` gate still decides under a policy.
 
 Exits: `0` done, for `file` filed; `2` usage; `3` something that decides cannot be
 read, or a write failed, with the reason on stderr and nothing on stdout; `5`
-`save` with no run to save, `file` when the draft is not to be filed now; `6`
+`save` with no run to save or none left, `file` when the draft is not to be filed now; `6`
 `file` did not file; `9` and `10` the trust entry check of `save` and `file`.
 
 **Retrying links (#1390).** `file.sh --links-only --slug <slug> [--yes]` writes
@@ -5783,8 +5784,8 @@ upstream (ruling of 2026-12-31). The limit is one question about the draft,
 finding that says the draft duplicates an issue or is unsound (at any run and of
 any severity), an epic, no tracker to file to, a refused filing, or a filing
 whose outcome is not known. It offers `more` (one more run, `[grant: crrf +1]`),
-`go-on` (the cause is settled; no run is added), `by-hand` and `drop`. An answer
-holds for the run it was given at. A denylist cause keeps its own question
+`go-on` (the cause is settled; no run is added), `by-hand` and `drop`. `go-on` and
+`more` hold for the run they were given at; `drop` and `by-hand` stand. A denylist cause keeps its own question
 (§6.5). The issue that the follow-up came from is never held for it. The mode, its
 questions and what each answer does are in `commands/crrf.md`; what it reads is
 `scripts/capture/crrf-run.sh` (§6.5). No step calls the mode yet: the ledger is

@@ -30,23 +30,27 @@
 #     dropped    the newest answer is `drop`, acted on or not
 #     by-hand    the newest answer is `by-hand`, acted on or not
 #     stop       the newest answer is `stop`, not acted on
-#     save       redteam.md is stamped and is not the last saved run
+#     save       redteam.md is stamped and is not the last saved run, and a run
+#                is left
 #     hold       filing-unknown: .pending and no filed.toml
 #     hold       no-target: no tracker to file to
 #     hold       no-option: an answer in words, or an option not the mode's
 #     hold       epic: the draft's title starts `Epic: `
+#     hold       no-ship-verdict: a run past the allowed ones, saved or not. A
+#                run that nobody granted never counts, and never files
 #     write      no run yet, and the template's Blocked by: line is still there
 #     review     no run yet; or the draft changed since the last run, or that
 #                run has no readable verdict, and a run is left
-#     revise     the verdict is revise, a run is left; or split, settled by
-#                go-on or more; or ship, answered by `more`
+#     revise     the verdict is revise, a run is left; or split, a run is left,
+#                settled by go-on or more; or ship, answered by `more`
 #     hold       split-verdict: split, not settled or no run left
 #     hold       no-ship-verdict: anything but ship on this text, no run left
 #     file       ship, on this very text
 #
 # `save` copies a finished run to the next revisions/r<N>/redteam.md, marks a
 # go-on, more or fixed not acted on yet as acted (it led to this run), and
-# prints r<N>. Called again it prints the same r<N> and writes nothing.
+# prints r<N>. Called again it prints the same r<N> and writes nothing. With no
+# run left it counts nothing (exit 5).
 #
 # `file` works `next` out again and, unless it is `file`, makes no call. Else it
 # marks the newest answer as acted on, calls file.sh once, never with --yes, and
@@ -57,11 +61,12 @@
 #   exit=      file.sh's exit
 #   causes=    the leak gate's causes, comma-separated, from file.sh's
 #              leak-held line, or -
-# The tracker and the permission gate are the project's configured ones,
-# whatever the session exports. file.sh's output goes to stderr.
+# The tracker and the permission gate are the project's configured ones, not
+# those that the session exports (DEVAGENT_ISSUE_BACKEND_DIR, where the backend
+# scripts are, is left as it is). file.sh's output goes to stderr.
 #
 # Exits: 0 done (`file`: filed) · 2 usage · 3 cannot tell, or cannot write (the
-# reason on stderr, nothing on stdout) · 5 `save`: no run to save; `file`: not
+# reason on stderr, nothing on stdout) · 5 `save`: no run to save, or none left; `file`: not
 # to be filed now · 6 `file`: not filed · 9, 10 the trust entry check of `save`
 # and `file`. `status` makes no such check. Two runs on one capture at a time
 # are the caller's to prevent.
@@ -234,11 +239,12 @@ decide() {
   elif [[ "${ANS_OPT}" == drop ]]; then NEXT=dropped
   elif [[ "${ANS_OPT}" == by-hand ]]; then NEXT=by-hand
   elif [[ "${ANS_OPT} ${ANS_ACTED}" == "stop new" ]]; then NEXT=stop
-  elif (( UNSAVED )); then NEXT=save
+  elif (( UNSAVED && left )); then NEXT=save
   elif [[ -e "${dir}/.pending" ]]; then NEXT=hold CASE=filing-unknown
   elif [[ "${TARGET}" == none ]]; then NEXT=hold CASE=no-target
   elif [[ "${ANS_ACTED}" == new && ! "${ANS_OPT}" =~ ^(go-on|more|fixed)$ ]]; then NEXT=hold CASE=no-option
   elif [[ "$(devagent_draft_h1 "${dir}/draft.md")" == "Epic: "* ]]; then NEXT=hold CASE=epic
+  elif (( UNSAVED || RUNS > ALLOWED )); then NEXT=hold CASE=no-ship-verdict
   elif (( RUNS == 0 )); then
     NEXT=review
     ! LC_ALL=C grep -q '^Blocked by: <none, or a list' "${dir}/draft.md" || NEXT="write"
@@ -308,7 +314,13 @@ trap pg_cleanup EXIT
 decide
 
 if [[ "${verb}" == save ]]; then
-  if [[ "${NEXT}" != filed ]] && (( UNSAVED )); then save_run; fi
+  if [[ "${NEXT}" != filed ]] && (( UNSAVED )); then
+    if (( RUNS >= ALLOWED )); then
+      echo "crrf-run.sh: no run is left: ${RUNS} saved, ${ALLOWED} allowed; redteam.md is not counted" >&2
+      exit 5
+    fi
+    save_run
+  fi
   if [[ "${NEXT}" == filed ]] || (( RUNS == 0 )); then
     echo "crrf-run.sh: no finished red-team run to save in ${dir}" >&2
     exit 5

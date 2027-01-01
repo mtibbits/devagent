@@ -271,3 +271,15 @@ _mode() { awk '/^## Follow-up mode$/ {on=1; next} /^## / {on=0} on' "$F"; }
   [[ "$sec" == *'ASK: <record path>'* ]]
   [[ "$sec" == *'exits 9 or 10'*'no question exists'* ]]
 }
+
+@test "#928 the mode has a way out of every call that fails, and none is repeated without end" {
+  local sec
+  sec="$(_mode | tr -s '[:space:]' ' ')"
+  [[ "$sec" == *'On any exit that this section does not name, report the call, its exit and its stderr, and end'* ]]
+  [[ "$sec" == *'When `save` exits 9 or 10'* ]]
+  [[ "$sec" == *'When `runs=` has not grown after `review` and `save`'* ]]
+  [[ "$sec" == *'Exit 2: the file was refused'* ]]
+  [[ "$sec" == *'references/operator-questions.md'* ]]
+  [[ "$sec" == *'covers only the case that its question names'* ]]
+  [[ "$sec" == *'before you mark a `stop`'* ]]
+}

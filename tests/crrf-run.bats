@@ -226,6 +226,25 @@ FORMS
   [ "${ST[runs]} ${ST[answer]} ${ST[settled]}" = "2 01 more r1 acted no" ]
 }
 
+@test "a run past the allowed ones is not counted and not filed until it is granted (#928)" {
+  _ran revise 1; _ran revise 1; _ran revise 1
+  _report 'Verdict: ship'
+  _next_is hold no-ship-verdict due
+  run --separate-stderr bash "$CRRF" toy save --capture idea
+  [ "$status" -eq 5 ]; [ -z "$output" ]
+  [[ "$stderr" == *'no run is left'* ]]
+  # A fourth run that was copied by hand is no better.
+  mkdir "$CAP/revisions/r4"; cp "$CAP/redteam.md" "$CAP/revisions/r4/redteam.md"
+  _next_is hold no-ship-verdict due
+  run --separate-stderr bash "$CRRF" toy file --capture idea
+  [ "$status" -eq 5 ]; [ "$(_created)" -eq 0 ]
+  rm -r "$CAP/revisions/r4"
+  _answered more r3
+  _next_is save - due
+  bash "$CRRF" toy save --capture idea
+  _next_is file - due
+}
+
 # ---- what cannot be told -----------------------------------------------------
 
 @test "a gap in the runs and every file that cannot be read stop it with exit 3 (#928)" {
