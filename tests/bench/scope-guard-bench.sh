@@ -214,13 +214,13 @@ for n in "${NS[@]}"; do
 
     _run "$n" "$leg" "$WORK/count.log" 1
     _verdict "$n" "$leg" || exit 1
-    guard="$(awk '/^@enter$/ {on = 1; next} /^@(return|exit)/ {on = 0} on && /^py\t/ {c++} END {print c + 0}' "$WORK/count.log")"
-    gits="$(awk '/^@enter$/ {on = 1; next} /^@(return|exit)/ {on = 0} on && /^git$/ {c++} END {print c + 0}' "$WORK/count.log")"
+    awk '/^@enter$/ {on = 1; next} /^@(return|exit)/ {on = 0} on' "$WORK/count.log" > "$WORK/guard.log"
+    guard="$(grep -c "^py$(printf '\t')" "$WORK/guard.log")"
+    gits="$(grep -c '^git$' "$WORK/guard.log")"
     script="$(grep -c "^py$(printf '\t')" "$WORK/count.log")"
-    verbs="$(awk -F'\t' '/^@enter$/ {on = 1; next} /^@(return|exit)/ {on = 0}
-                         on && $1 == "py" {c[$3]++; if (!($3 in seen)) {seen[$3] = 1; o[++k] = $3}}
+    verbs="$(awk -F'\t' '$1 == "py" {c[$3]++; if (!($3 in seen)) {seen[$3] = 1; o[++k] = $3}}
                          END {for (i = 1; i <= k; i++) printf "%s%s:%d", (i > 1 ? "," : ""), o[i], c[o[i]]}' \
-             "$WORK/count.log")"
+             "$WORK/guard.log")"
 
     timing="guard_ms_median=- guard_ms_spread=- guard_ms_min=- guard_ms_max=- proc_ms_median=-"
     if [ "$COUNT_ONLY" -eq 0 ]; then

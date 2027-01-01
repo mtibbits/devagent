@@ -170,9 +170,9 @@ _active_src_has_common() {
 # devDoc tracks koopmanGNN/ where config spells KoopmanGNN (the #553
 # correction). -ef makes drive-form and case stop mattering.
 # The project→source_dir list is enumerated ONCE, before the ancestor walk
-# (register Issue-566: measure a guard's cost — the walk itself spawns nothing
-# further, except one git call for a source_dir that is itself a linked worktree,
-# and only from inside a worktree, #658), and the enumeration's own failure is
+# (register Issue-566: measure a guard's cost — the walk never reads the config
+# again, and asks git only about a source_dir that is itself a linked worktree,
+# once, from inside a worktree, #658), and the enumeration's own failure is
 # DISTINGUISHED from "cwd under no project" (register Issue-314: `|| true` on a config-layer
 # failure must not read as an empty list). #664: the enumeration is ONE python3
 # spawn whatever the project count (config_get_project_field_each → _toml.py
@@ -211,6 +211,7 @@ active_context_project() {
       for i in "${!_names[@]}"; do
         if _active_src_has_common "${_srcs[$i]}" "$common"; then printf '%s\n' "${_names[$i]}"; return 0; fi
       done
+      common=""
     fi
     parent="$(dirname "$dir")"
     [ "$parent" = "$dir" ] && break
@@ -641,10 +642,10 @@ _active_origin_is() {
 # Two kinds of caller: the tree guard below, and the scope guard above (#658).
 # Inherited git variables are unset (the list worktree_git uses): an exported
 # GIT_DIR or GIT_COMMON_DIR would otherwise answer for its own repository, and the
-# scope guard would take one project's worktree for another's. CDPATH is NOT in the
-# list: round_subject_tree makes it an empty local, and unsetting that uncovers the
-# exported value. Only this function's read is scrubbed; active_guard_tree's
-# --show-toplevel and origin reads are not.
+# scope guard would take one project's worktree for another's. CDPATH is emptied,
+# not unset: unsetting a caller's `local CDPATH` uncovers the exported value. Only
+# this function's read is scrubbed; active_guard_tree's --show-toplevel and origin
+# reads are not.
 _active_common_root() {
   # The common-dir is captured and tested non-empty BEFORE the cd: bash's
   # `cd ""` succeeds in place, so piping an empty rev-parse result straight
@@ -652,6 +653,7 @@ _active_common_root() {
   # a not-a-repo tree past the warn branch into the clone clause's silent
   # fail-open (caught by the warn-branch test on its first WSL run).
   ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
+    CDPATH=""
     cd "$1" 2>/dev/null || exit 1
     _c="$("${DEVAGENT_GIT:-git}" rev-parse --git-common-dir 2>/dev/null)" || exit 1
     [ -n "$_c" ] || exit 1

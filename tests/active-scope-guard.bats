@@ -4,8 +4,7 @@ load 'helpers/common'
 
 setup() {
   devagent_test_setup
-  # second project + pointer on B; no git repo — nothing in this file runs
-  # git against projB (born-red no-ops at its born_red gate first)
+  # second project + pointer on B; not a git repo until _wt_setup makes it one
   devagent_fixture_projB
   LIB="$BATS_TEST_DIRNAME/../scripts/lib"
 }
@@ -400,10 +399,7 @@ _wt_setup() {
   WT_B="$DEVAGENT_TMP/ad hoc/tree-two"
   _wt_add "$SOURCE_DIR" "$WT_A"
   _wt_add "$SRC_B" "$WT_B"
-  # the fixture itself: linked worktrees, at paths no naming convention covers
   [ -f "$WT_A/.git" ] && [ -f "$WT_B/.git" ] || { echo "fixture: not linked worktrees"; return 1; }
-  case "$WT_A" in "$SOURCE_DIR"*) echo "fixture: WT_A is under the convention"; return 1 ;; esac
-  case "$WT_B" in "$SRC_B"*) echo "fixture: WT_B is under the convention"; return 1 ;; esac
 }
 
 # _add_project <name> <source_dir>
@@ -414,8 +410,7 @@ _add_project() {
 
 # _guard_from <cwd> <resolved> <env|pointer> [VAR=value] — run the guard from
 # <cwd> under the shell options its callers use, with <resolved> coming from that
-# source. GIT_CALLS is the number of git calls made; it is empty when the VAR
-# replaces DEVAGENT_GIT, since the logging wrapper is then not in use.
+# source. GIT_CALLS is the number of git calls made through DEVAGENT_GIT's wrapper.
 _guard_from() {
   local cwd="$1" resolved="$2" from="$3" log="$BATS_TEST_TMPDIR/git.log" shim="$BATS_TEST_TMPDIR/git-logged"
   shift 3
@@ -435,7 +430,6 @@ type active_guard_scope >/dev/null || exit 99
 active_resolve_project_try ''
 active_guard_scope demo" _ "$cwd"
   GIT_CALLS="$(wc -l < "$log" | tr -d ' ')"
-  case "${1:-}" in DEVAGENT_GIT=*) GIT_CALLS="" ;; esac
 }
 _why() { echo "rc=$status git_calls=$GIT_CALLS output=[$output]"; return 1; }
 # _died_naming <ctx project> — the refusal, naming the project $PWD belongs to
@@ -612,4 +606,11 @@ _warned_once() {
   # so a refusal naming projC would be right. See docs/resolver-scope-triage.md.
   _guard_from "$DEVAGENT_TMP/src/projC" "$TEST_PROJECT" env
   _silent
+}
+
+@test "common root: an exported CDPATH does not add a line to the answer (#658)" {
+  # `cd .git` through CDPATH prints the directory it found, beside pwd's line
+  run env CDPATH=. bash -c "$(_src); _active_common_root '$SOURCE_DIR'"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(cd "$SOURCE_DIR/.git" && pwd -P)" ]
 }

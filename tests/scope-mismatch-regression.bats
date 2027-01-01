@@ -467,6 +467,11 @@ _doc_protected() {
   [[ "$output" == *"SCOPE MISMATCH"* ]]
 }
 
+# _silent_run <i> — recorded run <i> printed neither a refusal nor the warning
+_silent_run() {
+  case "${RUN_OUTS[$1]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) return 1 ;; esac
+}
+
 # _runs_cover_doc — the runs this test recorded are exactly the doc's PROTECTED
 # set, one run each (no site ran twice, none was skipped)
 _runs_cover_doc() {
@@ -505,7 +510,7 @@ _runs_cover_doc() {
   _runs_cover_doc
   [ "${#RUN_READS[@]}" -eq "${#RUN_CMDS[@]}" ]
   for i in "${!RUN_OUTS[@]}"; do
-    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    _silent_run "$i" || bad+="not silent: ${RUN_CMDS[$i]}"$'\n'
     # at most one per-key get: every later in-process read came from the
     # hand-forward or the dump's memo. At most two dumps: one prime lost inside
     # $( … ) and retaken (12 sites today), never a prime per read. At least one
@@ -536,7 +541,7 @@ _runs_cover_doc() {
   # the shim was on the path: dumps were attempted and refused
   [ -s "$DEVAGENT_TMP/dump-refused.log" ]
   for i in "${!RUN_OUTS[@]}"; do
-    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    _silent_run "$i" || bad+="not silent: ${RUN_CMDS[$i]}"$'\n'
     # one read proves the guard ran its fast path; exactly one means every later
     # in-process read came from the hand-forward
     read -r g d <<< "${RUN_READS[$i]}"
@@ -574,7 +579,7 @@ _runs_cover_doc() {
   _newcomers "$wt" guarded
   _runs_cover_doc
   for i in "${!RUN_OUTS[@]}"; do
-    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    _silent_run "$i" || bad+="not silent: ${RUN_CMDS[$i]}"$'\n'
   done
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }
