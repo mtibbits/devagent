@@ -88,10 +88,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (63)
+├── commands/                # one .md file per command-form slash command (64)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 63 + 3 = the 66 slash commands
+│                            #   (SKILL.md + references/, #452) — 64 + 3 = the 67 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -197,6 +197,7 @@ devAgent/
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   launch-target.sh (#1154, #1155; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> [<host>]: answers the read-only ask (--ask), or decides, starts and confirms one pinned background session,
 │   │   devdoc-commit-target.sh (#1388; lib/devdoc_commit.py) — commits the devDoc items nobody is editing, on this machine, for a calling program (§3.3),
+│   │   devdoc-commit.sh (#1414; lib/devdoc_report.py) — /devagent:devdoc-commit: options, config and refusals, then devdoc-commit-target.sh's records as a printed report (§3.3),
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
@@ -254,6 +255,8 @@ ship_as_draft      = false               # default; overridable per-project and 
                                          #   PreToolUse hook denies reflexive destructive git on a
                                          #   dirty tree. Default off. A [project.<name>] git_guard
                                          #   value overrides this for the active project (#433).
+# devdoc_quiet_minutes = 90              # #1414: /devagent:devdoc-commit's quiet time, whole minutes from 1 up;
+                                         #   [defaults] only; unset: 90
 
 [paths]                                  # #611: GLOBAL top-level table (every project) — four keys
 potholes_workflow = "~/src/devDoc/templates/potholes.md"   # shared WORKFLOW pothole register; absolute after ~ expansion; default none
@@ -466,7 +469,8 @@ second remote command: a constant locator program under `sh -c`, followed by `[-
 and three values (the project name, the issue number and a time budget), each validated to
 a safe alphabet on this machine and quoted for `sh`. Copying `[hosts]` to a machine therefore lets it list
 sessions on the named machines and start them there. The keys, rules and lines are pinned
-in `docs/configuration.md` "Hosts".
+in `docs/configuration.md` "Hosts". `/devagent:devdoc-commit` (#1414) reads the same tables
+for this machine's name only (§3.3).
 
 **The launcher-to-target contract (#1154).** The locator reads the target's
 `installed_plugins.json` (under `CLAUDE_CONFIG_DIR`, else `~/.claude`). It picks the
@@ -893,8 +897,8 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   sync pushes them.
 - **Quiet items (#1388).** `scripts/devdoc-commit-target.sh` commits, on this
   machine, what no step has committed yet and nobody is editing. A program calls
-  it; it has no command of its own until #1414. It never pushes and calls no
-  other machine.
+  it; `/devagent:devdoc-commit` is its command (below). It never pushes and calls
+  no other machine.
 
   ```
   devdoc-commit-target.sh v1 <list|commit> <quiet-minutes> <seconds>
@@ -982,6 +986,43 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   The script also calls itself as `devdoc-commit-target.sh gate <project>`, one
   project's trust check and permission in a process of its own. That form is
   internal and answers no records.
+
+  *The command (#1414).* `scripts/devdoc-commit.sh`, the script of
+  `/devagent:devdoc-commit`, runs the script above on this machine and prints its
+  records as a report. It adds no rule about an item and needs no Claude session:
+
+  ```
+  devdoc-commit.sh [--here] [--quiet <minutes>] [--time-limit <seconds>]
+                   [--unattended | --list | --item <machine>:<item>... | --hold <machine>:<item>...]
+  ```
+
+  The last four exclude each other; with none, every quiet item is committed.
+  The quiet time is `--quiet`, else `[defaults] devdoc_quiet_minutes`, else 90; the
+  time limit is 300 seconds by default. `--here` changes nothing yet (#1413). An
+  item is named with its machine, which must be this one: its `[hosts]` name, else
+  `local`. The first `:` ends the machine. `--item` is refused in a session marked
+  as unattended. The page passes `--slash` on its first call, which the usage
+  leaves out: with none of the four it means `--list`, or in a marked session
+  `--unattended`, so that the script decides which. With one of the four it changes
+  nothing, so an operator's own `--hold` or `--item` commits with no listing first.
+
+  Bad options, another machine's name and bad config values are refused before the
+  script above starts. That script refuses a missing config, and a `--hold` name that
+  matches no changed item, before its first commit. So a refused run has committed
+  nothing.
+
+  The report has one line per record, printed as the record arrives, under this
+  machine's name: `committed`, `held` or `quiet` with the item and its reasons, `left
+  out` for an `off` note and `not read` for any other known one. A listing adds the age,
+  and `in flight`. The last line is the result with its counts, or the reason of a
+  failed run, and the exit status is the result's. Only an `end` or a `failed`
+  record proves how a run ended: without one the run is `failed`, with a note, for
+  a commit run, that some items may have been committed. An interrupt, a
+  termination or a hangup that reaches the whole run ends it that way too. One that
+  reaches only `devdoc-commit.sh` does not stop it: it goes on to its end, and the
+  report gives the real result. That each line is out
+  before the next commit starts is not enforced: the script above does not wait
+  for its reader.
 
 `WBS.md` itself is replaced atomically under the lock (`write_document`,
 §13.2), and its replace retries a `PermissionError` for about 8 s (20
@@ -2531,6 +2572,7 @@ omits.
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:launch <project> <issue> [<host>]` | Start one background session for the issue on the one machine whose state has it (every machine is asked first, read-only; refused when two or more have it, or none does, #1155) or on the named machine (refused when another machine has it), pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
+| `/devagent:devdoc-commit [--here] [--quiet <minutes>] [--time-limit <seconds>] [--unattended \| --list \| --item <machine>:<item>... \| --hold <machine>:<item>...]` | Commit the devDoc items nobody is editing, on this machine, one commit each (§3.3, "Quiet items"). With the operator present and none of the last four options it lists first, then commits the quiet ones, and Claude may hold one back, saying why; `--unattended` asks nothing. Never pushes (#1414) |
 | `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues; refused (`quarantine-refused`) while the active issue it would displace is quarantined (#1280) |
