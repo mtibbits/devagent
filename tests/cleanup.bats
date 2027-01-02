@@ -1878,7 +1878,7 @@ _own_entry() {
 }
 _ceiling_lines() { printf '%s\n' "$output" | grep -E 'ceiling|curation' || true; }
 _over() {   # <layer> <size text> <file>
-    printf "cleanup.sh: WARNING: cleanup: the pothole register's %s layer is over its ceiling (%s): a curation is due. For the operator: repeat this line in your report, and do not edit %s in this session" "$1" "$2" "$3"
+    printf "cleanup.sh: WARNING: cleanup: the pothole register's %s layer is over its ceiling (%s): a curation is due. The operator can draft one with /devagent:curate %s --layer %s. For the operator: repeat this line in your report, and do not edit %s in this session" "$1" "$2" "$TEST_PROJECT" "$1" "$3"
 }
 
 @test "#1359: over the ceiling after the drain, cleanup says a curation is due" {

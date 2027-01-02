@@ -48,14 +48,18 @@ POTHOLES_ISSUE_RE='Issue-(Fork-)?[0-9]+'     # #613: tightened from Issue-[A-Za-
 POTHOLES_TOK_RE="(${POTHOLES_PROJ_RE} )?${POTHOLES_ISSUE_RE}"
 # shellcheck disable=SC2034  # consumed by scripts that source this lib (promote-potholes.sh _body)
 POTHOLES_CITE_TAIL_RE=" *\\(${POTHOLES_TOK_RE}(; ${POTHOLES_TOK_RE})*\\)\\.\$"
-POTHOLES_RETIRED_HEADING='## Retired (mechanised)'   # written only by --retire; excluded from the READ union
+POTHOLES_RETIRED_HEADING='## Retired (mechanised)'   # written only by --retire and by a curation (#1360); excluded from the READ union
 # shellcheck disable=SC2034  # consumed by promote-potholes.sh (--add warn-cap) and tests/potholes-seed-canary.bats
 POTHOLES_SECTION_CAP=25                              # --add warns at >= this many bullets in the target LAYER FILE's section
 # shellcheck disable=SC2034  # consumed by tests/potholes-seed-canary.bats and the Issue-613 migration
 POTHOLES_SEED_TOTAL_CAP=100                          # the curated seed's hard bullet ceiling (#613)
 # Retired-line SHAPE — written by #612's _retire_result; #613's potholes_file_check polices WHERE it may sit.
 POTHOLES_RETIRED_SEP=' — mechanised by '              # between a retired line's text and its mechanism; no regex metacharacter
-POTHOLES_RETIRED_LINE_RE="^- \\[[^]]+\\] .*${POTHOLES_RETIRED_SEP}"
+# #1360: a lesson that a curation dropped sits under the same heading, so every reader
+# that skips retired lines skips it too. An older devagent refuses such a line in
+# potholes_file_check, so its drain defers; it never reads the lesson as a live one.
+POTHOLES_DROPPED_SEP=' — dropped by curation: '       # between a dropped lesson's text and the reason
+POTHOLES_RETIRED_LINE_RE="^- \\[[^]]+\\] .*(${POTHOLES_RETIRED_SEP}|${POTHOLES_DROPPED_SEP})"
 # potholes_cite_tokens for the awk programs below: cite_tokens(<cited line>, <array>) — the count.
 _POTHOLES_AWK_TOKENS='function cite_tokens(s, toks) { sub(/^.*\(/, "", s); sub(/\)\.$/, "", s); return split(s, toks, "; ") }'
 # _potholes_plugin_name <dir> — the "name" in <dir>/.claude-plugin/plugin.json, or "".
@@ -94,16 +98,20 @@ potholes_cite_re() {   # <project> <issue_id> <layer> — the own token may sit 
   printf '\\(([^)]*; )?%s(; [^)]*)?\\)\n' "$tok"
 }
 
-# potholes_cite_tokens <line> — the tokens of a line's citation, one per line;
-# rc 1 when the line does not end in a well-formed tail. potholes_cite_join is
+# potholes_cite_split <line> — SETTER: CITE_BODY, the line without its citation, and
+# CITE_TOKS, the citation's tokens, one per line. rc 1, with the whole line in CITE_BODY,
+# when the line does not end in a well-formed tail. Forks nothing: it runs once per entry.
+# shellcheck disable=SC2034  # the callers read both
+potholes_cite_split() {
+  CITE_BODY="$1" CITE_TOKS=""
+  [[ "$1" =~ $POTHOLES_CITE_TAIL_RE ]] || return 1
+  CITE_BODY="${1%"${BASH_REMATCH[0]}"}"
+  CITE_TOKS="${BASH_REMATCH[0]#*(}"; CITE_TOKS="${CITE_TOKS%).}"; CITE_TOKS="${CITE_TOKS//; /$'\n'}"
+}
+# potholes_cite_tokens <line> — CITE_TOKS on stdout, same rc. potholes_cite_join is
 # its inverse (tokens on stdin → the "; "-joined list), so no caller re-spells
 # the separator.
-potholes_cite_tokens() {
-  local t
-  printf '%s' "$1" | grep -qE -- "$POTHOLES_CITE_TAIL_RE" || return 1
-  t="${1##*(}"; t="${t%).}"            # tokens carry no '(' so the LAST '(' opens the citation
-  printf '%s\n' "$t" | sed 's/; /\n/g'
-}
+potholes_cite_tokens() { potholes_cite_split "$1" || return 1; printf '%s\n' "$CITE_TOKS"; }
 potholes_cite_join() { paste -sd ';' | sed 's/;/; /g'; }
 # potholes_tokens_has <tokens> <tok> — is <tok> in the newline-separated
 # <tokens> (case-insensitive)? Pure bash — the callers loop over tokens.
@@ -351,8 +359,9 @@ potholes_layer_files() {
   return 0
 }
 
-# _potholes_layers_into <project> <layers-array> <paths-array> — fill two
-# parallel arrays (layer names, paths) with the PRESENT layers, seed first.
+# _potholes_layers_into <project> <layers-array> <paths-array> [<layer> <file>] — fill two
+# parallel arrays (layer names, paths) with the PRESENT layers, seed first. With the pair,
+# <file> stands in place of that layer's file (#1360: a curation before it is applied).
 _potholes_layers_into() {
   local project="$1" line
   local -n _l="$2" _p="$3"
@@ -360,7 +369,8 @@ _potholes_layers_into() {
   _potholes_memo "$project"          # in THIS shell, before the process substitution below
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    _l+=("${line%% *}"); _p+=("${line#* }")
+    _l+=("${line%% *}")
+    if [ "${line%% *}" = "${4:-}" ]; then _p+=("$5"); else _p+=("${line#* }"); fi
   done < <(potholes_layer_files "$project")
 }
 
@@ -468,17 +478,18 @@ potholes_entries() {
   LC_ALL=C _potholes_walk entries "$names" "${files[@]}"
 }
 
-# potholes_layer_sizes <project> (#1359) — "<layer> TAB <triggers> TAB <bytes> TAB
+# potholes_layer_sizes <project> [<layer> <file>] (#1359) — "<layer> TAB <triggers> TAB <bytes> TAB
 # <path>" for each PRESENT private layer: what the readers load from it.
 # `unreadable` stands in both numbers for a layer that is no readable regular file
 # (the other is measured without it). rc 2, and nothing printed, when the seed is
 # present and cannot be read or awk fails: never a zero (Issue-316). An absent seed
-# is no error: the readers then drop no copies either.
+# is no error: the readers then drop no copies either. The pair is
+# _potholes_layers_into's.
 potholes_layer_sizes() {
   local -a layers paths args=()
   local -A size=()
   local i ly out sums
-  _potholes_layers_into "$1" layers paths
+  _potholes_layers_into "$1" layers paths "${@:2}"
   for i in "${!layers[@]}"; do
     ly="${layers[i]}"
     if [ -f "${paths[i]}" ] && [ -r "${paths[i]}" ]; then args+=("$ly" "${paths[i]}") size[$ly]=$'0\t0'
@@ -602,7 +613,7 @@ potholes_ceiling_report() {
       if [ "$t" = unreadable ]; then failed=1; continue; fi
       potholes_ceiling_judge "$t" "${max[$ly.triggers]}" "$b" "${max[$ly.bytes]}"
       [ -z "$POTHOLES_SIZE_OVER" ] \
-        || warn "cleanup: the pothole register's $ly layer is over its ceiling ($POTHOLES_SIZE_TEXT): a curation is due. For the operator: repeat this line in your report, and do not edit $f in this session"
+        || warn "cleanup: the pothole register's $ly layer is over its ceiling ($POTHOLES_SIZE_TEXT): a curation is due. The operator can draft one with /devagent:curate $project --layer $ly. For the operator: repeat this line in your report, and do not edit $f in this session"
     done <<< "$sizes"
   fi
   [ "$failed" -eq 0 ] || warn "cleanup: the pothole register's size could not be checked against its ceiling"

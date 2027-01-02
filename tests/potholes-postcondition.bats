@@ -99,3 +99,13 @@ _file() { printf '%s\n' "$@" > "$T/f.md"; }
   [[ "$output" == *"4: email:"* ]]; [[ "$output" == *"5: word:zzquser:"* ]]; [[ "$output" == *"6: host:"* ]]
   run potholes_seed_sweep "$T/nope.md"; [ "$status" -eq 2 ]
 }
+
+@test "#1360 file_check: a dropped line passes only under the Retired heading" {
+  [ "$POTHOLES_DROPPED_SEP" = ' — dropped by curation: ' ]
+  local line='- [A] r — dropped by curation: too narrow (Issue-1; Issue-9).'
+  _file '# R' '' '## A' '- x (Issue-2).' '' '## Retired (mechanised)' "$line"
+  run potholes_file_check project "$T/f.md"; [ "$status" -eq 0 ]; [ -z "$output" ]
+  _file '# R' '' '## A' "$line"
+  run potholes_file_check project "$T/f.md"; [ "$status" -eq 1 ]
+  [ "$output" = "$T/f.md:4: retired-shaped line outside the Retired section" ]
+}

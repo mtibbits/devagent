@@ -3,7 +3,7 @@
 devAgent is a Claude Code plugin that runs development work through a fixed,
 auditable issue workflow and keeps all of its state on disk — so you can switch
 between issues, or hand one to a fresh session, without losing context. It
-provides **67 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
+provides **69 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
 GitHub, GitLab, and JIRA issue trackers and GitHub and GitLab code forges (JIRA
 is tracker-only; pair it with either forge), and layers capture + issue red-team,
 revision, WBS, and status-report subsystems on top of the core loop.
@@ -207,6 +207,8 @@ All commands live under the `/devagent:` namespace.
 | `portfolio` | Write one portfolio JSON document over every configured project's WBS, with a parse report, or list every project's ready leaves with `--ready` (read-only) |
 | `milestones` | Print each issue's dated milestones (opened, MRs, steps, parks, closed) and spans from the tracker, linked MRs and checklists (read-only) |
 | `actuals` | Build the per-issue actuals document (tokens, time, sessions and dated milestones per issue) that the portfolio reads |
+| `curate` | Draft a smaller version of one private pothole layer (merge, shorten, drop) for the operator to approve; operator-only, and it changes no layer |
+| `curate-apply` | Apply a checked curation draft, less the proposals struck with `--strike`, and commit the layer; operator-only |
 
 ### Checklist primitives
 Low-level building blocks the workflow commands use; you rarely call them
@@ -222,7 +224,7 @@ which prints one issue's tree, branch, baseline and pending review comments
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
-> section, are the full set of 67 slash commands (64 commands + 3 user-invocable
+> section, are the full set of 69 slash commands (66 commands + 3 user-invocable
 > skills — `next`, `capture`, `ship`; #452).
 
 ## The pothole matcher
@@ -1119,9 +1121,16 @@ scripts/install-git-hooks.sh   # sets core.hooksPath -> .githooks
 
 `.githooks/pre-push` runs the same SC2314 check locally before every push
 (SC2314-specific, like the CI gate — it ignores the other findings the gate
-tolerates). It is **opt-in**: a fresh clone runs no hooks until you run the
-installer. Requires `shellcheck >= 0.9.0`; it fails loudly (never silently
-passes) if shellcheck is missing or too old.
+tolerates). It checks the `tests/*.bats` files changed by the commits being
+pushed, as committed, for every ref in the push, so a push that changes no bats
+file checks none. When it cannot tell what a push changes (the remote's commit
+is not in your clone, say), it checks every bats file. Run by hand with no
+arguments, `.githooks/pre-push` checks every bats file in the working tree. A
+wrapper that calls the hook must forward git's stdin to it, or the hook sees a
+push of nothing and checks nothing. It is **opt-in**: a fresh clone runs no
+hooks until you run the installer. Requires `shellcheck >= 0.9.0`; on every
+push, whatever it changes, the hook fails loudly (never silently passes) if
+shellcheck is missing or too old.
 
 `/devagent:ship` pushes from the issue's tree: its worktree when one is
 recorded, else `source_dir`. So for a worktree issue, or a `source_dir` with the
@@ -1148,7 +1157,9 @@ commands act on the issue branch.
 - Disable: `git config --unset core.hooksPath`
 
 CI (`.github/workflows/shellcheck.yml`) remains the authoritative, enforcing
-gate; the hook is a faster local mirror, not a replacement.
+gate: it reads every `tests/*.bats` file on every pull request, so it also
+catches a finding in a file the push did not touch. The hook is a faster local
+mirror, not a replacement.
 
 ## Versioning & releases
 

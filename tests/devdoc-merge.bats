@@ -1129,6 +1129,19 @@ PB='<!-- register -->\n\n# Pothole register\n\n## A\n- a1 (Issue-1).\n- a2 (Issu
   cmp "$D/want" "$D/out"
 }
 
+@test "#1360 potholes: a curation's drop here and an add there merge" {
+  local b='# R\n\n## A\n- X (Issue-1).\n- W (Issue-2).\n\n## Retired (mechanised)\n'
+  local drop='# R\n\n## A\n- W (Issue-2).\n\n## Retired (mechanised)\n- [A] X — dropped by curation: too narrow (Issue-1).\n'
+  local add='# R\n\n## A\n- X (Issue-1).\n- W (Issue-2).\n- N (Issue-3).\n\n## Retired (mechanised)\n'
+  printf '%b' '# R\n\n## A\n- W (Issue-2).\n- N (Issue-3).\n\n## Retired (mechanised)\n- [A] X — dropped by curation: too narrow (Issue-1).\n' > "$D/want"
+  _p "$b" "$drop" "$add"
+  _is "$rc:$out" "0:"
+  cmp "$D/want" "$D/out"
+  _p "$b" "$add" "$drop"
+  _is "$rc:$out" "0:"
+  cmp "$D/want" "$D/out"
+}
+
 @test "#1365 potholes: ambiguous amendment match refuses" {
   local h='# R\n\n## A\n'
   # Two new lines both cite a superset of the base entry's tokens.

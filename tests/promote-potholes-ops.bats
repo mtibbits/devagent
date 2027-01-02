@@ -616,6 +616,57 @@ HOOK
     run bash "$PP" "$TEST_PROJECT" --list-pending; [[ "$output" == *"(1 ops)"* ]]
 }
 
+# --- #1360: dropped lessons, which a curation writes under the Retired heading ----------
+
+DROPPED_LINE='- [Project-only heading] q — dropped by curation: too narrow (Issue-12; Issue-1).'
+seed_dropped_line() {
+    printf '%s\n' '' '## Retired (mechanised)' "$DROPPED_LINE" >> "$PROJ_REG"
+    devdoc_commit dropped
+}
+
+@test "#1360: --amend and --retire refuse a dropped lesson" {
+    seed_project_layer
+    seed_dropped_line
+    run bash "$PP" "$TEST_PROJECT" "$ID" --amend --layer project "$DROPPED_LINE" '- q again (Issue-12; Issue-1).'
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"--amend: <old-line> not found outside '## Retired (mechanised)' in the project layer $PROJ_REG: $DROPPED_LINE"* ]]
+    run bash "$PP" "$TEST_PROJECT" "$ID" --retire --layer project "$DROPPED_LINE" m
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"--retire: <old-line> not found outside '## Retired (mechanised)' in the project layer $PROJ_REG: $DROPPED_LINE"* ]]
+    [ ! -e "$ID/potholes-promotion.md" ]
+}
+
+@test "#1360: --add refuses the section that holds dropped lessons" {
+    seed_project_layer
+    seed_dropped_line
+    run bash "$PP" "$TEST_PROJECT" "$ID" --add --layer project "Retired (mechanised)" "- x (Issue-1)."
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"--add: '## Retired (mechanised)' is not a legal target — only --retire and a curation write it"* ]]
+    [ ! -e "$ID/potholes-promotion.md" ]
+}
+
+@test "#1360: --check finds a dropped lesson's citation" {
+    seed_project_layer
+    printf '%s\n' "$LL register: 1 staged; retired: 0, amended: 0" >> "$ID/checklist.md"
+    run bash "$PP" "$TEST_PROJECT" "$ID" --check; [ "$status" -eq 1 ]
+    seed_dropped_line
+    run bash "$PP" "$TEST_PROJECT" "$ID" --check; [ "$status" -eq 0 ]
+}
+
+@test "#1360: a drain applies an add and an amend beside a dropped line" {
+    seed_project_layer
+    seed_dropped_line
+    bash "$PP" "$TEST_PROJECT" "$ID" --add --layer project "Project-only heading" "- new (Issue-1)."
+    bash "$PP" "$TEST_PROJECT" "$ID" --amend --layer project "- p (Issue-10)." "- p, sharper (Issue-10; Issue-1)."
+    local n; n="$(git -C "$DEVDOC_REPO" rev-list --count HEAD)"
+    run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$DEVDOC_REPO" rev-list --count HEAD)" -eq $((n + 1)) ]
+    grep -qxF -- '- new (Issue-1).' "$PROJ_REG"
+    grep -qxF -- '- p, sharper (Issue-10; Issue-1).' "$PROJ_REG"
+    [ "$(tail -1 "$PROJ_REG")" = "$DROPPED_LINE" ]
+}
+
 # --- docs -----------------------------------------------------------------------------
 
 @test "--apply DEFERs (rc 3) when the target layer file ALREADY violates the register contract (a CRLF bullet) — #613: the file contract covers the whole temp copy, line quoted, nothing written" {

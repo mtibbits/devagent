@@ -41,3 +41,25 @@ teardown() { devagent_test_teardown; }
     [ "$status" -eq 0 ]
     [ "$output" = 'no change between HEAD and the working tree' ]
 }
+
+@test "#1360 a curation is drafted, applied and followed by a drain" {
+    seed_project_layer '- one: a lesson in many more words than it needs (Issue-12).' '- two: an old lesson (Issue-13).'
+    cur="$DEVAGENT_ROOT/scripts/curate-potholes.sh"
+    run bash "$cur" start "$TEST_PROJECT" --layer project --triggers 3
+    [ "$status" -eq 0 ]
+    id="$(sed -n 's/^draft: //p' <<< "$output")"; dir="$DEVDOC_DIR/PotholeCurations/$id"
+    eid() { sed -n "s/^\[\(E[0-9.]*\)\] - $1: .*/\1/p" "$dir/entries-01.md"; }
+    printf '%s\n' '## 1 shorten' "entry: $(eid one)" 'new: - one: a lesson (Issue-12).' 'reason: shorter' \
+        '## 2 drop' "entry: $(eid two)" 'reason: the tool is gone' > "$dir/proposals.md"
+    run bash "$cur" check "$TEST_PROJECT" "$id"
+    [ "$status" -eq 0 ]
+    bash "$PP" "$TEST_PROJECT" "$ID" --add --layer project "Docs / edit-neighborhood hygiene" "- a neutral line (Issue-1)."
+    run bash "$cur" apply "$TEST_PROJECT" "$id" "$(cut -c1-12 "$dir/checked")"
+    [ "$status" -eq 0 ]
+    grep -qxF -- '- one: a lesson (Issue-12).' "$PROJ_REG"
+    grep -q '^- \[Docs / edit-neighborhood hygiene\] two: an old lesson .* dropped by curation: the tool is gone (Issue-13)\.$' "$PROJ_REG"
+    [ -z "$(git -C "$DEVDOC_REPO" status --porcelain -- testproj/templates testproj/PotholeCurations)" ]
+    run bash "$PP" "$TEST_PROJECT" "$ID" --apply
+    [ "$status" -eq 0 ]
+    grep -qxF -- '- a neutral line (Issue-1).' "$PROJ_REG"
+}
