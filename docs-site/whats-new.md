@@ -256,4 +256,4 @@ These are directions, not promises.
   step, and a re-check before ship that repeats only the verifications that
   failed.
 
-Roadmap last checked against the open epics on 2026-12-24.
+Roadmap last checked against the open epics on 2027-01-02.

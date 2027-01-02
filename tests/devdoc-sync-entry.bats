@@ -595,5 +595,7 @@ _doc_has() {   # _doc_has <home> <text> <ERE>… — every ERE matches <text>
     # The return channel's reasons, and the changelog entry.
     cmt="$(awk '/^# devdoc_sync <devdoc_dir>/{f=1} f && /^devdoc_sync\(\)/{exit} f' "$R0/scripts/lib/devdoc-repo.sh" | _flat_doc)"
     _doc_has 'devdoc_sync comment' "$cmt" 'devdoc_sync_reason .*entry-merge'
-    grep -qE '^- \*\*Changed: .*\(#1365\)\.\*\*' "$R0/changelog.d/1365.md"
+    # The entry moves into CHANGELOG.md at a release (#1127): read it through the helper.
+    . "$R0/tests/lib/changelog-text.bash"
+    [ "$(changelog_text "$R0" | grep -cE '^- \*\*Changed: .*\(#1365\)\.\*\*')" -eq 1 ]
 }

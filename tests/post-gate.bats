@@ -1203,7 +1203,9 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
     'written before this change needs a fresh `/devagent:redissue`'
     'an issue published from there later was never checked at filing'
   )
-  for f in "$PLUGIN_ROOT/README.md" "$PLUGIN_ROOT/changelog.d/968.md"; do
+  # The entry moves into CHANGELOG.md at a release (#1127): read it through the helper.
+  changelog_text "$PLUGIN_ROOT" > "$BATS_TEST_TMPDIR/changelog.md"
+  for f in "$PLUGIN_ROOT/README.md" "$BATS_TEST_TMPDIR/changelog.md"; do
     flat="$(_flat < "$f")"
     for t in "${claims[@]}"; do
       _has "$t" <<<"$flat" || { echo "in $f" >&2; false; }

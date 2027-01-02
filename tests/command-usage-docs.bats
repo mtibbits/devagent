@@ -975,9 +975,11 @@ _refute_words() {
     '#1374 for an edit'
     'acted on \(#1374\)'
   )
+  # An entry moves into CHANGELOG.md at a release (#1127): read both through the helper.
+  changelog_text "$REPO" > "$BATS_TEST_TMPDIR/changelog.md"
   for f in "$REPO/skills/next/references/tracker-posts.md" "$REPO/skills/next/SKILL.md" \
            "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" "$REPO/README.md" "$REPO/docs/requirements.md" \
-           "$REPO"/changelog.d/*.md "$REPO/scripts/post.sh" "$REPO/scripts/answer-for-step.sh"; do
+           "$BATS_TEST_TMPDIR/changelog.md" "$REPO/scripts/post.sh" "$REPO/scripts/answer-for-step.sh"; do
     _refute_words "$f" "${gone[@]}"
   done
   # control: each phrase is seen, wrapped too
