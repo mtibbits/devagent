@@ -1,18 +1,37 @@
 #!/usr/bin/env bash
 # .githooks/pre-push — opt-in local mirror of the CI SC2314 bats gate (#250).
 #
-# Runs the same SC2314 ("In bats, '!' does not cause a test failure") check that
+# Runs the SC2314 ("In bats, '!' does not cause a test failure") check that
 # .github/workflows/shellcheck.yml enforces, BEFORE a push, so a vacuous `! cmd`
 # bats assertion is caught in the dev loop instead of after a push/CI/force-push
-# cycle. CI remains the authoritative, enforcing gate — this is a faster mirror.
+# cycle. CI remains the authoritative, enforcing gate: it reads every tests/*.bats
+# file on every pull request. This is a faster mirror.
+#
+# What a push checks (#1367): the tests/*.bats files changed by the commits being
+# pushed, read as committed, for every ref in the push. A push that changes no bats
+# file checks none. When the hook cannot work out what a ref changes (the remote's
+# commit is not in this clone, or a git command fails), it checks every tests/*.bats
+# file of the pushed commit; when it cannot read the pushed commit, or shellcheck
+# cannot open a file taken from it, every tests/*.bats file in the working tree.
+# A bare `!` the remote already has is not reported again, even when a merge that
+# keeps an older copy of a file brings it back to a branch.
+#
+# Run by hand with NO arguments, it checks every tests/*.bats file in the working
+# tree. Git passes two arguments and, on stdin, one line for each ref; a wrapper
+# that calls this hook with git's arguments must forward git's stdin too, or the
+# hook sees a push of nothing and checks nothing.
 #
 # Enable with:  scripts/install-git-hooks.sh   (sets core.hooksPath -> .githooks)
 # Bypass once with:  git push --no-verify   (manual pushes only, not /devagent:ship)
 #
 # Deliberately SC2314-SPECIFIC, not a blanket shellcheck: tests/*.bats has known
-# non-SC2314 findings that the CI gate tolerates. Verdict matches CI in both
-# directions for this dimension.
+# non-SC2314 findings that the CI gate tolerates. For the files it checks, the
+# verdict matches CI in both directions for this dimension.
 set -euo pipefail
+
+# Git reads these from the environment, and `git --literal-pathspecs push` (which Magit
+# runs) sets the first: the pathspecs below would match no file, and nothing be checked.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$repo_root"
@@ -20,7 +39,10 @@ cd "$repo_root"
 # Non-recursive, mirrors the CI gate's `tests/*.bats` glob.
 shopt -s nullglob
 bats_files=(tests/*.bats)
-if [ "${#bats_files[@]}" -eq 0 ]; then
+
+# Run by hand with no bats file in the tree, there is nothing to check. A push does
+# not take this exit: a pushed ref can hold bats files that this tree lacks.
+if [ "$#" -eq 0 ] && [ "${#bats_files[@]}" -eq 0 ]; then
   exit 0
 fi
 
@@ -30,24 +52,136 @@ if ! command -v shellcheck >/dev/null 2>&1; then
   exit 1
 fi
 
-selftest="$(mktemp --suffix=.bats)"
-out="$(mktemp)"
-trap 'rm -f "$selftest" "$out"' EXIT
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+tmp="$(cd "$tmp" >/dev/null && pwd)"   # TMPDIR can be relative; lint_ref changes directory
+selftest="$tmp/selftest.bats"
+out="$tmp/out"
 
 # Self-test: a pre-0.9.0 shellcheck does not emit SC2314, which would make the
 # gate vacuous (silently pass). Refuse rather than pass blind. (Capture to a file
 # then grep — never `shellcheck | grep`: shellcheck exits non-zero on any finding,
-# which a pipe under `set -o pipefail` would misreport.)
+# which a pipe under `set -o pipefail` would misreport.) The self-test has its own
+# output file: its deliberate finding must never reach $out.
 printf '#!/usr/bin/env bats\n@test t { ! grep -q x /dev/null; }\n' > "$selftest"
-shellcheck -f gcc -x "$selftest" > "$out" 2>/dev/null || true
-if ! grep -q SC2314 "$out"; then
+shellcheck -f gcc -x "$selftest" > "$tmp/selftest.out" 2>/dev/null || true
+if ! grep -q SC2314 "$tmp/selftest.out"; then
   echo "pre-push: this shellcheck does not emit SC2314 (need >= 0.9.0); the gate" >&2
   echo "pre-push: would be vacuous — refusing to pass silently. Upgrade shellcheck." >&2
   exit 1
 fi
 
-# The gate itself.
-shellcheck -f gcc -x "${bats_files[@]}" > "$out" 2>/dev/null || true
+: > "$out"
+linted=0             # 1 once at least one file has been passed to shellcheck
+declare -A seen=()   # "<blob id> <path>" pairs already linted in this push
+
+# lint <file>...: append the findings for the files to $out. Returns 1 when shellcheck
+# could not process every file: it exits 0 or 1 after a complete check, else above 1.
+lint() {
+  local rc=0
+  shellcheck -f gcc -x "$@" >> "$out" 2>/dev/null || rc=$?
+  [ "$rc" -le 1 ]
+}
+
+# lint_ref <local sha> <remote sha> <remote> <work dir>
+#
+# Lints the tests/*.bats files changed by the commits being pushed to one ref, as
+# they are at the pushed commit. <work dir> is new for each ref. Returns 0 when the
+# ref was checked or had nothing to check, and 1 when the pushed commit, or a file
+# taken from it, could not be read: the caller then checks the working tree.
+#
+# It is called as `lint_ref ... || whole=1`, which turns errexit OFF in here, so
+# every command that matters checks its own status. Git's output goes to files, not
+# through pipes or process substitution, where a failing git would read as "no file".
+lint_ref() {
+  local sha="$1" rsha="$2" remote="$3" dir="$4"
+  local idx="$dir/index" tip base="" all=0 blob path key
+  local -a files=() keys=()
+  local -A touched=()
+
+  mkdir -p "$dir/files" || return 1
+  tip="$(git rev-parse -q --verify "$sha^{commit}")" || return 1
+
+  # The files touched by the commits the remote does not have: those reachable
+  # from neither the remote's commit for this ref nor the remote's tracking refs.
+  # A new ref (a remote sha of all zeros) has no remote commit. When the touched
+  # files cannot be worked out, every file present is checked (all=1).
+  if [[ "$rsha" == *[!0]* ]] && ! base="$(git rev-parse -q --verify "$rsha^{commit}")"; then
+    all=1                       # the remote's commit is not in this clone
+  elif git rev-list "$tip" --not ${base:+"$base"} "--remotes=$remote" > "$dir/commits" \
+    && git diff-tree --stdin -r -c --root --no-commit-id --name-only -z \
+      -- ':(glob)tests/*.bats' < "$dir/commits" > "$dir/touched"; then
+    while IFS= read -r -d '' path; do
+      touched["$path"]=1
+    done < "$dir/touched"
+    [ "${#touched[@]}" -gt 0 ] || return 0
+  else
+    all=1
+  fi
+
+  # The bats files present at the pushed commit, with their blob ids, through a
+  # temporary index: the real index and the working tree are not touched. Each
+  # record is `<mode> <blob id> <stage><TAB><path>`.
+  GIT_INDEX_FILE="$idx" git read-tree "$tip" || return 1
+  GIT_INDEX_FILE="$idx" git ls-files -s -z -- ':(glob)tests/*.bats' > "$dir/present" || return 1
+  while IFS=$' \t' read -r -d '' _ blob _ path; do
+    if [ "$all" -eq 0 ] && [ -z "${touched[$path]:-}" ]; then
+      continue
+    fi
+    key="$blob $path"
+    if [ -n "${seen[$key]:-}" ]; then
+      continue                  # this content at this path was linted for an earlier ref
+    fi
+    files+=("$path")
+    keys+=("$key")
+  done < "$dir/present"
+  [ "${#files[@]}" -gt 0 ] || return 0
+
+  printf '%s\0' "${files[@]}" > "$dir/list"
+  GIT_INDEX_FILE="$idx" git checkout-index -z --stdin --prefix="$dir/files/" \
+    < "$dir/list" || return 1
+  # A subshell, so the hook's own directory never changes; findings read
+  # tests/<name>.bats:<line>, as they do for the working tree.
+  ( cd "$dir/files" && lint "${files[@]}" ) || return 1
+  for key in "${keys[@]}"; do
+    seen["$key"]=1              # only after the lint has run on it
+  done
+  linted=1
+  return 0
+}
+
+whole=0
+if [ "$#" -eq 0 ]; then
+  whole=1                       # run by hand: the whole working tree
+else
+  # A push. Each stdin line is `<local ref> <local sha> <remote ref> <remote sha>`;
+  # it is matched from the right, because a local ref such as `:/fix bug` holds
+  # spaces. A line that does not match is one the hook cannot read.
+  remote="$1"
+  line_re=' ([0-9a-f]+) [^ ]+ ([0-9a-f]+)$'
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [[ "$line" =~ $line_re ]]; then
+      lsha="${BASH_REMATCH[1]}"
+      rsha="${BASH_REMATCH[2]}"
+      if [[ "$lsha" != *[!0]* ]]; then
+        continue                # a deleted ref pushes no commit
+      fi
+      # stdin from /dev/null: nothing in lint_ref may eat the remaining lines.
+      lint_ref "$lsha" "$rsha" "$remote" "$tmp/ref$n" < /dev/null || whole=1
+    else
+      whole=1
+    fi
+  done
+fi
+# On a push, something could not be read: check the working tree too, as the hook
+# did before it read the push. Once, after every line has had its turn.
+if [ "$whole" -eq 1 ] && [ "${#bats_files[@]}" -gt 0 ]; then
+  lint "${bats_files[@]}" || true
+  linted=1
+fi
+
 if grep -q SC2314 "$out"; then
   echo "pre-push: SC2314 — vacuous bats '!' assertion(s) found in tests/*.bats." >&2
   echo "pre-push: a bare '! cmd' never fails a bats test. Use one of:" >&2
@@ -56,5 +190,7 @@ if grep -q SC2314 "$out"; then
   exit 1
 fi
 
-echo "pre-push: ✓ no SC2314 in tests/*.bats" >&2
+if [ "$linted" -eq 1 ]; then
+  echo "pre-push: ✓ no SC2314 in tests/*.bats" >&2
+fi
 exit 0
