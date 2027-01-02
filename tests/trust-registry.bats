@@ -105,7 +105,7 @@ _codes_contiguous() {
   [ "$output" = "" ]
 }
 
-# #962: exit 8 is #719's reserved `held`; nothing #962 adds may emit it.
+# #962: exit 8 is #719's `held` (the claim at pull); nothing #962 adds may emit it.
 @test "registry: no script of #962 exits 8" {
   local f n=0
   for f in scripts/hold.sh scripts/park.sh scripts/next.sh scripts/lib/question-actions.sh; do
@@ -136,7 +136,7 @@ _codes_contiguous() {
   [ "$stderr" = "bash: trust: WARNING: a user-level policy at /home/u/.config/devagent/trust is ignored: a system policy exists" ]
 }
 
-@test "registry: every refusal id has a detail and only the three -unavailable ids are try-laters" {
+@test "registry: every refusal id has a detail and only the five try-later ids exit 10" {
   # shellcheck source=/dev/null
   source "$REFUSALS"
   local id want
@@ -145,13 +145,14 @@ _codes_contiguous() {
             scope-unkeyable yes-refused user-ignored quarantine-unmapped \
             quarantine-label-missing events-unsupported events-unavailable disk-backend \
             local-backend fields-unsupported raw-body state-exists-unsupported \
-            state-exists-unavailable links-under-policy; do
+            state-exists-unavailable links-under-policy claim-unmapped claim-label-missing \
+            claim-write-failed claim-unconfirmed claim-stage-label; do
     [ -n "${TRUST_REFUSAL_DETAIL[$id]:-}" ] || { echo "no detail for $id" >&2; false; }
   done
-  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 25 ]
+  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 30 ]
   for id in "${!TRUST_REFUSAL_DETAIL[@]}"; do
     want=9
-    case "$id" in whoami-unavailable|events-unavailable|state-exists-unavailable) want=10 ;; esac
+    case "$id" in whoami-unavailable|events-unavailable|state-exists-unavailable|claim-write-failed|claim-unconfirmed) want=10 ;; esac
     [ "$(trust_refusal_code "$id")" = "$want" ] || { echo "$id code" >&2; false; }
   done
 }
@@ -178,6 +179,34 @@ _codes_contiguous() {
   [ "$rows" = "6|quarantined-by-pull|quarantined by this pull|#714
 7|pull-quarantined|pull refused: quarantined and not released|#714
 11|quarantine-refused|refused on quarantine: the issue the command acts on, the active issue it would set aside, or, with no active issue, the one a finished cleanup left in issue_dir (from pull, always the active issue)|#714, #1280, #1277" ] || { echo "$rows" >&2; false; }
+}
+
+# #719: row 8 is emitted, and its exact text is the decision.
+@test "registry: exit 8 is live on both sides (#719)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local row="8|held|held elsewhere: another worker's claim, a claim label no worker holds, a later stage, closed, assigned to another worker, or claims with no known order|#719"
+  [ "$(trust_exit_table | _exit_rows | grep '^8|')" = "$row" ]
+  [ "$(_exit_rows < "$PLUGIN_ROOT/commands/pull.md" | grep '^8|')" = "$row" ]
+  [ "$(_action 8)" = '- `8` → skip the ticket; it is held elsewhere. Do not remove or override the claim.' ]
+}
+
+@test "registry: claim_message prints each variant byte for byte (#719)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local key=github:github.com/acme/widgets#9 v first
+  while IFS='|' read -r v first; do
+    [ "$(claim_message "$v" "$key" github:1003)" = "CLAIMED ELSEWHERE: $key $first
+Do not remove or override another worker's claim. Pick another ticket.
+A stale claim is released by a person on the tracker." ] || { echo "$v: $(claim_message "$v" "$key" github:1003)" >&2; false; }
+  done <<'ROWS'
+held|is held by github:1003.
+ambiguous|has same-second claims with no known order.
+unowned|carries the claim label, but no worker this policy lists holds it.
+closed|is closed.
+later|is in a later stage.
+assigned|is assigned to another worker, github:1003.
+ROWS
 }
 
 # _action <code>: that code's one consumer-action line in pull.md.
@@ -315,6 +344,6 @@ _writes_code() { grep -rEn "\b(exit|return) +($1)\b" "$2"; }
   [[ "$nine" == *'`the <backend> backend has no state-exists verb`'* ]] || { echo "9: $nine" >&2; return 1; }
   [[ "$(_trust_detail state-exists-unsupported '<backend>' 78)" == 'the <backend> backend has no state-exists verb'* ]]
   [[ "$ten" == *'the message says `(exit parse)`'* ]] || { echo "10: $ten" >&2; return 1; }
-  [[ "$ten" == *'`state-exists for the quarantine label`'* ]] || { echo "10: $ten" >&2; return 1; }
-  [[ "$(_trust_detail state-exists-unavailable l r 1)" == 'state-exists for the quarantine label'* ]]
+  [[ "$ten" == *'`state-exists for the trust policy label`'* ]] || { echo "10: $ten" >&2; return 1; }
+  [[ "$(_trust_detail state-exists-unavailable l r 1)" == 'state-exists for the trust policy label'* ]]
 }

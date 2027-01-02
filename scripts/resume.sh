@@ -81,6 +81,7 @@ quarantine_guard "resume" "$project" "$IRES_ID"
       || warn "$issue: no per-issue context recorded (legacy park or fresh issue) — reads start from defaults; run /devagent:branch if a branch existed"
     state_remove_parked "$project" "$issue"
     state_remove_displaced "$project" "$issue"   # #415: it is active now — no stale marker
+    state_remove_released "$project" "$issue"    # #719: likewise
     local wt_pin note_pin=""
     wt_pin="$(state_issue_get "$project" "$issue" worktree_path 2>/dev/null || true)"
     if [[ -n "$wt_pin" ]] \
@@ -100,6 +101,7 @@ quarantine_guard "resume" "$project" "$IRES_ID"
     # snapshot; leave live state untouched.
     state_remove_parked "$project" "$issue"
     state_remove_displaced "$project" "$issue"   # #415: it is active now — no stale marker
+    state_remove_released "$project" "$issue"    # #719: likewise
     state_unset "$project" "context.${issue}"
     info "resumed $issue (already active; context unchanged)"
     return 0
@@ -124,6 +126,7 @@ quarantine_guard "resume" "$project" "$IRES_ID"
   # issue's keys, laundered by the table-miss fallback under a concurrent
   # reader, or persisted by a crash).
   state_resume_promote_restore "$project" "$issue" "$issue_dir"
+  state_remove_released "$project" "$issue"   # #719: this resume finished the release
 
   # #248: liveness-check the restored worktree_path. A git worktree removed
   # out-of-band (git worktree prune, rm -rf, disk cleanup, worktree-root

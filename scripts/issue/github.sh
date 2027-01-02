@@ -229,10 +229,9 @@ _gh_label_exists() {
 cmd_transition() {
   transition_args github.sh "$@" || return
   local repo="$TA_REPO" num="$TA_NUM" stage="$TA_STAGE" project="$TA_PROJECT"
-  if [ "$stage" = quarantine ]; then
-    _gh_transition_quarantine "$repo" "$num"
-    return
-  fi
+  case "$stage" in
+    quarantine|claim) _gh_transition_policy "$repo" "$num" "$stage"; return ;;
+  esac
   # #1046: every stage's map fields in one start, cleared before it returns
   stage_map_prime github "$project"
   local rc
@@ -302,29 +301,31 @@ _gh_add_label() {
   _gh_json "${args[@]}" >/dev/null || return 1
 }
 
-# _gh_transition_quarantine <repo> <num> (#714): add the trust policy's
-# quarantine label and nothing else — no stage label is removed, the claim is
-# untouched. The name comes from the policy alone: never an env override or
-# config, so a session cannot point the write at another label. Exit 2 with no
-# policy or no quarantine key; a policy that will not load is 1 (this verb's
+# _gh_transition_policy <repo> <num> <quarantine|claim> (#714, #719): add the
+# trust policy's label of that stage and nothing else — no stage label is
+# removed, and neither write touches the other's label. The name comes from
+# the policy alone: never an env override or config, so a session cannot point
+# the write at another label. GitHub records no second `labeled` event for a
+# label the issue carries, so a carried one is not sent; a claimer reads the
+# holder back from `events`. Exit 2 with no policy or no such key; a policy that will not load is 1 (this verb's
 # set stays 0/2/4/1 — the entry point reports 9 itself); 4 the label is not on
 # the repo; 0 written or already there.
-_gh_transition_quarantine() {
-  local repo="$1" num="$2" label json
+_gh_transition_policy() {
+  local repo="$1" num="$2" stage="$3" label json
   # shellcheck source=../lib/trust.sh
   declare -F trust_locate_host >/dev/null || source "${SCRIPT_DIR}/../lib/trust.sh"
-  trust_locate_host || { echo "github.sh: transition quarantine: trust policy location: $TRUST_DEFECT" >&2; return 1; }
+  trust_locate_host || { echo "github.sh: transition $stage: trust policy location: $TRUST_DEFECT" >&2; return 1; }
   if [ "$TRUST_HOST" = 1 ]; then
-    _trust_load_try || { echo "github.sh: transition quarantine: policy $TRUST_DIR: $TRUST_LOAD_ERR" >&2; return 1; }
+    _trust_load_try || { echo "github.sh: transition $stage: policy $TRUST_DIR: $TRUST_LOAD_ERR" >&2; return 1; }
     _need jq
-    label="$(trust_quarantine_label)" || return 1
+    label="$(trust_label "$stage")" || return 1
   fi
   if [ -z "${label:-}" ]; then
-    echo "github.sh: transition quarantine needs a trust policy with a quarantine label" >&2
+    echo "github.sh: transition $stage needs a trust policy with a $stage label" >&2
     return 2
   fi
   if [[ "$label" == *,* ]]; then
-    echo "github.sh: label '$label' (quarantine) contains a comma, which gh splits into two labels; rename it in the trust policy" >&2
+    echo "github.sh: label '$label' ($stage) contains a comma, which gh splits into two labels; rename it in the trust policy" >&2
     return 1
   fi
   _need gh
@@ -332,7 +333,7 @@ _gh_transition_quarantine() {
   if [ -n "$(stage_map_carried github "$(printf '%s' "$json" | jq -r '.labels[]?.name' | tr -d '\r')" "$label")" ]; then
     return 0
   fi
-  _gh_add_label "$repo" "$num" "$label" quarantine "change the trust policy"
+  _gh_add_label "$repo" "$num" "$label" "$stage" "change the trust policy"
 }
 
 # state-exists <repo> <label> (#710, spec §9.1 MAY): 0 the label exists on

@@ -151,6 +151,31 @@ qf_rec() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "${6:-}" >> "$QB_DIR/events.tsv"
 }
 
+# qf_claim_rec <sec> <seq> <actor> <kind> [<detail>]: print one bc_rec line
+# dated <sec> seconds after 10:00:00 (the stub's own claim is dated 10:00:00)
+# (#719). L and U are the claim label's labeled and unlabeled.
+qf_claim_rec() {
+  local kind="$4" detail="${5:-LA_c ${QB_CLAIM:-devagent:claimed}}"
+  case "$kind" in L) kind=labeled ;; U) kind=unlabeled ;; esac
+  printf '2026-11-02T10:00:%02dZ\t%s\t%s\tuser\t%s\t%s\n' "$1" "$2" "$3" "$kind" "$detail"
+}
+
+# qf_jira <approver> <worker>… [-- <policy line>…]: the stub as the JIRA backend
+# and a JIRA-scoped policy of those account ids (#719).
+qf_jira() {
+  local jb="$BATS_TEST_TMPDIR/jira-backend" approver="$1" workers=""
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do workers+="${workers:+, }\"jira:$1\""; shift; done
+  [ $# -eq 0 ] || shift
+  mkdir -p "$jb"
+  cp "$PLUGIN_ROOT/tests/fixtures/quarantine-backend/github.sh" "$jb/jira.sh"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$jb"
+  trust_fixture_policy "$HOME/.config/devagent/trust" \
+    'scopes = ["jira:corp.atlassian.net/PROJ"]' "worker_identities = [$workers]" \
+    "trusted_approvers = [\"jira:$approver\"]" "quarantine = \"$QF_LABEL\"" \
+    'trackers = { jira = { base_url = "https://corp.atlassian.net" } }' "$@"
+}
+
 # qf_crec <id> <author> <created> <last-edited|""> <body> [<atype>]: append one
 # bc_crec line (id, author, atype, created, last-edited, body) to the stub's
 # comment-records, TSV-escaped as jq's @tsv does; atype defaults to user (#953).
@@ -186,6 +211,28 @@ qf_crecs_probe() {
     # shellcheck disable=SC2016
     printf 'staging_render() { cp "$STAGE_DIR/crecs.jsonl" %q 2>/dev/null || true; _qf_staging_render_orig "$@"; }\n' "$1"
   } >> "$QF_P2/scripts/lib/staging.sh"
+}
+
+# qf_as_worker <id> <command…>: run the command as a second worker (#719): its
+# own HOME (a copy of this test's policy), DA_HOME and devdoc under
+# $BATS_TEST_TMPDIR/w<id>, kept between calls, over the same stub state
+# (QB_DIR), with QB_WHOAMI=<id>. The policy must list both ids (QF_WORKERS).
+qf_as_worker() {
+  local id="$1" w="$BATS_TEST_TMPDIR/w$1"
+  shift
+  if [ ! -d "$w" ]; then
+    mkdir -p "$w/home" "$w/da/state" "$w/devDoc"
+    cp -r "$HOME/.config" "$w/home/"
+    sed "s|^devdoc_dir = .*|devdoc_dir = \"$w/devDoc\"|" "$DA_HOME/config.toml" > "$w/da/config.toml"
+  fi
+  env HOME="$w/home" DA_HOME="$w/da" QB_WHOAMI="$id" "$@"
+}
+
+# qf_sleep_stub: a `sleep` first on PATH that logs its argument to
+# $QB_DIR/sleep.calls and returns at once (#719). Call after qf_project.
+qf_sleep_stub() {
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "$QB_DIR/sleep.calls"\n' > "$STUB_BIN/sleep"
+  chmod +x "$STUB_BIN/sleep"
 }
 
 # qf_calls: the stub's call log, verbs only (gh-stub lines keep their argv).

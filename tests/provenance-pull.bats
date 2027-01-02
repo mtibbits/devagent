@@ -202,7 +202,9 @@ _plugin_probe() {
   [ "$(grep -A1 '  pull: trust: policy ' "$DEVDOC/Issue-9/checklist.md" | sed -n 2p | sed 's/^- .*  pull: //')" \
     = "trust: provenance $(_pass "$BASE")" ]
   # The decider reads what the post-fetch read staged: no backend call is its own.
-  [ "$(_seq)" = "whoami state-exists events issue-fields events events comment-records " ]
+  # The second state-exists is the claim label's; the two transitions are the
+  # claim and on_draft_start, and the last events the claim's read-back (#719).
+  [ "$(_seq)" = "whoami state-exists events state-exists issue-fields events events comment-records transition transition events " ]
   _empty_staging
   # Every pull decides: the re-pull prints its record once and logs one more.
   _pull 9
@@ -254,7 +256,7 @@ _plugin_probe() {
   [ "$(_sha "$STATE")" = "$st" ]
   _empty_staging
   [ "$output" = "" ]
-  [ "$(_seq)" = "whoami state-exists events issue-fields events events comment-records transition events " ]
+  [ "$(_seq)" = "whoami state-exists events state-exists issue-fields events events comment-records transition events " ]
   local want
   want="pull.sh: trust: provenance $NO_APPROVAL"$'\n'"$(quarantine_message "$KEY#9")"
   [ "$stderr" = "$want" ] || { diff <(echo "$stderr") <(echo "$want") >&2; return 1; }
@@ -288,7 +290,8 @@ _plugin_probe() {
   _pull 9
   _rc 0
   _printed "$(_pass "$A")"
-  [ "$(cat "$QB_DIR/events.n")" = 2 ]
+  # The third call is the claim's read-back (#719).
+  [ "$(cat "$QB_DIR/events.n")" = 3 ]
 }
 
 @test "pull: a tier label applied after approval quarantines with provenance" {

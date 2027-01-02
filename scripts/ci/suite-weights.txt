@@ -51,6 +51,8 @@
 # on that box (52.9 and 5.5 s), times 0.76, rounded up.
 # Hand-derived (#928): crrf-run.bats and crrf-followup.bats, summed test seconds on that box (83 s and
 # 89 s, a loaded run divided by 1.45), times 0.76.
+# Hand-derived (#719): claim-lib.bats and claim-pull.bats, summed test seconds on that box
+# (21.9 and 113.0 s, one file at a time), times 0.76.
 # Hand-derived (#658): active-scope-guard gained 12 tests and scope-mismatch-regression 2,
 # 90% and 27% of each file's test seconds on the maintainer's box, so 5 and 38 became
 # 10 and 49. The file scope-guard-bench runs six legs where it ran four, 39% more test
@@ -107,6 +109,8 @@ checklist-test-helpers.bats 1
 checklist-unstuck.bats 2
 checklist.bats 4
 cite-hygiene.bats 1
+claim-lib.bats 17
+claim-pull.bats 86
 claims-check.bats 60
 cleanup-concurrency.bats 5
 cleanup.bats 132

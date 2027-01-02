@@ -940,7 +940,7 @@ Partly delivered. A requirement here that is not built yet starts with
   comments, devdoc pushes, local merges) against the ticket's bounds for
   paths, destination, secrets and size before they leave the machine.
   {refines: SR-13}
-- FR-104: (Planned.) devagent claims an issue on the tracker at pull and verifies the
+- FR-104: devagent claims an issue on the tracker at pull and verifies the
   claim, so two workers never both proceed on one ticket. {refines: SR-13}
 - FR-105: With trust on, every entry point refuses when a hardening the
   policy requires is missing, and (planned) devagent records each issue's

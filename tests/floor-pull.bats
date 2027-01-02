@@ -68,7 +68,7 @@ LAST="for the operator: a release by a trusted approver holds until the title, t
   [ "$(sed -n 3p "$DEVDOC/Issue-9/QUARANTINE")" = "reason steering" ]
   [ "$(_sha "$STATE")" = "$st" ]
   _empty_staging
-  [ "$(_seq)" = "whoami state-exists events issue-fields events events comment-records transition events " ]
+  [ "$(_seq)" = "whoami state-exists events state-exists issue-fields events events comment-records transition events " ]
   [ ! -e "$QB_DIR/claude.calls" ]
   [ "$output" = "" ]
   local want

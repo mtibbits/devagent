@@ -127,6 +127,9 @@ _default_cell() {
   grep -qxF 'approver_not_author = true' <<<"$sample"
   trust_fixture_policy "$BATS_TEST_TMPDIR/a" "${TRUST_FIXTURE_MIN[@]}" "$sample"
   [ "$(grep -c '^approval' "$BATS_TEST_TMPDIR/a/policy.toml")" -eq 1 ]
+  # #719: and its own claim label, without which every pull refuses.
+  grep -qxF 'claim = "devagent:claimed"' <<<"$sample"
+  [ "$(grep -c '^claim' "$BATS_TEST_TMPDIR/a/policy.toml")" -eq 1 ]
   run trust_py load "$BATS_TEST_TMPDIR/a"
   [ "$status" -eq 0 ] || { echo "pull.md sample: $output" >&2; return 1; }
   # The six entries the changelog says this queue uses.
@@ -459,7 +462,7 @@ _prov_rules() {
     'apply steering labels before the approval label, not in the same action' \
     'a name that starts `tier:`' 'a second approver is needed' \
     '`single_identity = true` with an empty `required_hardening`' \
-    "never list the claim's status in \`revoking\`" \
+    'never list the status `on_draft_start` moves an issue into in `revoking`' \
     'a floor quarantine included' "the marker carries the floor's token" \
     'prints `off`'
   # The release-exit table: a row for each rule's fail, and every detail it
@@ -564,7 +567,7 @@ _prov_rules() {
   # Who approves under a single identity; the claim.
   _has "spec §8.2 provenance" "$f82" '`single_identity = true` and an empty `required_hardening`' \
     'a worker that `trusted_approvers` also lists' \
-    "the claim's status must not be listed in \`revoking\`" 'a second approver is needed'
+    'the status `on_draft_start` moves an issue into must not be listed in `revoking`' 'a second approver is needed'
   # The mode, and a failed read.
   _has "spec §8.2 provenance" "$f82" 'provenance = "required"' 'provenance = "optional"' \
     '`fallback=reporter`' 'a failed `events` read quarantines in both modes' \
@@ -651,7 +654,7 @@ _prov_rules() {
   # §3.8: one label approval, for one scope, and what the keys drive.
   s38="$(awk '/^### 3.8 Trust policy/ { on = 1 } /^## 4\./ { on = 0 } on' "$SPEC" | _flat)"
   _has "spec §3.8" "$s38" 'a policy that lists a GitHub repo lists no other scope' \
-    'A per-scope form of `approval` is future work' "the status the worker's claim moves an issue into" \
+    'A per-scope form of `approval` is future work' 'the status `on_draft_start` moves an issue into' \
     'gh label list -R <repo> --json id,name'
   # The lookup is stated once there: the paragraph was extended, not repeated.
   [ "$(grep -o 'gh label list' <<<"$s38" | grep -c .)" -eq 1 ]
@@ -820,4 +823,34 @@ _prov_rules() {
     [ "$c" = switch ] || _has "$c" "$text" 'Keep it set for every later command' || return 1
   done
   _has spec "$(_para "$SPEC" 'The snapshot/restore helpers' | _flat)" 'active issue' quarantine quarantine-refused
+}
+
+# ---- #719: the claim at pull ---------------------------------------------------
+
+@test "docs: pull.md's claim message equals claim_message held (#719)" {
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  local want
+  want="$(claim_message held '<key>' '<backend>:<id>')"
+  [ "$(awk '/^```text/ { f = 1; b = ""; next } f && /^```/ { f = 0; if (b ~ /^CLAIMED ELSEWHERE/) { printf "%s", b; exit } } f { b = b $0 "\n" }' \
+    "$PULL_MD")" = "$want" ]
+}
+
+@test "docs: no home calls exit 8 reserved or FR-104 planned (#719)" {
+  local codes fr
+  codes="$(awk '/^\*\*Exit codes\.\*\*/ { on = 1 } on && /^$/ { exit } on' "$SPEC" | _flat)"
+  _has "spec §3.8 exit codes" "$codes" '8 is the claim'
+  _lacks "spec §3.8 exit codes" "$codes" 'reserved'
+  _lacks "pull.md's row and action for 8" "$(grep -E '^(\| 8 \||- `8` →)' "$PULL_MD")" 'reserved'
+  fr="$(awk '/^- FR-104:/ { on = 1; print; next } /^- FR-/ { on = 0 } on' "$PLUGIN_ROOT/docs/requirements.md" | _flat)"
+  _has "FR-104" "$fr" 'claims an issue on the tracker at pull'
+  _lacks "FR-104" "$fr" 'lanned'
+}
+
+@test "docs: spec and pull.md say fork_only does not stop the claim label (#719)" {
+  _has "spec §8.2 claim" "$(_spec_sec '^#### The claim at pull' '^## 9\. ' | _flat)" \
+    '`fork_only` skips only the courtesy' 'CLAIM_VERIFY_READS' '`[claims]`' '`unowned`'
+  _has "pull.md trust section" \
+    "$(awk '/^## Under a trust policy/ { on = 1; next } /^## / { on = 0 } on' "$PULL_MD" | _flat)" \
+    '`fork_only` does not stop the claim label'
 }

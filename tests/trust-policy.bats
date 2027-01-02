@@ -430,9 +430,9 @@ _loads() {
   TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
   [ "$(grep -c approval "$P/policy.toml")" -eq 0 ]
   _defect 'approval must be set ({kind = "label"|"status", id = "<tracker id>"})'
-  # control: the same two lines plus the approval and screen_model lines load.
+  # control: the same two lines plus the approval, screen_model and claim lines load.
   trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
-  [ "$(grep -c . "$P/policy.toml")" -eq 4 ]
+  [ "$(grep -c . "$P/policy.toml")" -eq 5 ]
   _loads
   [ "$(_val approval)" = '{"id":"LA_ready","kind":"label"}' ]
 }
@@ -587,4 +587,36 @@ _gets() {
   trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
   _loads
   [ "$(_val screen_model)" = '"off"' ]
+}
+
+# ---- #719: the claim label ---------------------------------------------------
+
+@test "policy: claim must differ from quarantine, in_progress and later_stages, and hold no comma (#719)" {
+  trust_fixture_policy "$P" 'claim = "Taken"' 'quarantine = "taken"' "${TRUST_FIXTURE_MIN[@]}"
+  _defect "claim 'Taken' is also the quarantine label"
+  trust_fixture_policy "$P" 'claim = "taken"' 'in_progress = "Taken"' "${TRUST_FIXTURE_MIN[@]}"
+  _defect "claim 'taken' is also in_progress"
+  trust_fixture_policy "$P" 'claim = "taken"' 'later_stages = ["In Review", "TAKEN"]' "${TRUST_FIXTURE_MIN[@]}"
+  _defect "claim 'taken' is also in later_stages"
+  trust_fixture_policy "$P" 'claim = "a,b"' "${TRUST_FIXTURE_MIN[@]}"
+  _defect "claim 'a,b' contains a comma, which gh splits into two labels"
+  # The fold is ASCII's: U+212A (KELVIN SIGN) is not `k`, as on the jq side.
+  trust_fixture_policy "$P" 'claim = "mark"' $'quarantine = "mar\u212a"' 'in_progress = "doing"' \
+    'later_stages = ["In Review"]' "${TRUST_FIXTURE_MIN[@]}"
+  _loads
+}
+
+@test "policy: trust_claim_label reads the loaded value, and nothing when absent (#719)" {
+  local libs='for l in paths io config state active trust; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done; trust_locate_host; trust_load'
+  trust_fixture_home
+  setup_tmp_devagent_home
+  trust_fixture_policy "$HOME/.config/devagent/trust" "${TRUST_FIXTURE_MIN[@]}"
+  run bash -c "$libs; trust_claim_label"
+  [ "$status" -eq 0 ]
+  [ "$output" = devagent:claimed ]
+  TRUST_FIXTURE_NO_CLAIM=1 trust_fixture_policy "$HOME/.config/devagent/trust"
+  run bash -c "$libs; trust_claim_label"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  teardown_tmp_devagent_home
 }

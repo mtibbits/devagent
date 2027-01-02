@@ -23,9 +23,9 @@ trust_exit_table() {
 |---|---|---|---|
 | 6 | `quarantined-by-pull` | quarantined by this pull | #714 |
 | 7 | `pull-quarantined` | pull refused: quarantined and not released | #714 |
-| 8 | `held` | held elsewhere — reserved until #719 | #719 |
+| 8 | `held` | held elsewhere: another worker's claim, a claim label no worker holds, a later stage, closed, assigned to another worker, or claims with no known order | #719 |
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
-| 10 | `try-later` | a check could not run (`whoami`, `events` or `state-exists` could-not-run), or an in-work release step failed after the promote | #713, #953 |
+| 10 | `try-later` | a check could not run (`whoami`, `events` or `state-exists` could-not-run), the claim write failed or its read-back is missing, or an in-work release step failed after the promote | #713, #953, #719 |
 | 11 | `quarantine-refused` | refused on quarantine: the issue the command acts on, the active issue it would set aside, or, with no active issue, the one a finished cleanup left in `issue_dir` (from pull, always the active issue) | #714, #1280, #1277 |
 | 12 | `operator-question` | held on an operator question, or stopped on an unfinished or unreadable answer record; nothing further is run | #962, #1244 |
 | 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
@@ -73,18 +73,25 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [quarantine-label-missing]='the quarantine label %s is not on %s; a deleted or renamed label stops the queue'
   [events-unsupported]='the %s backend has no events verb (exit %s)'
   [events-unavailable]='events for %s could not run (exit %s)'
-  [state-exists-unsupported]='the %s backend has no state-exists verb (exit %s); the quarantine label cannot be checked'
-  [state-exists-unavailable]='state-exists for the quarantine label %s on %s could not run (exit %s)'
+  [state-exists-unsupported]='the %s backend has no state-exists verb (exit %s); the trust policy labels cannot be checked'
+  [state-exists-unavailable]='state-exists for the trust policy label %s on %s could not run (exit %s)'
   [fields-unsupported]='the %s backend has no issue-fields verb (exit %s)'
   [disk-backend]='disk issue backend is not supported under a trust policy'
   [local-backend]='local code backend is not supported under a trust policy'
   [raw-body]='the raw body of %s is not read under a trust policy; pull stages and screens the ticket'
+  [claim-unmapped]='the trust policy sets no claim label; a scope cannot run without one'
+  [claim-label-missing]='the claim label %s is not on %s; devagent does not create labels'
+  [claim-stage-label]='the claim label %s is also the project'"'"'s %s label; a transition would remove the claim'
+  [claim-write-failed]='the claim label could not be written on %s (exit %s)'
+  [claim-unconfirmed]='the claim on %s is not in events after %s reads'
   [screen-host]='the screen cannot run on this host (%s): %s; nothing was written'
 )
 declare -gA TRUST_REFUSAL_CODE=(
   [whoami-unavailable]=10
   [events-unavailable]=10
   [state-exists-unavailable]=10
+  [claim-write-failed]=10
+  [claim-unconfirmed]=10
 )
 
 trust_refusal_code() { echo "${TRUST_REFUSAL_CODE[$1]:-9}"; }
@@ -159,6 +166,25 @@ QUARANTINE_DETAIL_PROV_RE='provenance (fail|unknown) (approval|unedited|independ
 QUARANTINE_DETAIL_SCREEN_RE='(screen (q1 (agent-directive|fetch-run|conceal|verdict-steer)|q2 (credential-request|secret-path|nonpublic-data)|q3 (other-repo|outward-action|policy-bypass)|q4 mixed-script|q5 xl)|screen-failed (timeout|exit|budget|cli-version|envelope|nonce|grammar))'
 # shellcheck disable=SC2034
 QUARANTINE_DETAIL_RE="^(${QUARANTINE_DETAIL_FIELD_RE} line ${QUARANTINE_DETAIL_LINE_RE} ${QUARANTINE_DETAIL_POINT_RE}${QUARANTINE_DETAIL_MORE_RE}|${QUARANTINE_DETAIL_PROV_RE}|${QUARANTINE_DETAIL_SCREEN_RE})\$"
+
+# claim_message <variant> <key> [<backend:id>]: the fixed message of a ticket
+# another worker holds (#719), on stdout; the variant is why it is held:
+# held | ambiguous | unowned | closed | later | assigned.
+claim_message() {
+  local why
+  case "$1" in
+    held)      why="is held by ${3:-?}." ;;
+    ambiguous) why="has same-second claims with no known order." ;;
+    unowned)   why="carries the claim label, but no worker this policy lists holds it." ;;
+    closed)    why="is closed." ;;
+    later)     why="is in a later stage." ;;
+    assigned)  why="is assigned to another worker, ${3:-?}." ;;
+    *)         why="is held ($1)." ;;
+  esac
+  printf '%s\n' "CLAIMED ELSEWHERE: $2 $why" \
+    "Do not remove or override another worker's claim. Pick another ticket." \
+    "A stale claim is released by a person on the tracker."
+}
 
 # quarantine_message <key>: the fixed quarantine message (#714), on stdout;
 # callers redirect it. Byte-identical at every entry point: no script name, no

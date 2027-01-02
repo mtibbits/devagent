@@ -42,7 +42,7 @@ _guard() {
     echo PROCEED' _ "$@"
 }
 
-@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, events, state-exists, events, issue-fields, events, events, comment-records, transition, events" {
+@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, events, state-exists, events, state-exists, issue-fields, events, events, comment-records, transition, events" {
   qf_policy separate 'test_seams = true'
   local st
   st="$(_sha "$STATE")"
@@ -50,7 +50,7 @@ _guard() {
   [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
   [ "$(_sha "$STATE")" = "$st" ]
-  [ "$(_seq)" = "whoami events state-exists events issue-fields events events comment-records transition events " ]
+  [ "$(_seq)" = "whoami events state-exists events state-exists issue-fields events events comment-records transition events " ]
   [ "$(sed -n 2,4p "$DEVDOC/Issue-9/QUARANTINE")" = "key github:github.com/acme/widgets#9
 reason operator
 event 2026-11-02T10:00:00Z 1" ]
@@ -158,7 +158,7 @@ event 2026-11-02T10:00:00Z 1" ]
   rm -f "$QB_DIR/transition.silent"
   run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 1 ]
+  [ "$(grep -c '^transition .* quarantine ' "$QB_DIR/calls")" -eq 1 ]
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
 }
 
@@ -212,7 +212,7 @@ _label_check() {
   qf_policy separate
   local rc
   for rc in 1 3; do
-    _label_check "$rc" 10 "state-exists for the quarantine label $QF_LABEL on acme/widgets could not run (exit $rc)"
+    _label_check "$rc" 10 "state-exists for the trust policy label $QF_LABEL on acme/widgets could not run (exit $rc)"
     [[ "$stderr" != *"events for"* ]] || { echo "$stderr" >&2; return 1; }
   done
 }
@@ -233,7 +233,7 @@ _label_check() {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
-  echo 4 > "$QB_DIR/transition.rc"
+  echo 4 > "$QB_DIR/transition.quarantine.rc"
   _guard
   [ "$status" -eq 11 ]
   # The approver quarantines again and then releases, all before a write lands.
@@ -242,7 +242,7 @@ _label_check() {
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
-  [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 1 ]
+  [ "$(grep -c '^transition .* quarantine ' "$QB_DIR/calls")" -eq 1 ]
 }
 
 @test "pull: a failed re-apply over an unconfirmed release never confirms it (#1048)" {
@@ -426,6 +426,55 @@ PLANT
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(_resumed)" -eq 1 ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+}
+
+@test "pull: a released parked issue refused once is un-parked by the next pull, pinned or not (#719)" {
+  qf_policy separate
+  local pin
+  for pin in "" Issue-7; do
+    cp "$STATE" "$BATS_TEST_TMPDIR/before.toml"
+    cp "$DEVDOC/Issue-7/checklist.md" "$BATS_TEST_TMPDIR/before.md"
+    _parked_release
+    echo 1 > "$QB_DIR/label.claim.rc"
+    DEVAGENT_ACTIVE_ISSUE="$pin" run --separate-stderr "$PULL" wid origin 7
+    [ "$status" -eq 10 ] || { echo "pin=$pin rc=$status stderr=$stderr" >&2; return 1; }
+    [ "$(_row scope)" = P ]
+    rm "$QB_DIR/label.claim.rc"
+    DEVAGENT_ACTIVE_ISSUE="$pin" run --separate-stderr "$PULL" wid origin 7
+    [ "$status" -eq 0 ] || { echo "pin=$pin retry rc=$status stderr=$stderr" >&2; return 1; }
+    [ "$(_row scope)" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+    [ "$(_resumed)" -eq 1 ]
+    cp "$BATS_TEST_TMPDIR/before.toml" "$STATE"
+    cp "$BATS_TEST_TMPDIR/before.md" "$DEVDOC/Issue-7/checklist.md"
+    rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq" "$DEVDOC/Issue-7/QUARANTINE"
+  done
+}
+
+# _refused_release: a pull that saw Issue-7's release and was then refused.
+_refused_release() {
+  _parked_release
+  echo 1 > "$QB_DIR/label.claim.rc"
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 10 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(qf_get released.Issue-7)" = true ]
+}
+
+@test "pull: park ends a release that no pull has finished (#719)" {
+  qf_policy separate
+  _refused_release
+  run "$PLUGIN_ROOT/scripts/park.sh" wid Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  qf_absent released.Issue-7
+}
+
+@test "pull: resume ends a release that no pull has finished (#719)" {
+  qf_policy separate
+  _refused_release
+  run "$PLUGIN_ROOT/scripts/resume.sh" wid Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  qf_absent released.Issue-7
+  [ "$(qf_get active_issue)" = Issue-7 ]
+  [ "$(_row scope)" = "~" ]
 }
 
 @test "pull: a pinned pull of a released parked issue returns its [P] row too (#1048)" {

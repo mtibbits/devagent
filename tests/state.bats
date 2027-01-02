@@ -398,7 +398,41 @@ CFG
   [ "$(sha256sum "$f")" = "$sum" ]
 }
 
-@test "#1155: state_issue_forget drops context, displaced, parked and pulled for one issue in one transaction" {
+@test "#719: state_claim_set writes one claims entry and overwrites it" {
+  state_init volk
+  local f="$DA_HOME/state/volk.toml" T="$PLUGIN_ROOT/scripts/lib/_toml.py" sum
+  state_claim_set volk Issue-9 github:1001
+  [ "$(python3 "$T" get "$f" claims.Issue-9)" = github:1001 ]
+  state_claim_set volk Issue-9 github:1003
+  [ "$(python3 "$T" get "$f" claims.Issue-9)" = github:1003 ]
+  [ "$(python3 "$T" list-keys "$f" claims)" = Issue-9 ]
+  sum="$(sha256sum "$f")"
+  run state_claim_set volk 'a.b' github:1001
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"state_claim_set: invalid issue id 'a.b'"* ]]
+  [ "$(sha256sum "$f")" = "$sum" ]
+}
+
+@test "#719: state_issue_forget on a state file with no claims or released table adds none" {
+  state_init volk
+  state_add_pulled volk Issue-7
+  state_issue_forget volk Issue-7
+  run ! grep -qE 'claims|released' "$DA_HOME/state/volk.toml"
+}
+
+@test "#719: the released entry is added, read and removed per issue" {
+  run state_is_released volk Issue-7
+  [ "$status" -eq 1 ]
+  state_add_released volk Issue-7
+  state_is_released volk Issue-7
+  run state_is_released volk Issue-8
+  [ "$status" -eq 1 ]
+  state_remove_released volk Issue-7
+  run state_is_released volk Issue-7
+  [ "$status" -eq 1 ]
+}
+
+@test "#1155: state_issue_forget drops context, displaced, parked, pulled, claims and released for one issue in one transaction" {
   state_init volk
   local f="$DA_HOME/state/volk.toml" T="$PLUGIN_ROOT/scripts/lib/_toml.py"
   state_set volk updated_at "2000-01-01T00:00:00+00:00"
@@ -406,8 +440,11 @@ CFG
   state_add_displaced volk Issue-7
   state_add_parked volk Issue-7
   state_add_pulled volk Issue-7
+  state_claim_set volk Issue-7 github:1001
+  state_add_released volk Issue-7
   state_add_parked volk Issue-8
   state_add_pulled volk Issue-8
+  state_claim_set volk Issue-8 github:1001
   state_set volk updated_at "2000-01-01T00:00:00+00:00"
   REAL_PY="$(command -v python3)"
   mkdir -p "$BATS_TEST_TMPDIR/shim"
@@ -422,12 +459,13 @@ SH
   muts="$(awk '{print $2}' "$BATS_TEST_TMPDIR/toml-calls.log" | grep -cE '^(set|set-int|set-bool|set-many|set-many-if|set-if|unset|transact)$')"
   [ "$muts" -eq 1 ]
   grep -q ' transact ' "$BATS_TEST_TMPDIR/toml-calls.log"
-  for k in context.Issue-7 displaced.Issue-7 parked.Issue-7 pulled.Issue-7; do
+  for k in context.Issue-7 displaced.Issue-7 parked.Issue-7 pulled.Issue-7 claims.Issue-7 released.Issue-7; do
     run python3 "$T" get "$f" "$k"
     [ "$status" -ne 0 ]
   done
   python3 "$T" get "$f" parked.Issue-8 >/dev/null
   python3 "$T" get "$f" pulled.Issue-8 >/dev/null
+  [ "$(python3 "$T" get "$f" claims.Issue-8)" = github:1001 ]
   [ "$(state_get volk updated_at)" != "2000-01-01T00:00:00+00:00" ]
   # No state file: rc 0, none created.
   run state_issue_forget nofile Issue-7

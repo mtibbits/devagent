@@ -518,9 +518,11 @@ quarantines one that no trusted approver approved as it now reads
 (`commands/pull.md`). Every policy also names its `screen_model` (or
 `"off"`): after those deterministic checks pass, pull screens the ticket with
 one isolated, tool-less `claude -p` call on that model, which can only add a
-quarantine (#717). The deterministic checks stay the protection that holds: a
-screener the ticket persuades can still answer PASS. A refusal exits 9
-(fix the host) or 10 (retry later). With no policy nothing changes.
+quarantine (#717). Last, pull puts the policy's `claim` label on the issue and
+goes on only when the tracker's history shows this worker as the first to hold
+it, so two workers never work one issue (#719). The deterministic checks stay the protection that holds: a
+screener the ticket persuades can still answer PASS. A refusal exits 8
+(held by another worker), 9 (fix the host) or 10 (retry later). With no policy nothing changes.
 `/devagent:doctor` reports the policy, its digest and which hardenings are met.
 Spec §3.8 (policy) and §8.2 (gates under trust, the provenance decision).
 

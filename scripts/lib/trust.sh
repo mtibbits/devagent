@@ -160,11 +160,16 @@ _trust_tracker_host() {
   printf '%s' "${TRUST_VAL[trackers]}" | jq -r "$path // empty" 2>/dev/null | tr -d '\r'
 }
 
-# trust_quarantine_label: the policy's quarantine label (#714), or nothing
-# when the policy maps none.
-trust_quarantine_label() {
-  printf '%s' "${TRUST_VAL[quarantine]:-null}" | jq -r '. // empty' 2>/dev/null | tr -d '\r'
+# trust_label <quarantine|claim>: the label the policy gives that stage (#714,
+# #719), or nothing when it maps none.
+trust_label() {
+  printf '%s' "${TRUST_VAL[$1]:-null}" | jq -r '. // empty' 2>/dev/null | tr -d '\r'
 }
+trust_quarantine_label() { trust_label quarantine; }
+trust_claim_label() { trust_label claim; }
+
+# trust_is_worker <backend:id>: 0 iff the account is in worker_identities.
+trust_is_worker() { [ -n "${TRUST_ID["worker_identities|$1"]:-}" ]; }
 
 # trust_key <backend> <repo> [<num>]: the canonical repo key, or issue key
 # with <num>, the host taken from the policy's trackers.
@@ -394,7 +399,7 @@ trust_grants() {
     id="$b:$actor"
   fi
   [ -n "${TRUST_ID["$set|$id"]:-}" ] || return 1
-  [ -n "${TRUST_ID["worker_identities|$id"]:-}" ] && worker=1
+  trust_is_worker "$id" && worker=1
   [ "$worker" = 1 ] || return 0
   [ "${TRUST_VAL[single_identity]:-false}" = true ] || return 1
   [ "$signed" = 1 ] && return 0
@@ -474,7 +479,7 @@ _trust_whoami_verdict() {
       if [ -n "${TRUST_ID["$set|$id"]:-}" ]; then TRUST_VERDICT=(refuse trusted-worker "$id" "$set"); return 0; fi
     done
   fi
-  [ -n "${TRUST_ID["worker_identities|$id"]:-}" ] || TRUST_VERDICT=(refuse not-worker "$id")
+  trust_is_worker "$id" || TRUST_VERDICT=(refuse not-worker "$id")
 }
 
 # _trust_hard_list <name>…: a comma list for humans, system_policy marked.

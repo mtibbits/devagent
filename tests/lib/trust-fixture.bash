@@ -20,14 +20,19 @@ TRUST_FIXTURE_APPROVAL='approval = { kind = "label", id = "LA_ready" }'
 # assigns `screen_model` itself.
 TRUST_FIXTURE_SCREEN='screen_model = "off"'
 
+# The claim label every fixture policy carries unless it assigns its own
+# (#719): a scope with no claim label refuses every pull.
+TRUST_FIXTURE_CLAIM='claim = "devagent:claimed"'
+
 # trust_fixture_policy <dir> [toml-lines…]: write <dir>/policy.toml from the
 # given lines (TRUST_FIXTURE_MIN when none are given). TRUST_FIXTURE_APPROVAL
-# is written as the first line and TRUST_FIXTURE_SCREEN as the next (a later
-# line may open a table), each unless a given line assigns that key itself,
-# or TRUST_FIXTURE_NO_APPROVAL=1 / TRUST_FIXTURE_NO_SCREEN=1. An argument may
+# is written as the first line, TRUST_FIXTURE_SCREEN as the next and
+# TRUST_FIXTURE_CLAIM as the third (a later line may open a table), each
+# unless a given line assigns that key itself, or TRUST_FIXTURE_NO_APPROVAL=1
+# / TRUST_FIXTURE_NO_SCREEN=1 / TRUST_FIXTURE_NO_CLAIM=1. An argument may
 # hold several lines (a sample read from a doc): every line is scanned.
 trust_fixture_policy() {
-  local dir="$1" skip=0 noscreen=0
+  local dir="$1" skip=0 noscreen=0 noclaim=0
   shift
   [ $# -gt 0 ] || set -- "${TRUST_FIXTURE_MIN[@]}"
   mkdir -p "$dir"
@@ -35,9 +40,12 @@ trust_fixture_policy() {
   ! printf '%s\n' "$@" | grep -qE '^[[:space:]]*approval[[:space:]]*=' || skip=1
   [ "${TRUST_FIXTURE_NO_SCREEN:-}" != 1 ] || noscreen=1
   ! printf '%s\n' "$@" | grep -qE '^[[:space:]]*screen_model[[:space:]]*=' || noscreen=1
+  [ "${TRUST_FIXTURE_NO_CLAIM:-}" != 1 ] || noclaim=1
+  ! printf '%s\n' "$@" | grep -qE '^[[:space:]]*claim[[:space:]]*=' || noclaim=1
   {
     [ "$skip" = 1 ] || printf '%s\n' "$TRUST_FIXTURE_APPROVAL"
     [ "$noscreen" = 1 ] || printf '%s\n' "$TRUST_FIXTURE_SCREEN"
+    [ "$noclaim" = 1 ] || printf '%s\n' "$TRUST_FIXTURE_CLAIM"
     printf '%s\n' "$@"
   } > "$dir/policy.toml"
 }
@@ -77,17 +85,23 @@ TRUST_FIXTURE_QUARANTINE='quarantine = "devagent:quarantine"'
 # success-path test under a policy keeps its gh-stub argv log as it was.
 # `events --kinds` goes to the real backend, which prints the GitHub table
 # without calling gh. The history is the shim's own events.base.tsv, beside
-# its github.sh; without that file `events` prints nothing.
+# its github.sh; without that file `events` prints nothing. A `claim` write
+# (#719) appends its record by ${QB_WHOAMI:-1001} to events.claim.tsv, which
+# `events` prints next, and `on_draft_start` exits 0; neither calls gh.
 trust_fixture_quarantine_shim() {
   local d="$BATS_TEST_TMPDIR/qshim"
   mkdir -p "$d"
   trust_fixture_history > "$d/events.base.tsv"
   # shellcheck disable=SC2016  # the shim's own lines, expanded when it runs
   printf '%s\n' '#!/usr/bin/env bash' \
-    'base="${BASH_SOURCE[0]%/*}/events.base.tsv"' \
+    'base="${BASH_SOURCE[0]%/*}/events.base.tsv" claim="${BASH_SOURCE[0]%/*}/events.claim.tsv"' \
     'case "${1:-}" in' \
-    '  events) [ "${2:-}" = --kinds ] || { [ ! -f "$base" ] || cat "$base"; exit 0; } ;;' \
+    '  events) [ "${2:-}" = --kinds ] || { [ ! -f "$base" ] || cat "$base"; [ ! -f "$claim" ] || cat "$claim"; exit 0; } ;;' \
     '  comment-records|state-exists) exit 0 ;;' \
+    '  transition) case "${4:-}" in' \
+    '    on_draft_start) exit 0 ;;' \
+    '    claim) printf "%s\t%s\t%s\tuser\tlabeled\tLA_c devagent:claimed\n" 2026-11-02T10:00:00Z 1 "${QB_WHOAMI:-1001}" >> "$claim"; exit 0 ;;' \
+    '  esac ;;' \
     'esac' \
     "exec \"$PLUGIN_ROOT/scripts/issue/github.sh\" \"\$@\"" > "$d/github.sh"
   chmod +x "$d/github.sh"

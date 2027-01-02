@@ -105,3 +105,54 @@ EDIT='[issue] [edit] [7] [--repo] [acme/widgets] [--add-label] [devagent:quarant
   [[ "$output" == *"contains a comma"* ]]
   [ ! -s "$GH_STUB_ARGV_LOG" ]
 }
+
+# ---- #719: the claim stage, the same write with the policy's claim label -----
+
+CLAIM_EDIT='[issue] [edit] [7] [--repo] [acme/widgets] [--add-label] [devagent:claimed]'
+_claim_labels() { export GH_STUB_REPO_LABELS='[{"name":"In Progress"},{"name":"devagent:claimed"},{"name":"bug"}]'; }
+
+@test "transition claim adds only the policy's claim label (argv has no --remove-label) (#719)" {
+  qf_policy separate; _claim_labels
+  run "$GH" transition acme/widgets 7 claim --project wid
+  [ "$status" -eq 0 ]
+  grep -qxF "$CLAIM_EDIT" "$GH_STUB_ARGV_LOG"
+  [ "$(grep -cF '[issue] [edit]' "$GH_STUB_ARGV_LOG")" -eq 1 ]
+  run ! grep -F -- '--remove-label' "$GH_STUB_ARGV_LOG"
+}
+
+@test "transition claim on an issue that carries it is exit 0 with no edit (#719)" {
+  qf_policy separate; _claim_labels
+  export GH_STUB_LABELS_JSON='[{"name":"DevAgent:Claimed"}]'
+  run "$GH" transition acme/widgets 7 claim
+  [ "$status" -eq 0 ]
+  grep -qxF '[issue] [view] [7] [--repo] [acme/widgets] [--json] [labels]' "$GH_STUB_ARGV_LOG"
+  run ! grep -F '[issue] [edit]' "$GH_STUB_ARGV_LOG"
+}
+
+@test "transition claim ignores DEVAGENT_GITHUB_LABEL_CLAIM and the config stage maps (#719)" {
+  qf_policy separate; _claim_labels
+  printf '\n[project.wid.issue_workflow]\nclaim = "WRONG"\n[project.wid.github_labels]\nclaim = "WRONG"\n' >> "$DA_HOME/config.toml"
+  DEVAGENT_GITHUB_LABEL_CLAIM=WRONG run "$GH" transition acme/widgets 7 claim --project wid
+  [ "$status" -eq 0 ]
+  grep -qxF "$CLAIM_EDIT" "$GH_STUB_ARGV_LOG"
+  run ! grep -F WRONG "$GH_STUB_ARGV_LOG"
+}
+
+@test "transition claim exit set: 2 unmapped, 4 no such label, 1 a comma or a failed lookup (#719)" {
+  run "$GH" transition acme/widgets 7 claim
+  [ "$status" -eq 2 ]
+  [ "$output" = "github.sh: transition claim needs a trust policy with a claim label" ]
+  TRUST_FIXTURE_NO_CLAIM=1 qf_policy separate
+  run "$GH" transition acme/widgets 7 claim
+  [ "$status" -eq 2 ]
+  [ "$output" = "github.sh: transition claim needs a trust policy with a claim label" ]
+  [ ! -s "$GH_STUB_ARGV_LOG" ]
+  qf_policy separate   # the repo has no claim label
+  run "$GH" transition acme/widgets 7 claim
+  [ "$status" -eq 4 ]
+  [[ "$output" == *"label 'devagent:claimed' (claim) not found on acme/widgets"*"change the trust policy"* ]]
+  export GH_STUB_LABEL_LIST_FAIL=1
+  run "$GH" transition acme/widgets 7 claim
+  [ "$status" -eq 1 ]
+  run ! grep -F '[issue] [edit]' "$GH_STUB_ARGV_LOG"
+}
