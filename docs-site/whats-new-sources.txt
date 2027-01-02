@@ -63,3 +63,11 @@ A lighter final check after a small change | #1241
 Every held question in one session | #1334
 Planning and build steps hold their questions too | #1339
 Nothing left running after an unattended step | #973
+Dependencies filed as tracker links | #1390
+Your own checks hold the merge | #911
+No merge behind the default branch | #1077
+More files linted | #1066
+One worker per issue | #719
+Quiet records committed for you | #1414
+Write-up steps hold their questions too | #1340
+A smaller register of past lessons | #1360

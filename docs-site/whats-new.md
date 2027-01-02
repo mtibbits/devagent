@@ -10,6 +10,11 @@ is the [changelog](../CHANGELOG.md).
 Each item links the first published release that has it.
 
 ### Plan from your tracker
+- **Dependencies filed as tracker links.** When devagent files an issue, each
+  issue it waits for becomes a blocked-by link, on GitHub and in issues kept as
+  files on disk.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+
 - **When each issue was worked on, and when it waited.** Each issue's actuals
   carry the times a session worked on it and the times it waited for you, and
   name the machine.
@@ -65,6 +70,17 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Ship on evidence
+- **Your own checks hold the merge.** Write down a check that only you can
+  do, and the merge waits until you mark it met or waived.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+- **No merge behind the default branch.** When another change has landed since a
+  pull request was tested, devagent stops instead of merging a combination that
+  nothing has tested.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+- **More files linted.** The shell analyzer also checks changed Python, test
+  files, and shell scripts that have no extension.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+
 - **A lighter final check after a small change.** A project can opt in: when
   new commits follow a passing final check, only what they could have changed
   is checked again, and a script confirms the result.
@@ -110,6 +126,10 @@ Each item links the first published release that has it.
   [Release 3.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.0.0)
 
 ### Trust
+- **One worker per issue.** Under a trust policy, pulling an issue claims it on
+  the tracker, so two workers never work the same one.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+
 - **An issue's history checked before devagent works it.** Under a trust
   policy, devagent reads the tracker's history and quarantines an issue that a
   trusted approver has not approved as it now reads.
@@ -152,6 +172,10 @@ Each item links the first published release that has it.
   [Release 3.2.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.2.0)
 
 ### Several machines
+- **Quiet records committed for you.** One command commits the issue records
+  that nobody is editing on a machine, and leaves the rest alone.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+
 - **Launch finds the machine that has the issue.** Name just the issue, and
   the session starts on the machine that is working on it.
   [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
@@ -176,6 +200,14 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Cost and rules
+- **Write-up steps hold their questions too.** A decision only you can make
+  while finished work is written up waits for you, with its options.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+- **A smaller register of past lessons.** One command drafts a shorter
+  version of a lessons register that has grown too long, and another applies it
+  once you approve.
+  [Release 7.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v7.0.0)
+
 - **Every held question in one session.** One command asks you every question
   your projects are holding, one at a time, and records each answer.
   [Release 6.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v6.0.0)
